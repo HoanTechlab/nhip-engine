@@ -20,7 +20,7 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | ID | Việc | Tiêu chí chấp nhận | Trạng thái |
 | --- | --- | --- | --- |
 | S1 | Sở hữu và rào: `node_lease`, giành phòng (rào → phục hồi → giải quyết việc dở → phục vụ), journal có rào, trao phòng | T-S1-1..7 | Chưa bắt đầu (đã có nền: `bzn_room_fence`, `bzn_journal_append`, test rào mức DB) |
-| S2 | Gateway Netty 4.2: một kết nối đa game, JWT, NATS request–reply, resume, đồng bộ lại | T-S2-1, T-S2-2 | Chưa bắt đầu |
+| S2 | Gateway Netty 4.2: một kết nối đa game, JWT, NATS request–reply, resume, đồng bộ lại | T-S2-1, T-S2-2 | Xong nguyên mẫu ([báo cáo](../sprints/P0.2-S2.md)): T-S2-2 đạt (test tự động); T-S2-1 đo thu nhỏ trên một máy, 100.000 kết nối + 5.000 lệnh/giây, chi phí gateway p99 khoảng 60 µs (chưa đo fan-out, heartbeat, TLS) |
 | S3 | Ví nguyên mẫu PostgreSQL 18.7: giữ tạm/chốt/huỷ/bia mộ, lô liên kết, tài khoản cộng dồn, chủ phân vùng có rào, gom commit, outbox | T-S3-1..6 | Chưa bắt đầu (đã có schema) |
 | S3b | Cùng tải trên TigerBeetle 0.17 | T-S3-7 | Chưa bắt đầu |
 
