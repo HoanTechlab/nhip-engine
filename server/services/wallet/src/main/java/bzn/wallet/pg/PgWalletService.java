@@ -1,0 +1,419 @@
+package bzn.wallet.pg;
+
+import bzn.core.id.Uuid7;
+import bzn.core.time.Clock;
+import bzn.wallet.api.AccountIds;
+import bzn.wallet.api.Balance;
+import bzn.wallet.api.WalletRequest;
+import bzn.wallet.api.WalletResult;
+import bzn.wallet.api.WalletService;
+import bzn.wallet.api.WalletStatus;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import javax.sql.DataSource;
+
+/**
+ * Wallet Service trên PostgreSQL 18.7 (nguyên mẫu S3; kế hoạch 5.1–5.3, 5.6).
+ * <ul>
+ *   <li>Chủ phân vùng: lúc khởi động rào các phân vùng được giao ({@code bzn_wallet_fence}); mỗi lô kiểm epoch.</li>
+ *   <li>Làn: phân vùng {@code p} thuộc làn {@code p mod lanes}; mỗi làn một kết nối, xử lý tuần tự, gom commit.</li>
+ *   <li>Bộ áp dụng tài khoản cộng dồn, quét hết hạn (trong làn), chuyển outbox: chạy nền trên luồng ảo.</li>
+ * </ul>
+ */
+public final class PgWalletService implements WalletService {
+
+    private static final Logger LOG = Logger.getLogger(PgWalletService.class.getName());
+
+    /**
+     * @param partitions      phân vùng node này nhận (rỗng = cả 1.024)
+     * @param lingerMicros    chờ thêm sau lệnh đầu của lô để gom (0 = gom tự nhiên những gì đang chờ)
+     * @param applierEveryMillis chu kỳ bộ áp dụng tài khoản cộng dồn (0 = tắt)
+     * @param outboxEveryMillis  chu kỳ chuyển outbox khi rỗng (0 = tắt)
+     */
+    public record Config(String node, int lanes, int maxBatch, long lingerMicros, int[] partitions,
+                         long expiryEveryMillis, long applierEveryMillis, long outboxEveryMillis) {
+
+        public static Config defaults(String node) {
+            return new Config(node, 16, 64, 0, new int[0], 100, 100, 50);
+        }
+
+        public Config withLanes(int n) {
+            return new Config(node, n, maxBatch, lingerMicros, partitions, expiryEveryMillis, applierEveryMillis,
+                    outboxEveryMillis);
+        }
+
+        public Config withPartitions(int... p) {
+            return new Config(node, lanes, maxBatch, lingerMicros, p, expiryEveryMillis, applierEveryMillis,
+                    outboxEveryMillis);
+        }
+
+        public Config withTiming(long expiryMs, long applierMs, long outboxMs) {
+            return new Config(node, lanes, maxBatch, lingerMicros, partitions, expiryMs, applierMs, outboxMs);
+        }
+
+        public Config withBatching(int max, long linger) {
+            return new Config(node, lanes, max, linger, partitions, expiryEveryMillis, applierEveryMillis,
+                    outboxEveryMillis);
+        }
+    }
+
+    private final DataSource ds;
+    private final Config config;
+    private final Clock clock;
+    private final OutboxPublisher publisher;
+    private final WalletMetrics metrics = new WalletMetrics();
+    private final AtomicLongArray epochs = new AtomicLongArray(AccountIds.PARTITIONS);
+    private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
+    private Lane[] lanes = new Lane[0];
+    private final List<Future<?>> laneTasks = new ArrayList<>();
+    private volatile boolean running;
+    private volatile UUID oldestOnline = new UUID(0, 0);
+    private volatile Fault fault;
+
+    public PgWalletService(DataSource ds, Config config, Clock clock, OutboxPublisher publisher) {
+        this.ds = ds;
+        this.config = config;
+        this.clock = clock;
+        this.publisher = publisher;
+    }
+
+    /** Rào các phân vùng được giao và bắt đầu nhận lệnh. */
+    public PgWalletService start() throws SQLException {
+        int[] parts = config.partitions().length == 0 ? allPartitions() : config.partitions().clone();
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT partition_id, owner_epoch FROM bzn_wallet_fence(?, ?)")) {
+            ps.setArray(1, c.createArrayOf("int4", box(parts)));
+            ps.setString(2, config.node());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    epochs.set(rs.getInt(1), rs.getLong(2));
+                }
+            }
+        }
+        refreshOldestOnline();
+        running = true;
+        lanes = new Lane[config.lanes()];
+        for (int i = 0; i < lanes.length; i++) {
+            List<Integer> mine = new ArrayList<>();
+            for (int p : parts) {
+                if (p % lanes.length == i) {
+                    mine.add(p);
+                }
+            }
+            lanes[i] = new Lane(this, i, mine.stream().mapToInt(Integer::intValue).toArray());
+            laneTasks.add(threads.submit(lanes[i]));
+        }
+        if (config.applierEveryMillis() > 0) {
+            threads.execute(new Applier(this));
+        }
+        if (config.outboxEveryMillis() > 0 && publisher != null) {
+            int relays = Math.max(1, config.lanes() / 4);
+            for (int r = 0; r < relays; r++) {
+                int relay = r;
+                threads.execute(() -> outboxLoop(relay, relays));
+            }
+        }
+        threads.execute(this::maintenanceLoop);
+        return this;
+    }
+
+    private static int[] allPartitions() {
+        int[] p = new int[AccountIds.PARTITIONS];
+        for (int i = 0; i < p.length; i++) {
+            p[i] = i;
+        }
+        return p;
+    }
+
+    static Integer[] box(int[] a) {
+        Integer[] out = new Integer[a.length];
+        for (int i = 0; i < a.length; i++) {
+            out[i] = a[i];
+        }
+        return out;
+    }
+
+    Config config() {
+        return config;
+    }
+
+    Clock clock() {
+        return clock;
+    }
+
+    DataSource dataSource() {
+        return ds;
+    }
+
+    public WalletMetrics metrics() {
+        return metrics;
+    }
+
+    long epoch(int partition) {
+        return epochs.get(partition);
+    }
+
+    /** Phân vùng đã bị node khác rào: từ giờ trả NOT_OWNER ngay. */
+    void lost(int partition) {
+        epochs.set(partition, 0);
+    }
+
+    boolean running() {
+        return running;
+    }
+
+    Fault fault() {
+        return fault;
+    }
+
+    void setFault(Fault f) {
+        this.fault = f;
+    }
+
+    /** Phân vùng node này đang giữ. */
+    public int[] ownedPartitions() {
+        List<Integer> out = new ArrayList<>();
+        for (int p = 0; p < AccountIds.PARTITIONS; p++) {
+            if (epochs.get(p) > 0) {
+                out.add(p);
+            }
+        }
+        return out.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    @Override
+    public CompletableFuture<WalletResult> submit(WalletRequest r) {
+        WalletStatus invalid = validate(r);
+        if (invalid != null) {
+            return CompletableFuture.completedFuture(WalletResult.of(invalid));
+        }
+        int p = AccountIds.partition(r.userId());
+        if (!running || epochs.get(p) == 0) {
+            metrics.notOwner.increment();
+            return CompletableFuture.completedFuture(WalletResult.of(WalletStatus.NOT_OWNER));
+        }
+        CompletableFuture<WalletResult> f = new CompletableFuture<>();
+        Op op = new Op(r, p, RequestHash.of(r), f);
+        Lane lane = lanes[p % lanes.length];
+        lane.queue.add(op);
+        if (!running && lane.queue.remove(op)) {
+            // Dừng đúng lúc đang thêm: làn có thể đã thoát; lệnh chưa chạy, bên gọi gửi lại.
+            f.complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+        }
+        return f;
+    }
+
+    private WalletStatus validate(WalletRequest r) {
+        if (!Uuid7.isV7(r.txId())) {
+            return WalletStatus.INVALID;
+        }
+        if (r.txId().compareTo(oldestOnline) < 0) {
+            return WalletStatus.TX_EXPIRED; // không bao giờ thực hiện như giao dịch mới (ADR-0009)
+        }
+        return switch (r) {
+            case WalletRequest.Hold h -> h.amount() > 0 ? null : WalletStatus.INVALID;
+            case WalletRequest.Settle s -> s.payout() >= 0 ? null : WalletStatus.INVALID;
+            case WalletRequest.Cancel c -> null;
+            case WalletRequest.Credit c -> c.amount() > 0 ? null : WalletStatus.INVALID;
+            case WalletRequest.Spin s -> {
+                if (s.bet() <= 0 || s.win() < 0 || s.contribution() < 0 || s.contribution() > s.bet()) {
+                    yield WalletStatus.INVALID;
+                }
+                if (s.actionId() != null && !Uuid7.isV7(s.actionId())) {
+                    yield WalletStatus.INVALID;
+                }
+                yield s.actionId() != null && s.actionId().compareTo(oldestOnline) < 0
+                        ? WalletStatus.ACTION_EXPIRED : null;
+            }
+        };
+    }
+
+    @Override
+    public CompletableFuture<List<Balance>> balances(long userId) {
+        return CompletableFuture.supplyAsync(() -> {
+            try (Connection c = ds.getConnection();
+                 PreparedStatement ps = c.prepareStatement("SELECT currency, available, held, epoch, version "
+                         + "FROM account WHERE kind = 1 AND owner_ref = ? ORDER BY currency")) {
+                ps.setString(1, Long.toString(userId));
+                List<Balance> out = new ArrayList<>();
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        out.add(new Balance(rs.getInt(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5)));
+                    }
+                }
+                return out;
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        }, threads);
+    }
+
+    /** Mốc cũ nhất của phân vùng trực tuyến (sổ chống trùng); mã cũ hơn bị từ chối TX_EXPIRED. */
+    void refreshOldestOnline() throws SQLException {
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT bzn_wallet_oldest_online()");
+             ResultSet rs = ps.executeQuery()) {
+            if (rs.next() && rs.getObject(1) != null) {
+                oldestOnline = rs.getObject(1, UUID.class);
+            }
+        }
+    }
+
+    private void maintenanceLoop() {
+        while (running) {
+            try {
+                Thread.sleep(60_000);
+                refreshOldestOnline();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (SQLException e) {
+                LOG.log(Level.WARNING, "refresh oldest online", e);
+            }
+        }
+    }
+
+    /** Một luồng chuyển outbox cho các phân vùng {@code p mod relays == relay}: thứ tự theo người chơi được giữ. */
+    private void outboxLoop(int relay, int relays) {
+        Thread.currentThread().setName("wallet-outbox-" + relay);
+        Connection c = null;
+        while (running) {
+            try {
+                if (c == null || c.isClosed()) {
+                    c = ds.getConnection();
+                    c.setAutoCommit(true);
+                }
+                int n = relayOnce(c, relay, relays);
+                if (n == 0) {
+                    Thread.sleep(config.outboxEveryMillis());
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Exception e) {
+                if (running) {
+                    LOG.log(Level.WARNING, "outbox relay", e);
+                }
+                closeQuietly(c);
+                c = null;
+                sleepQuietly(config.outboxEveryMillis());
+            }
+        }
+        closeQuietly(c);
+    }
+
+    /**
+     * Phát một lô sự kiện của các phân vùng mình giữ (thuộc luồng này), rồi xoá. Phát ít nhất một lần: chết giữa phát và
+     * xoá thì lần sau phát lại; bên nhận chống trùng theo event_id. Xoá thay vì đánh dấu: sổ cái mới là bản ghi kiểm
+     * toán, outbox chỉ là hàng đợi.
+     */
+    int relayOnce(Connection c, int relay, int relays) throws Exception {
+        List<Integer> mine = new ArrayList<>();
+        for (int p : ownedPartitions()) {
+            if (p % relays == relay) {
+                mine.add(p);
+            }
+        }
+        if (mine.isEmpty()) {
+            return 0;
+        }
+        List<OutboxPublisher.Event> events = new ArrayList<>();
+        List<UUID> rows = new ArrayList<>();
+        try (PreparedStatement ps = c.prepareStatement("SELECT event_id, partition_id, topic, payload FROM outbox "
+                + "WHERE published_at IS NULL AND partition_id = ANY(?) ORDER BY event_id LIMIT 500")) {
+            ps.setArray(1, c.createArrayOf("int4", mine.toArray()));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    UUID id = rs.getObject(1, UUID.class);
+                    rows.add(id);
+                    if (BalanceEvents.TOPIC.equals(rs.getString(3))) {
+                        events.addAll(BalanceEvents.split(id, rs.getInt(2), rs.getBytes(4)));
+                    } else {
+                        events.add(new OutboxPublisher.Event(id, rs.getInt(2), rs.getString(3), rs.getBytes(4)));
+                    }
+                }
+            }
+        }
+        if (rows.isEmpty()) {
+            return 0;
+        }
+        publisher.publish(events);
+        try (PreparedStatement ps = c.prepareStatement("DELETE FROM outbox WHERE event_id = ANY(?)")) {
+            ps.setArray(1, c.createArrayOf("uuid", rows.toArray()));
+            ps.executeUpdate();
+        }
+        metrics.outboxPublished.add(events.size());
+        return events.size();
+    }
+
+    static void closeQuietly(Connection c) {
+        if (c != null) {
+            try {
+                c.close();
+            } catch (SQLException e) {
+                LOG.log(Level.FINE, "close", e);
+            }
+        }
+    }
+
+    static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Dừng êm: các làn xử lý nốt lô đang chạy rồi thoát; lệnh còn trong hàng đợi trả OUTCOME_UNKNOWN. Sau đó dừng các
+     * vòng nền (bộ áp dụng, outbox: idempotent, ngắt giữa chừng không sao).
+     */
+    @Override
+    public void close() {
+        running = false;
+        for (Lane l : lanes) {
+            l.stop();
+        }
+        try {
+            for (Future<?> t : laneTasks) {
+                t.get(10, TimeUnit.SECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            LOG.log(Level.WARNING, "lane stop", e);
+        }
+        threads.shutdownNow();
+        try {
+            if (!threads.awaitTermination(10, TimeUnit.SECONDS)) {
+                LOG.warning("wallet background threads did not stop");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Giả lập node chết: ngắt mọi kết nối của các làn ngay, không commit lô đang chạy. */
+    public void crash() {
+        running = false;
+        for (Lane l : lanes) {
+            l.abort();
+        }
+        threads.shutdownNow();
+    }
+}

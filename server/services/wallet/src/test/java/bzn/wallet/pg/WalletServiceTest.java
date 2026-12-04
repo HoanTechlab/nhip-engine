@@ -1,0 +1,716 @@
+package bzn.wallet.pg;
+
+import static bzn.wallet.pg.WalletDb.CHIP;
+import static bzn.wallet.pg.WalletDb.GAME;
+import static bzn.wallet.pg.WalletDb.GATEWAY;
+import static bzn.wallet.pg.WalletDb.POT;
+import static bzn.wallet.pg.WalletDb.VND;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import bzn.core.id.Uuid7;
+import bzn.core.id.Uuid7Generator;
+import bzn.core.time.Clock;
+import bzn.testkit.containers.BznContainers;
+import bzn.wallet.api.AccountIds;
+import bzn.wallet.api.TxState;
+import bzn.wallet.api.WalletRequest;
+import bzn.wallet.api.WalletResult;
+import bzn.wallet.api.WalletStatus;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/** Wallet Service trên PostgreSQL 18.7: T-S3-1..5, rào chủ phân vùng, gom commit, outbox, node chết giữa tải. */
+class WalletServiceTest {
+
+    private static final PostgreSQLContainer PG = BznContainers.postgres();
+    private static final Uuid7Generator IDS = Uuid7Generator.system();
+    private static final AtomicLong NEXT_USER = new AtomicLong(10_000);
+    private static final UUID HOUSE = AccountIds.house(GAME, VND);
+    private static WalletDb db;
+
+    private final CapturingPublisher publisher = new CapturingPublisher();
+    private PgWalletService svc;
+
+    @BeforeAll
+    static void startDb() throws SQLException {
+        PG.start();
+        db = new WalletDb(PG).migrate();
+    }
+
+    @AfterAll
+    static void stopDb() {
+        PG.stop();
+    }
+
+    @BeforeEach
+    void startService() throws SQLException {
+        svc = service("node-a", 4).start();
+    }
+
+    @AfterEach
+    void stopServiceAndCheckLedger() throws SQLException {
+        svc.close();
+        assertThat(db.violations()).isEmpty();
+    }
+
+    private PgWalletService service(String node, int lanes, int... partitions) {
+        return new PgWalletService(db.ds, PgWalletService.Config.defaults(node).withLanes(lanes)
+                .withPartitions(partitions).withTiming(20, 20, 10), Clock.system(), publisher);
+    }
+
+    private static long newPlayer(long initial) throws SQLException {
+        long u = NEXT_USER.getAndIncrement();
+        db.openPlayers(u, u, VND, initial);
+        return u;
+    }
+
+    private static WalletResult await(CompletableFuture<WalletResult> f) throws Exception {
+        return f.get(15, TimeUnit.SECONDS);
+    }
+
+    private static WalletRequest.Hold hold(UUID tx, long user, long amount) {
+        return new WalletRequest.Hold(tx, user, VND, GAME, amount, Clock.system().millis() + 60_000);
+    }
+
+    private static WalletRequest.Spin spin(UUID tx, long user, long bet, long win, long contribution) {
+        return new WalletRequest.Spin(null, tx, user, VND, GAME, POT, bet, win, contribution);
+    }
+
+    /** Lần trả lời đầu tiên cho mã này bị mất (sau khi đã commit). */
+    private void loseFirstReplyOf(UUID tx) {
+        AtomicBoolean lost = new AtomicBoolean();
+        svc.setFault(r -> r.txId().equals(tx) && lost.compareAndSet(false, true));
+    }
+
+    private static void assertResult(WalletResult r, WalletStatus status, TxState state) {
+        assertThat(r.status()).as("status of %s", r).isEqualTo(status);
+        assertThat(r.state()).as("state of %s", r).isEqualTo(state);
+    }
+
+    private static void assertBalance(long user, long available, long held) throws SQLException {
+        assertThat(db.balance(user, VND)).containsExactly(available, held);
+    }
+
+    private static void waitUntil(BooleanSupplier cond, long timeoutMs) throws InterruptedException {
+        long deadline = Clock.system().millis() + timeoutMs;
+        while (!cond.getAsBoolean()) {
+            assertThat(Clock.system().millis()).as("timed out").isLessThan(deadline);
+            Thread.sleep(10);
+        }
+    }
+
+    private static long unappliedQuiet() {
+        try {
+            return db.unapplied();
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // T-S3-1: hold đã commit nhưng mất phản hồi; phòng chốt ván, loại cược chưa xác nhận bằng cancel(mã gốc); gửi lại
+    // hold đua với cancel. Mọi thứ tự: tiền người chơi không đổi, không còn khoản giữ.
+
+    @Test
+    void lostHoldReplyThenCancelThenRetry() throws Exception {
+        long u = newPlayer(1_000);
+        UUID tx = IDS.next();
+        loseFirstReplyOf(tx);
+        assertThat(await(svc.submit(hold(tx, u, 300))).status()).isEqualTo(WalletStatus.OUTCOME_UNKNOWN);
+        assertBalance(u, 700, 300); // đã commit dù phòng không biết
+
+        assertResult(await(svc.submit(new WalletRequest.Cancel(tx, u))), WalletStatus.OK, TxState.VOIDED);
+        assertResult(await(svc.submit(hold(tx, u, 300))), WalletStatus.DUPLICATE, TxState.VOIDED);
+        assertBalance(u, 1_000, 0);
+    }
+
+    @Test
+    void cancelArrivesBeforeDelayedHold() throws Exception {
+        long u = newPlayer(1_000);
+        UUID tx = IDS.next();
+        assertResult(await(svc.submit(new WalletRequest.Cancel(tx, u))), WalletStatus.OK, TxState.CANCELLED);
+        assertResult(await(svc.submit(hold(tx, u, 300))), WalletStatus.DUPLICATE, TxState.CANCELLED);
+        assertResult(await(svc.submit(hold(tx, u, 300))), WalletStatus.DUPLICATE, TxState.CANCELLED);
+        assertBalance(u, 1_000, 0);
+    }
+
+    @Test
+    void retryConfirmsHoldThenCancelVoids() throws Exception {
+        long u = newPlayer(1_000);
+        UUID tx = IDS.next();
+        loseFirstReplyOf(tx);
+        assertThat(await(svc.submit(hold(tx, u, 300))).status()).isEqualTo(WalletStatus.OUTCOME_UNKNOWN);
+        assertResult(await(svc.submit(hold(tx, u, 300))), WalletStatus.DUPLICATE, TxState.PENDING);
+        assertResult(await(svc.submit(new WalletRequest.Cancel(tx, u))), WalletStatus.OK, TxState.VOIDED);
+        assertBalance(u, 1_000, 0);
+    }
+
+    @Test
+    void retryAndCancelRaceAfterLostReply() throws Exception {
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<long[]>> runs = new ArrayList<>();
+            for (int i = 0; i < 200; i++) {
+                long u = newPlayer(1_000);
+                boolean lose = i % 2 == 0; // nửa số lần: hold gốc commit mà mất phản hồi; nửa kia: hold gốc đua với cancel
+                runs.add(pool.submit(() -> {
+                    UUID tx = IDS.next();
+                    CompletableFuture<WalletResult> original;
+                    if (lose) {
+                        // phòng nhận OUTCOME_UNKNOWN; ở ví hold đã commit
+                        original = CompletableFuture.completedFuture(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+                        assertThat(svc.submit(hold(tx, u, 300)).get().status()).isEqualTo(WalletStatus.OK);
+                    } else {
+                        original = svc.submit(hold(tx, u, 300));
+                    }
+                    Future<WalletResult> retry = pool.submit(() -> svc.submit(hold(tx, u, 300)).get());
+                    Future<WalletResult> cancel = pool.submit(() -> svc.submit(new WalletRequest.Cancel(tx, u)).get());
+                    original.get();
+                    retry.get();
+                    WalletResult c = cancel.get();
+                    assertThat(c.status()).isIn(WalletStatus.OK, WalletStatus.DUPLICATE);
+                    TxState end = db.state(tx);
+                    assertThat(end).isIn(TxState.VOIDED, TxState.CANCELLED);
+                    if (lose) {
+                        assertThat(end).isEqualTo(TxState.VOIDED);
+                    }
+                    return db.balance(u, VND);
+                }));
+            }
+            for (Future<long[]> r : runs) {
+                assertThat(r.get(30, TimeUnit.SECONDS)).containsExactly(1_000L, 0L);
+            }
+        }
+    }
+
+    // T-S3-2: cancel có một nghĩa duy nhất ở mọi thứ tự.
+
+    @Test
+    void cancelInEveryOrder() throws Exception {
+        long u = newPlayer(1_000);
+
+        UUID early = IDS.next(); // tới trước hold: bia mộ chặn hold muộn
+        assertResult(await(svc.submit(new WalletRequest.Cancel(early, u))), WalletStatus.OK, TxState.CANCELLED);
+        assertResult(await(svc.submit(hold(early, u, 100))), WalletStatus.DUPLICATE, TxState.CANCELLED);
+        assertResult(await(svc.submit(new WalletRequest.Cancel(early, u))), WalletStatus.DUPLICATE,
+                TxState.CANCELLED);
+
+        UUID pending = IDS.next(); // đang giữ: huỷ, trả tiền; huỷ lần hai không làm gì
+        assertResult(await(svc.submit(hold(pending, u, 200))), WalletStatus.OK, TxState.PENDING);
+        assertBalance(u, 800, 200);
+        assertResult(await(svc.submit(new WalletRequest.Cancel(pending, u))), WalletStatus.OK, TxState.VOIDED);
+        assertResult(await(svc.submit(new WalletRequest.Cancel(pending, u))), WalletStatus.DUPLICATE, TxState.VOIDED);
+        assertBalance(u, 1_000, 0);
+
+        UUID posted = IDS.next(); // đã chốt: ALREADY_POSTED, không đổi tiền (phải báo động ở phòng)
+        assertResult(await(svc.submit(hold(posted, u, 300))), WalletStatus.OK, TxState.PENDING);
+        assertResult(await(svc.submit(new WalletRequest.Settle(posted, u, 500))), WalletStatus.OK, TxState.POSTED);
+        assertBalance(u, 1_200, 0);
+        assertResult(await(svc.submit(new WalletRequest.Cancel(posted, u))), WalletStatus.ALREADY_POSTED,
+                TxState.POSTED);
+        assertBalance(u, 1_200, 0);
+
+        UUID rejected = IDS.next(); // không đủ tiền: REJECTED, gửi lại cùng kết quả; cancel không làm gì
+        assertResult(await(svc.submit(hold(rejected, u, 5_000))), WalletStatus.INSUFFICIENT_FUNDS, TxState.REJECTED);
+        assertResult(await(svc.submit(hold(rejected, u, 5_000))), WalletStatus.DUPLICATE, TxState.REJECTED);
+        assertResult(await(svc.submit(new WalletRequest.Cancel(rejected, u))), WalletStatus.DUPLICATE,
+                TxState.REJECTED);
+        assertBalance(u, 1_200, 0);
+    }
+
+    // T-S3-3: chốt và hết hạn đua nhau; ai tới trước thắng. Hết hạn thì phòng trả phần thắng ròng bằng chuyển khoản
+    // một pha với mã dẫn xuất "expiry-comp".
+
+    @Test
+    void settleBeforeExpiryWins() throws Exception {
+        long u = newPlayer(1_000);
+        UUID tx = IDS.next();
+        WalletRequest.Hold h = new WalletRequest.Hold(tx, u, VND, GAME, 100, Clock.system().millis() + 150);
+        assertResult(await(svc.submit(h)), WalletStatus.OK, TxState.PENDING);
+        assertResult(await(svc.submit(new WalletRequest.Settle(tx, u, 250))), WalletStatus.OK, TxState.POSTED);
+        Thread.sleep(300);
+        assertThat(db.state(tx)).isEqualTo(TxState.POSTED);
+        assertResult(await(svc.submit(new WalletRequest.Settle(tx, u, 250))), WalletStatus.DUPLICATE, TxState.POSTED);
+        assertThat(await(svc.submit(new WalletRequest.Settle(tx, u, 999))).status()).isEqualTo(WalletStatus.MISMATCH);
+        assertBalance(u, 1_150, 0);
+    }
+
+    @Test
+    void expiryBeforeSettleThenRoomPaysNetWin() throws Exception {
+        long u = newPlayer(1_000);
+        UUID tx = IDS.next();
+        WalletRequest.Hold h = new WalletRequest.Hold(tx, u, VND, GAME, 100, Clock.system().millis() + 50);
+        assertResult(await(svc.submit(h)), WalletStatus.OK, TxState.PENDING);
+        waitUntil(() -> {
+            try {
+                return db.state(tx) == TxState.EXPIRED;
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        }, 5_000);
+        assertBalance(u, 1_000, 0);
+        WalletResult late = await(svc.submit(new WalletRequest.Settle(tx, u, 250)));
+        assertResult(late, WalletStatus.NOT_PENDING, TxState.EXPIRED);
+
+        WalletRequest.Credit comp = new WalletRequest.Credit(Uuid7.derive(tx, "expiry-comp"), u, VND, HOUSE, 150);
+        assertResult(await(svc.submit(comp)), WalletStatus.OK, TxState.COMMITTED);
+        assertResult(await(svc.submit(comp)), WalletStatus.DUPLICATE, TxState.COMMITTED);
+        assertBalance(u, 1_150, 0); // như khi chốt đúng hạn
+    }
+
+    @Test
+    void settleAndExpiryRace() throws Exception {
+        int n = 200;
+        long first = NEXT_USER.getAndAdd(n);
+        db.openPlayers(first, first + n - 1, VND, 1_000);
+        Random rnd = new Random(33);
+        int[] expiryIn = new int[n];
+        int[] settleAfter = new int[n];
+        long[] payout = new long[n];
+        for (int i = 0; i < n; i++) {
+            expiryIn[i] = rnd.nextInt(40);
+            settleAfter[i] = rnd.nextInt(40);
+            payout[i] = rnd.nextBoolean() ? 0 : 100 + rnd.nextInt(300);
+        }
+        int[] expired = new int[1];
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<Boolean>> runs = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                int k = i;
+                runs.add(pool.submit(() -> {
+                    long u = first + k;
+                    UUID tx = IDS.next();
+                    WalletRequest.Hold h = new WalletRequest.Hold(tx, u, VND, GAME, 100,
+                            Clock.system().millis() + expiryIn[k]);
+                    assertThat(svc.submit(h).get().status()).isEqualTo(WalletStatus.OK);
+                    Thread.sleep(settleAfter[k]);
+                    WalletResult s = svc.submit(new WalletRequest.Settle(tx, u, payout[k])).get();
+                    if (s.status() == WalletStatus.OK) {
+                        assertThat(db.balance(u, VND)).containsExactly(900 + payout[k], 0L);
+                        return false;
+                    }
+                    assertResult(s, WalletStatus.NOT_PENDING, TxState.EXPIRED);
+                    long net = payout[k] - 100;
+                    if (net > 0) {
+                        WalletRequest.Credit comp = new WalletRequest.Credit(Uuid7.derive(tx, "expiry-comp"), u, VND,
+                                HOUSE, net);
+                        assertThat(svc.submit(comp).get().status()).isEqualTo(WalletStatus.OK);
+                    }
+                    assertThat(db.balance(u, VND)).containsExactly(1_000 + Math.max(0, net), 0L);
+                    return true;
+                }));
+            }
+            for (Future<Boolean> r : runs) {
+                if (r.get(30, TimeUnit.SECONDS)) {
+                    expired[0]++;
+                }
+            }
+        }
+        // Cả hai nhánh phải xảy ra thì phép thử mới có nghĩa.
+        assertThat(expired[0]).isBetween(1, n - 1);
+    }
+
+    // T-S3-4: hai lần đóng góp hũ commit đảo thứ tự; bộ áp dụng chạy giữa hai lần commit; mỗi bút toán được cộng đúng
+    // một lần.
+
+    @Test
+    void outOfOrderContributionsAreAppliedExactlyOnce() throws Exception {
+        svc.close(); // làm tay bộ áp dụng, không để bộ áp dụng nền chen vào
+        long u1 = newPlayer(1_000);
+        long u2 = newPlayer(1_000);
+        UUID pot = db.openAggregate(AccountIds.JACKPOT, 77, VND, false);
+        try (Connection a = db.connect(); Connection b = db.connect(); Connection applier = db.connect()) {
+            a.setAutoCommit(false);
+            b.setAutoCommit(false);
+            applier.setAutoCommit(false);
+            UUID txA = IDS.next();
+            UUID txB = IDS.next(); // B có mã lớn hơn nhưng commit trước
+            assertThat(rawSpin(a, txA, u1, pot, 7)).isZero();
+            assertThat(rawSpin(b, txB, u2, pot, 5)).isZero();
+            b.commit();
+            assertThat(apply(applier, pot)).containsExactly(1, 5);
+            a.commit();
+            assertThat(apply(applier, pot)).containsExactly(1, 12);
+            assertThat(apply(applier, pot)).containsExactly(0, 12);
+        }
+        assertThat(db.count("SELECT count(*) FROM aggregate_pending WHERE account_id = ?", pot)).isZero();
+        assertThat(db.violations()).isEmpty();
+    }
+
+    private static int rawSpin(Connection c, UUID tx, long user, UUID pot, long contribution) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT result FROM bzn_wallet_spin(?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+            ps.setObject(1, null);
+            ps.setObject(2, tx);
+            ps.setObject(3, AccountIds.player(user, VND));
+            ps.setObject(4, HOUSE);
+            ps.setObject(5, pot);
+            ps.setLong(6, 100);
+            ps.setLong(7, 0);
+            ps.setLong(8, contribution);
+            ps.setBytes(9, new byte[16]);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
+    private static long[] apply(Connection c, UUID account) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT applied, base FROM bzn_wallet_apply(?)")) {
+            ps.setObject(1, account);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                long[] out = {rs.getLong(1), rs.getLong(2)};
+                c.commit();
+                return out;
+            }
+        }
+    }
+
+    @Test
+    void concurrentContributionsUnderBackgroundApplier() throws Exception {
+        int users = 64;
+        long first = NEXT_USER.getAndAdd(users);
+        db.openPlayers(first, first + users - 1, VND, 1_000_000);
+        UUID pot = AccountIds.jackpot(POT, VND);
+        long potBefore = db.balance(pot)[0];
+        AtomicLong contributed = new AtomicLong();
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> runs = new ArrayList<>();
+            for (int t = 0; t < 8; t++) {
+                int seed = t;
+                runs.add(pool.submit(() -> {
+                    Random rnd = new Random(seed);
+                    List<CompletableFuture<WalletResult>> pending = new ArrayList<>();
+                    List<Long> contribs = new ArrayList<>();
+                    for (int i = 0; i < 250; i++) {
+                        long bet = 100 + rnd.nextInt(900);
+                        long c = bet / 100;
+                        pending.add(svc.submit(spin(IDS.next(), first + rnd.nextInt(users), bet,
+                                rnd.nextInt(4) == 0 ? bet * 2 : 0, c)));
+                        contribs.add(c);
+                    }
+                    for (int i = 0; i < pending.size(); i++) {
+                        WalletResult r = pending.get(i).get();
+                        assertThat(r.status()).isEqualTo(WalletStatus.OK);
+                        contributed.addAndGet(contribs.get(i));
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> r : runs) {
+                r.get(60, TimeUnit.SECONDS);
+            }
+        }
+        waitUntil(() -> unappliedQuiet() == 0, 10_000);
+        assertThat(db.balance(pot)[0]).isEqualTo(potBefore + contributed.get());
+        assertThat(svc.metrics().entriesApplied()).isGreaterThanOrEqualTo(2_000);
+    }
+
+    // T-S3-5: sổ chống trùng qua ranh giới tháng; mã quá cũ không bao giờ được thực hiện như giao dịch mới.
+
+    @Test
+    void idempotencyAcrossMonthBoundary() throws Exception {
+        long u = newPlayer(1_000);
+        long lastMsOfNovember = Instant.parse("2026-11-30T23:59:59.999Z").toEpochMilli();
+        UUID nov = new Uuid7Generator(() -> lastMsOfNovember, new Random(5)).next();
+        UUID gateway = AccountIds.external(GATEWAY, VND);
+        WalletRequest.Credit deposit = new WalletRequest.Credit(nov, u, VND, gateway, 100);
+        assertResult(await(svc.submit(deposit)), WalletStatus.OK, TxState.COMMITTED);
+        // gửi lại sau nửa đêm cuối tháng (hôm nay đã sang tháng 12): vẫn trùng, chỉ một lần chuyển tiền
+        assertResult(await(svc.submit(deposit)), WalletStatus.DUPLICATE, TxState.COMMITTED);
+        assertThat(await(svc.submit(new WalletRequest.Credit(nov, u, VND, gateway, 101))).status())
+                .isEqualTo(WalletStatus.MISMATCH);
+        assertBalance(u, 1_100, 0);
+        assertThat(db.count("SELECT count(*) FROM tx_registry_202611 WHERE tx_id = ?", nov)).isEqualTo(1);
+
+        long september = Instant.parse("2026-09-15T00:00:00Z").toEpochMilli();
+        UUID old = new Uuid7Generator(() -> september, new Random(6)).next();
+        assertThat(await(svc.submit(new WalletRequest.Credit(old, u, VND, gateway, 100))).status())
+                .isEqualTo(WalletStatus.TX_EXPIRED);
+        WalletRequest.Spin oldAction = new WalletRequest.Spin(old, IDS.next(), u, VND, GAME, POT, 10, 0, 0);
+        assertThat(await(svc.submit(oldAction)).status()).isEqualTo(WalletStatus.ACTION_EXPIRED);
+        assertThat(db.count("SELECT count(*) FROM tx_registry WHERE tx_id = ?", old)).isZero();
+        assertBalance(u, 1_100, 0);
+    }
+
+    @Test
+    void actionIdMismatchIsRejected() throws Exception {
+        long u = newPlayer(1_000);
+        UUID action = IDS.next();
+        UUID tx = IDS.next();
+        WalletRequest.Spin s = new WalletRequest.Spin(action, tx, u, VND, GAME, POT, 10, 30, 0);
+        assertResult(await(svc.submit(s)), WalletStatus.OK, TxState.COMMITTED);
+        assertResult(await(svc.submit(s)), WalletStatus.DUPLICATE, TxState.COMMITTED);
+        WalletRequest.Spin otherBet = new WalletRequest.Spin(action, tx, u, VND, GAME, POT, 20, 30, 0);
+        assertThat(await(svc.submit(otherBet)).status()).isEqualTo(WalletStatus.MISMATCH);
+        WalletRequest.Spin otherTx = new WalletRequest.Spin(action, IDS.next(), u, VND, GAME, POT, 10, 30, 0);
+        assertThat(await(svc.submit(otherTx)).status()).isEqualTo(WalletStatus.MISMATCH);
+        assertBalance(u, 1_020, 0);
+    }
+
+    /** Bộ nhớ đệm mốc trực tuyến cũ hơn thực tế (phân vùng vừa chuyển ra kho): CSDL vẫn chặn, trả TX_EXPIRED. */
+    @Test
+    void archivedPartitionIsRejectedByDatabaseEvenWithStaleCache() throws Exception {
+        long u = newPlayer(1_000);
+        db.exec("SELECT bzn_wallet_ensure_partitions('2026-08-01', 1)");
+        svc.refreshOldestOnline();
+        for (String t : new String[] {"tx_registry", "ledger_entry", "action_registry", "outbox"}) {
+            db.exec("ALTER TABLE " + t + " DETACH PARTITION " + t + "_202608");
+            db.exec("DROP TABLE " + t + "_202608");
+        }
+        long august = Instant.parse("2026-08-20T00:00:00Z").toEpochMilli();
+        UUID tx = new Uuid7Generator(() -> august, new Random(7)).next();
+        assertThat(await(svc.submit(hold(tx, u, 100))).status()).isEqualTo(WalletStatus.TX_EXPIRED);
+        assertBalance(u, 1_000, 0);
+        assertThat(svc.metrics().batchFallbacks()).isPositive();
+        svc.refreshOldestOnline();
+        assertThat(await(svc.submit(hold(tx, u, 100))).status()).isEqualTo(WalletStatus.TX_EXPIRED);
+    }
+
+    // Rào chủ phân vùng (kế hoạch 5.3).
+
+    @Test
+    void fencedOwnerCannotWrite() throws Exception {
+        long u = newPlayer(1_000);
+        long other = newPlayer(1_000);
+        int p = AccountIds.partition(u);
+        assertThat(AccountIds.partition(other)).isNotEqualTo(p);
+        assertResult(await(svc.submit(spin(IDS.next(), u, 10, 0, 0))), WalletStatus.OK, TxState.COMMITTED);
+
+        try (PgWalletService b = service("node-b", 1, p).start()) {
+            assertThat(await(svc.submit(spin(IDS.next(), u, 10, 0, 0))).status()).isEqualTo(WalletStatus.NOT_OWNER);
+            assertThat(svc.ownedPartitions()).doesNotContain(p);
+            assertResult(await(b.submit(spin(IDS.next(), u, 10, 0, 0))), WalletStatus.OK, TxState.COMMITTED);
+            assertResult(await(svc.submit(spin(IDS.next(), other, 10, 0, 0))), WalletStatus.OK, TxState.COMMITTED);
+            assertThat(await(b.submit(spin(IDS.next(), other, 10, 0, 0))).status()).isEqualTo(WalletStatus.NOT_OWNER);
+        }
+        assertBalance(u, 980, 0);
+        assertBalance(other, 990, 0);
+    }
+
+    @Test
+    void fenceWaitsForInFlightBatch() throws Exception {
+        int p = 900;
+        try (Connection owner = db.connect(); Connection fencer = db.connect();
+             ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            owner.setAutoCommit(false);
+            try (PreparedStatement ps = owner.prepareStatement(
+                    "SELECT owner_epoch FROM partition_head WHERE partition_id = ? FOR SHARE")) {
+                ps.setInt(1, p);
+                ps.executeQuery().close();
+            }
+            Future<Long> fenced = pool.submit(() -> {
+                try (PreparedStatement ps = fencer.prepareStatement(
+                        "SELECT owner_epoch FROM bzn_wallet_fence(ARRAY[?], 'node-x')")) {
+                    ps.setInt(1, p);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        rs.next();
+                        return rs.getLong(1);
+                    }
+                }
+            });
+            Thread.sleep(300);
+            assertThat(fenced.isDone()).as("fence must wait for the owner's batch").isFalse();
+            owner.commit();
+            assertThat(fenced.get(5, TimeUnit.SECONDS)).isPositive();
+        }
+    }
+
+    // Gom commit và outbox.
+
+    @Test
+    void groupCommitBatchesConcurrentRequests() throws Exception {
+        svc.close();
+        svc = service("node-a", 1).start();
+        int users = 256;
+        long first = NEXT_USER.getAndAdd(users);
+        db.openPlayers(first, first + users - 1, VND, 1_000_000);
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> runs = new ArrayList<>();
+            for (int t = 0; t < 16; t++) {
+                int seed = t;
+                runs.add(pool.submit(() -> {
+                    Random rnd = new Random(seed);
+                    List<CompletableFuture<WalletResult>> pending = new ArrayList<>();
+                    for (int i = 0; i < 200; i++) {
+                        pending.add(svc.submit(spin(IDS.next(), first + rnd.nextInt(users), 100, 0, 1)));
+                    }
+                    for (CompletableFuture<WalletResult> f : pending) {
+                        assertThat(f.get().status()).isEqualTo(WalletStatus.OK);
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> r : runs) {
+                r.get(60, TimeUnit.SECONDS);
+            }
+        }
+        WalletMetrics m = svc.metrics();
+        assertThat(m.ops()).isEqualTo(3_200);
+        assertThat((double) m.ops() / m.batches()).as(m.toString()).isGreaterThan(2.0);
+    }
+
+    @Test
+    void balanceEventsArePublishedInVersionOrder() throws Exception {
+        long u = newPlayer(1_000);
+        for (int i = 0; i < 30; i++) {
+            assertThat(await(svc.submit(spin(IDS.next(), u, 10, i % 3 == 0 ? 20 : 0, 0))).status())
+                    .isEqualTo(WalletStatus.OK);
+        }
+        UUID tx = IDS.next();
+        assertThat(await(svc.submit(hold(tx, u, 50))).status()).isEqualTo(WalletStatus.OK);
+        assertThat(await(svc.submit(new WalletRequest.Settle(tx, u, 0))).status()).isEqualTo(WalletStatus.OK);
+        String topic = "balance:" + u;
+        waitUntil(() -> publisher.topic(topic).size() == 32, 5_000);
+        List<CapturingPublisher.BalanceEvent> events = publisher.topic(topic);
+        long[] now = db.balance(u, VND);
+        Set<Long> versions = new HashSet<>();
+        long last = 0;
+        for (CapturingPublisher.BalanceEvent e : events) {
+            assertThat(e.currency()).isEqualTo(VND);
+            assertThat(e.version()).isGreaterThan(last);
+            last = e.version();
+            versions.add(e.version());
+        }
+        assertThat(versions).hasSize(32);
+        CapturingPublisher.BalanceEvent end = events.getLast();
+        assertThat(new long[] {end.available(), end.held()}).containsExactly(now[0], now[1]);
+        waitUntil(() -> {
+            try {
+                return db.count("SELECT count(*) FROM outbox WHERE published_at IS NULL") == 0;
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        }, 5_000);
+    }
+
+    @Test
+    void secondCurrencyIsIndependent() throws Exception {
+        long u = newPlayer(1_000);
+        db.openPlayers(u, u, CHIP, 50);
+        WalletRequest.Spin chip = new WalletRequest.Spin(null, IDS.next(), u, CHIP, GAME, POT, 20, 0, 0);
+        assertResult(await(svc.submit(chip)), WalletStatus.OK, TxState.COMMITTED);
+        assertThat(db.balance(u, CHIP)).containsExactly(30L, 0L);
+        assertBalance(u, 1_000, 0);
+        assertThat(svc.balances(u).get(5, TimeUnit.SECONDS)).extracting(b -> b.currency() + ":" + b.available())
+                .containsExactly("1:1000", "2:30");
+    }
+
+    @Test
+    void invalidRequestsAreRejectedWithoutTouchingTheLedger() throws Exception {
+        long u = newPlayer(1_000);
+        assertThat(await(svc.submit(hold(UUID.randomUUID(), u, 10))).status()).isEqualTo(WalletStatus.INVALID);
+        assertThat(await(svc.submit(hold(IDS.next(), u, 0))).status()).isEqualTo(WalletStatus.INVALID);
+        assertThat(await(svc.submit(spin(IDS.next(), u, 10, 0, 11))).status()).isEqualTo(WalletStatus.INVALID);
+        WalletRequest.Spin noPot = new WalletRequest.Spin(null, IDS.next(), u, VND, GAME, 999_999, 10, 0, 1);
+        assertThat(await(svc.submit(noPot)).status()).isEqualTo(WalletStatus.NO_ACCOUNT);
+        WalletRequest.Spin noPlayer = spin(IDS.next(), 987_654_321L, 10, 0, 0);
+        assertThat(await(svc.submit(noPlayer)).status()).isEqualTo(WalletStatus.NO_ACCOUNT);
+        assertBalance(u, 1_000, 0);
+    }
+
+    // Node chết giữa tải: chủ mới rào lại, bên gọi gửi lại mọi lệnh chưa rõ kết quả; không mất, không lặp tiền.
+
+    @Test
+    void crashMidLoadThenNewOwnerTakesOver() throws Exception {
+        int users = 200;
+        long first = NEXT_USER.getAndAdd(users);
+        db.openPlayers(first, first + users - 1, VND, 100_000);
+        Model model = new Model(first, users);
+        AtomicBoolean stop = new AtomicBoolean();
+        PgWalletService a = svc;
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<List<WalletRequest.Spin>>> producers = new ArrayList<>();
+            for (int t = 0; t < 16; t++) {
+                int seed = t;
+                producers.add(pool.submit(() -> {
+                    Random rnd = new Random(seed);
+                    List<WalletRequest.Spin> unknown = new ArrayList<>();
+                    while (!stop.get()) {
+                        long bet = 1 + rnd.nextInt(1_000);
+                        WalletRequest.Spin s = new WalletRequest.Spin(IDS.next(), IDS.next(),
+                                first + rnd.nextInt(users), VND, GAME, POT, bet, rnd.nextInt(3) == 0 ? bet * 2 : 0,
+                                bet / 100);
+                        WalletResult r = a.submit(s).get();
+                        if (!model.record(s, r)) {
+                            unknown.add(s);
+                        }
+                    }
+                    return unknown;
+                }));
+            }
+            Thread.sleep(700);
+            a.crash();
+            stop.set(true);
+            List<WalletRequest.Spin> unknown = new ArrayList<>();
+            for (Future<List<WalletRequest.Spin>> f : producers) {
+                unknown.addAll(f.get(30, TimeUnit.SECONDS));
+            }
+            assertThat(model.committed.get()).isPositive();
+
+            svc = service("node-b", 4).start();
+            for (WalletRequest.Spin s : unknown) {
+                WalletResult r = await(svc.submit(s));
+                assertThat(model.record(s, r)).as("retry of %s gave %s", s, r).isTrue();
+            }
+        }
+        waitUntil(() -> unappliedQuiet() == 0, 10_000);
+        for (int i = 0; i < users; i++) {
+            assertThat(db.balance(first + i, VND)[0]).as("user %d", first + i).isEqualTo(100_000 + model.delta[i]);
+        }
+    }
+
+    /** Mô hình số dư phía bên gọi: chỉ cộng lượt đã chắc chắn commit. */
+    private static final class Model {
+        private final long first;
+        final long[] delta;
+        final AtomicLong committed = new AtomicLong();
+
+        Model(long first, int users) {
+            this.first = first;
+            this.delta = new long[users];
+        }
+
+        /** @return true nếu kết quả đã rõ (commit hoặc chắc chắn không commit) */
+        synchronized boolean record(WalletRequest.Spin s, WalletResult r) {
+            switch (r.status()) {
+                case OK, DUPLICATE -> {
+                    if (r.state() == TxState.COMMITTED) {
+                        delta[(int) (s.userId() - first)] += s.win() - s.bet();
+                        committed.incrementAndGet();
+                    }
+                    return true;
+                }
+                case INSUFFICIENT_FUNDS -> {
+                    return true;
+                }
+                case OUTCOME_UNKNOWN, NOT_OWNER -> {
+                    return false;
+                }
+                default -> throw new AssertionError("unexpected " + r + " for " + s);
+            }
+        }
+    }
+}
