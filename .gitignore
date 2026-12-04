@@ -1,0 +1,21 @@
+# build output
+build/
+.gradle/
+out/
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+# local-only state, never committed
+local/
+.runtime/
+.secrets/
+.env
+.env.*
+*.log
+*.dump
+*.bak
+# IDE
+.idea/
+.vscode/
+*.iml
