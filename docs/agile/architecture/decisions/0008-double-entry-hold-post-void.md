@@ -36,3 +36,11 @@
 - T-S3-2: ba thứ tự huỷ, tổng bằng 0.
 - T-S3-3: chốt đua với hết hạn: đúng một trạng thái kết thúc; phòng xử lý `EXPIRED` theo quy tắc.
 - DST: bất biến tổng sổ bằng 0 theo từng loại tiền.
+
+## Ghi chú triển khai S3 (04/12/2026)
+- `cancel` trên khoản đã kết thúc khác `POSTED` (huỷ, từ chối, hết hạn, bia mộ) trả `DUPLICATE` kèm trạng thái kết
+  thúc, không phải `OK` trần: cùng nghĩa "không làm gì", nhưng phòng biết trạng thái mà không phải tra lại.
+- `hold` tới sau bia mộ trả `DUPLICATE` + `CANCELLED`; `settle` cho khoản đã hết hạn trả `NOT_PENDING` + `EXPIRED`,
+  phòng trả phần thắng ròng bằng chuyển khoản một pha mã `derive(transferId, "expiry-comp")`.
+- Bằng chứng: `server/services/wallet/src/test/java/bzn/wallet/pg/WalletServiceTest.java`, báo cáo
+  `docs/agile/sprints/P0.2-S3.md`.
