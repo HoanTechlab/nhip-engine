@@ -54,12 +54,16 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm proto:lint
-      - name: buf breaking against the target branch
-        if: github.event_name == 'pull_request'
-        run: pnpm exec buf breaking protocol --against ".git#branch=origin/${{ github.base_ref }},subdir=protocol"
-      - name: buf breaking against the previous commit
-        if: github.event_name == 'push'
-        run: pnpm exec buf breaking protocol --against ".git#ref=HEAD~1,subdir=protocol"
+      # So với nhánh đích (PR) hoặc commit trước (push). Bỏ qua khi bản so sánh chưa có protocol/ (lần đầu thêm).
+      - name: buf breaking
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}
+        run: |
+          if git cat-file -e "$BASE:protocol/buf.yaml" 2>/dev/null; then
+            pnpm exec buf breaking protocol --against ".git#ref=$BASE,subdir=protocol"
+          else
+            echo "no protocol/ in $BASE; skipping breaking check"
+          fi
 
   dependency-review:
     name: Dependency review

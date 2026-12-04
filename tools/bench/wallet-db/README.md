@@ -61,7 +61,8 @@ Mỗi dòng kết quả có:
 - số giao dịch/giây và độ trễ p50/p95/p99/p99.9;
 - `errors` và `invariant`: tổng thay đổi số dư bằng tổng sổ cái, số giao dịch thành công bằng số dòng sổ cái;
 - số lần đồng bộ log:
-  - PostgreSQL: `wal_syncs` = `pg_stat_wal.wal_sync`;
+  - PostgreSQL: `wal_syncs` = số fsync WAL. Từ PostgreSQL 18 lấy từ `pg_stat_io` (`object = 'wal'`), vì bản 18 đã
+    bỏ cột `pg_stat_wal.wal_sync`; bản 17 trở về trước vẫn dùng `pg_stat_wal.wal_sync`;
   - MySQL: `redo_fsyncs` = `Innodb_os_log_fsyncs` (đếm chính xác fsync của redo log).
   - MySQL còn có `binlog_misc_ops` = `COUNT_MISC` của file binlog trong performance_schema. Bộ đếm này **gộp cả mở,
     đóng, seek và sync**, nên chỉ để tham khảo, không phải số fsync.
@@ -73,6 +74,7 @@ Script trả **mã khác 0** khi:
 - CSDL không khởi động được hoặc nạp schema lỗi;
 - cấu hình không bền vững;
 - một lượt không có kết quả, có lỗi, hoặc bất biến sai;
+- không đọc được số liệu thống kê của CSDL, hoặc một lượt đếm được 0 commit;
 - lượt tuần tự có số lần đồng bộ log ít hơn số commit, nghĩa là commit không được ghi bền từng lần.
 
 ## Kết quả

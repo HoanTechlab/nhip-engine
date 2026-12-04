@@ -62,19 +62,26 @@ else
   cfg="$(q 'SHOW synchronous_commit') $(q 'SHOW fsync')"
   [ "$cfg" = "on on" ] || die "not durable: synchronous_commit fsync = $cfg"
   log "config: $(q 'SELECT version()' | cut -c1-16) synchronous_commit=on fsync=on wal_sync_method=$(q 'SHOW wal_sync_method') | cmdline: $(docker exec "$NAME" sh -c 'tr "\0" " " </proc/1/cmdline')"
-  stats(){ q "SELECT w.wal_sync, 0, (SELECT COALESCE(MAX(id),0) FROM ledger_entry) FROM pg_stat_wal w"; }
+  # Số lần fsync WAL: PostgreSQL 18 chuyển thống kê I/O của WAL sang pg_stat_io (object = 'wal');
+  # bản 17 trở về trước dùng pg_stat_wal.wal_sync.
+  if [ "$(q 'SHOW server_version_num')" -ge 180000 ]; then
+    WAL_SYNCS="(SELECT COALESCE(sum(fsyncs),0)::bigint FROM pg_stat_io WHERE object = 'wal')"
+  else
+    WAL_SYNCS="(SELECT wal_sync FROM pg_stat_wal)"
+  fi
+  stats(){ q "SELECT $WAL_SYNCS, 0, (SELECT COALESCE(MAX(id),0) FROM ledger_entry)"; }
   SYNC_NAME=wal_syncs
   URL="jdbc:postgresql://127.0.0.1:5432/w?prepareThreshold=1"; USR=postgres
 fi
 
 run(){ # users threads label mode [serial-check]
   local b a r
-  b=($(stats)) || true
+  b=($(stats)) || die "cannot read database statistics before run $3"
   local raw
   raw=$(timeout $((SECS + WARM + 120)) docker run --rm --network container:"$NAME" --cpus=3 -v "$JDK":/jdk:ro -v "$D/classes":/h:ro \
       --entrypoint /jdk/bin/java "$IMAGE" -cp "/h:/h/$JAR" Bench "$DB" "$URL" "$USR" "$PW" "$1" "$2" "$SECS" "$WARM" "$3" "$4" 2>&1)
   r=$(echo "$raw" | grep "db=")
-  a=($(stats)) || true
+  a=($(stats)) || die "cannot read database statistics after run $3"
   local syncs=$(( ${a[0]:-0} - ${b[0]:-0} )) misc=$(( ${a[1]:-0} - ${b[1]:-0} )) commits=$(( ${a[2]:-0} - ${b[2]:-0} ))
   local extra="$SYNC_NAME=$syncs commits=$commits"; [ "$DB" = mysql ] && extra="$extra binlog_misc_ops=$misc"
   if [ -z "$r" ]; then
@@ -85,6 +92,7 @@ run(){ # users threads label mode [serial-check]
   local verdict=OK
   echo "$r" | grep -q "errors=0 " || verdict="FAIL(errors)"
   echo "$r" | grep -q "invariant=OK" || verdict="FAIL(invariant)"
+  if [ "$commits" -le 0 ]; then verdict="FAIL(commits=0: statistics not read)"; fi
   if [ "${5:-}" = serial-check ] && [ "$syncs" -lt "$commits" ]; then verdict="FAIL($SYNC_NAME<commits: not durable per commit)"; fi
   [ "$verdict" = OK ] || FAILS=$((FAILS + 1))
   log "$r | $extra | $verdict"
