@@ -235,9 +235,14 @@ class NodeOwnershipPostgresTest {
         }
         RuntimeNode d = node("node-d");
         // node-c chết: không trao phòng, không trả phòng; lease của nó hết hạn theo đồng hồ DB.
+        long died = System.nanoTime();
         c.close();
         nodes.remove(c);
         await("node-d serves all rooms", () -> rooms.stream().allMatch(r -> serving(d, r)));
+        long recoveryMs = (System.nanoTime() - died) / 1_000_000;
+        System.out.printf("rooms recovered %d ms after node death (lease TTL %d ms, renew %d ms)%n", recoveryMs,
+                TTL_MS, RENEW_MS);
+        assertThat(recoveryMs).as("SLO 1.2: room recovery after node loss").isLessThan(10_000);
         for (long r : rooms) {
             assertThat(store.head(r).orElseThrow().ownerNode()).isEqualTo("node-d");
             assertThat(statuses(d, r)).isEqualTo(before.get(r));
