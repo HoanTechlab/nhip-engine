@@ -1,0 +1,254 @@
+package bzn.journal;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.UUID;
+import javax.sql.DataSource;
+
+/** {@link JournalStore} trên PostgreSQL, dùng các hàm SQL của migration V1/V2. */
+public final class JdbcJournalStore implements JournalStore {
+
+    private final DataSource ds;
+
+    public JdbcJournalStore(DataSource ds) {
+        this.ds = ds;
+    }
+
+    @Override
+    public void createRoom(long roomId) {
+        exec("SELECT bzn_room_create(?)", ps -> ps.setLong(1, roomId));
+    }
+
+    @Override
+    public OptionalLong fence(long roomId, String node, long seenEpoch) {
+        return queryLong("SELECT bzn_room_fence(?, ?, ?)", ps -> {
+            ps.setLong(1, roomId);
+            ps.setString(2, node);
+            ps.setLong(3, seenEpoch);
+        });
+    }
+
+    @Override
+    public Optional<RoomHead> head(long roomId) {
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT owner_node, owner_epoch, last_seq FROM room_head WHERE room_id = ?")) {
+            ps.setLong(1, roomId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next()
+                        ? Optional.of(new RoomHead(roomId, rs.getString(1), rs.getLong(2), rs.getLong(3)))
+                        : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    @Override
+    public OptionalLong append(long roomId, long epoch, long expectedSeq, UUID recordId, short kind, byte[] payload) {
+        return queryLong("SELECT bzn_journal_append(?, ?, ?, ?, ?, ?)", ps -> {
+            ps.setLong(1, roomId);
+            ps.setLong(2, epoch);
+            ps.setLong(3, expectedSeq);
+            ps.setObject(4, recordId);
+            ps.setShort(5, kind);
+            ps.setBytes(6, payload);
+        });
+    }
+
+    @Override
+    public List<JournalEntry> readAfter(long roomId, long afterSeq) {
+        try (Connection c = ds.getConnection()) {
+            return readAfter(c, roomId, afterSeq);
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    private static List<JournalEntry> readAfter(Connection c, long roomId, long afterSeq) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT seq, owner_epoch, record_id, kind, payload FROM room_journal WHERE room_id = ? AND seq > ? "
+                        + "ORDER BY seq")) {
+            ps.setLong(1, roomId);
+            ps.setLong(2, afterSeq);
+            List<JournalEntry> out = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new JournalEntry(rs.getLong(1), rs.getLong(2), rs.getObject(3, UUID.class),
+                            rs.getShort(4), rs.getBytes(5)));
+                }
+            }
+            return out;
+        }
+    }
+
+    @Override
+    public Optional<RoomLoad> load(long roomId, long afterSeq) {
+        try (Connection c = ds.getConnection()) {
+            boolean auto = c.getAutoCommit();
+            int iso = c.getTransactionIsolation();
+            c.setAutoCommit(false);
+            c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            try {
+                RoomHead head;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT owner_node, owner_epoch, last_seq FROM room_head WHERE room_id = ?")) {
+                    ps.setLong(1, roomId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) {
+                            c.rollback();
+                            return Optional.empty();
+                        }
+                        head = new RoomHead(roomId, rs.getString(1), rs.getLong(2), rs.getLong(3));
+                    }
+                }
+                Snapshot snap = null;
+                long from = afterSeq;
+                if (afterSeq == 0) {
+                    try (PreparedStatement ps = c.prepareStatement("SELECT seq, owner_epoch, state FROM room_snapshot "
+                            + "WHERE room_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 1")) {
+                        ps.setLong(1, roomId);
+                        ps.setLong(2, head.lastSeq());
+                        try (ResultSet rs = ps.executeQuery()) {
+                            if (rs.next()) {
+                                snap = new Snapshot(rs.getLong(1), rs.getLong(2), rs.getBytes(3));
+                                from = snap.seq();
+                            }
+                        }
+                    }
+                }
+                List<JournalEntry> entries = readAfter(c, roomId, from);
+                c.commit();
+                return Optional.of(new RoomLoad(head, snap, entries));
+            } catch (SQLException e) {
+                c.rollback();
+                throw e;
+            } finally {
+                c.setTransactionIsolation(iso);
+                c.setAutoCommit(auto);
+            }
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    @Override
+    public boolean release(long roomId, String node, long epoch) {
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT bzn_room_release(?, ?, ?)")) {
+            ps.setLong(1, roomId);
+            ps.setString(2, node);
+            ps.setLong(3, epoch);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getBoolean(1);
+            }
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    @Override
+    public void saveSnapshot(long roomId, Snapshot snapshot) {
+        exec("INSERT INTO room_snapshot (room_id, seq, owner_epoch, state) VALUES (?, ?, ?, ?) "
+                + "ON CONFLICT (room_id, seq) DO NOTHING", ps -> {
+            ps.setLong(1, roomId);
+            ps.setLong(2, snapshot.seq());
+            ps.setLong(3, snapshot.epoch());
+            ps.setBytes(4, snapshot.state());
+        });
+    }
+
+    @Override
+    public Optional<Snapshot> latestSnapshot(long roomId, long maxSeq) {
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT seq, owner_epoch, state FROM room_snapshot "
+                     + "WHERE room_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 1")) {
+            ps.setLong(1, roomId);
+            ps.setLong(2, maxSeq);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(new Snapshot(rs.getLong(1), rs.getLong(2), rs.getBytes(3)))
+                        : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    @Override
+    public void renewNode(String node, String cell, int ttlMillis) {
+        exec("SELECT bzn_node_renew(?, ?, ?)", ps -> {
+            ps.setString(1, node);
+            ps.setString(2, cell);
+            ps.setInt(3, ttlMillis);
+        });
+    }
+
+    @Override
+    public List<String> liveNodes(String cell) {
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT bzn_live_nodes(?)")) {
+            ps.setString(1, cell);
+            List<String> out = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(rs.getString(1));
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    @Override
+    public List<RoomHead> roomsToClaim(String node) {
+        try (Connection c = ds.getConnection();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT room_id, owner_node, owner_epoch, last_seq FROM bzn_rooms_to_claim(?)")) {
+            ps.setString(1, node);
+            List<RoomHead> out = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new RoomHead(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4)));
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface Binder {
+        void bind(PreparedStatement ps) throws SQLException;
+    }
+
+    private void exec(String sql, Binder binder) {
+        try (Connection c = ds.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+            binder.bind(ps);
+            ps.execute();
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    private OptionalLong queryLong(String sql, Binder binder) {
+        try (Connection c = ds.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+            binder.bind(ps);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                long v = rs.getLong(1);
+                return rs.wasNull() ? OptionalLong.empty() : OptionalLong.of(v);
+            }
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+}

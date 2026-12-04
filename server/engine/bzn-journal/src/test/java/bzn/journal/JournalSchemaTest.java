@@ -58,7 +58,7 @@ class JournalSchemaTest {
 
     private static Long append(Connection c, long room, long epoch, long expectedSeq, String payload)
             throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement("SELECT bzn_journal_append(?, ?, ?, 1::smallint, ?)")) {
+        try (PreparedStatement ps = c.prepareStatement("SELECT bzn_journal_append(?, ?, ?, gen_random_uuid(), 1::smallint, ?)")) {
             ps.setLong(1, room);
             ps.setLong(2, epoch);
             ps.setLong(3, expectedSeq);

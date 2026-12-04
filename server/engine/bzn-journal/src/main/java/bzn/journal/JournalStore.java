@@ -1,0 +1,48 @@
+package bzn.journal;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.UUID;
+
+/**
+ * Lưu trữ journal có rào (ADR-0004, ADR-0005). Mọi phương thức là lời gọi chặn tới CSDL; runtime gọi chúng trên luồng
+ * ảo, không gọi từ actor. Ngoại lệ {@link java.io.UncheckedIOException} hoặc lỗi SQL nghĩa là KHÔNG RÕ kết quả.
+ */
+public interface JournalStore {
+
+    void createRoom(long roomId);
+
+    /** Rào: tăng thế hệ nếu thế hệ hiện tại là {@code seenEpoch}. Rỗng nghĩa là node khác đã giành trước. */
+    OptionalLong fence(long roomId, String node, long seenEpoch);
+
+    Optional<RoomHead> head(long roomId);
+
+    /** Ghi một sự kiện; rỗng nghĩa là đã mất quyền ghi hoặc lệch seq (actor phải dừng hoặc đọc lại). */
+    OptionalLong append(long roomId, long epoch, long expectedSeq, UUID recordId, short kind, byte[] payload);
+
+    /**
+     * Đọc để phục hồi trong MỘT transaction (REPEATABLE READ): head; nếu {@code afterSeq == 0} thì thêm ảnh chụp mới
+     * nhất và journal sau ảnh chụp; nếu không thì journal sau {@code afterSeq}. Rỗng nếu phòng chưa có.
+     */
+    Optional<RoomLoad> load(long roomId, long afterSeq);
+
+    /** Trả phòng sau khi trao: owner_node = NULL, giữ thế hệ. False nếu không còn là chủ đúng thế hệ. */
+    boolean release(long roomId, String node, long epoch);
+
+    /** Các sự kiện có seq > {@code afterSeq}, theo thứ tự seq. */
+    List<JournalEntry> readAfter(long roomId, long afterSeq);
+
+    void saveSnapshot(long roomId, Snapshot snapshot);
+
+    /** Ảnh chụp mới nhất có seq ≤ {@code maxSeq}. */
+    Optional<Snapshot> latestSnapshot(long roomId, long maxSeq);
+
+    /** Gia hạn lease của node (đồng hồ DB). */
+    void renewNode(String node, String cell, int ttlMillis);
+
+    List<String> liveNodes(String cell);
+
+    /** Phòng cần nhận (chưa có chủ, chủ hết lease, hoặc chủ là chính {@code node}), kèm thế hệ hiện tại. */
+    List<RoomHead> roomsToClaim(String node);
+}
