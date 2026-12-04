@@ -17,5 +17,6 @@ include(
     ":server:engine:bzn-testkit",
     ":server:engine:bzn-journal",
     ":server:services:wallet",
+    ":server:services:wallet-tb",
     ":server:architecture-tests",
 )

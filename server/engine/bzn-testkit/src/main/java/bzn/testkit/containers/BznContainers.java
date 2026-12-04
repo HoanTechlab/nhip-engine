@@ -3,6 +3,13 @@ package bzn.testkit.containers;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
+import com.github.dockerjava.api.model.Volume;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.util.List;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -14,6 +21,10 @@ public final class BznContainers {
 
     /** Bản PostgreSQL trong ma trận hỗ trợ của CloudNativePG 1.30 (ADR-0012). */
     public static final String POSTGRES_IMAGE = "postgres:18.7";
+
+    /** TigerBeetle 0.17.9 (7/2026): bản vá mới nhất của 0.17 đủ 7 ngày tuổi ngày 04/12/2026 (S3b). */
+    public static final String TIGERBEETLE_IMAGE = "ghcr.io/tigerbeetle/tigerbeetle:0.17.9";
+    public static final int TIGERBEETLE_PORT = 3000;
 
     private BznContainers() {
     }
@@ -63,5 +74,63 @@ public final class BznContainers {
                 .withPublishAllPorts(false)
                 .withPortBindings(new PortBinding(Ports.Binding.bindIp("127.0.0.1"), ExposedPort.tcp(5432))));
         return c;
+    }
+
+    /**
+     * TigerBeetle một replica (cluster 0), ghi bền (đọc/ghi trực tiếp O_DIRECT, không dùng {@code --development}). Dữ
+     * liệu nằm trong volume ẩn danh, bị xoá cùng container. Ghim vào N lõi cuối như {@link #postgresForLoad}. Cổng chỉ
+     * mở trên 127.0.0.1: cổng ngẫu nhiên do Docker cấp, hoặc (khi {@code stableHostPort}) một cổng trống ngẫu nhiên chọn
+     * trước để container khởi động lại vẫn giữ cổng.
+     * <p>
+     * {@code seccomp=unconfined} là bắt buộc: hồ sơ seccomp mặc định của Docker chặn io_uring, TigerBeetle không chạy
+     * được nếu thiếu (báo "io_uring is not available"). Không dùng thêm quyền nào khác.
+     */
+    public static GenericContainer<?> tigerbeetle(int cpus, String cacheGrid, boolean stableHostPort) {
+        return tigerbeetle(cpus, cacheGrid, stableHostPort, false);
+    }
+
+    /**
+     * Như trên; {@code memoryDisk = true} đặt tệp dữ liệu trên tmpfs (RAM) và dùng {@code --development} (tmpfs không hỗ
+     * trợ O_DIRECT): chỉ để đo trần của chính TigerBeetle khi ổ đĩa không là nút cổ chai, không phải ghi bền, không dùng
+     * để nghiệm thu.
+     */
+    public static GenericContainer<?> tigerbeetle(int cpus, String cacheGrid, boolean stableHostPort,
+                                                  boolean memoryDisk) {
+        GenericContainer<?> c = new GenericContainer<>(DockerImageName.parse(TIGERBEETLE_IMAGE));
+        c.withLabel("bzn.testcontainers", "true");
+        String file = "/data/0_0.tigerbeetle";
+        // Khởi động lại container giữ nguyên tệp dữ liệu: chỉ format khi chưa có.
+        c.withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint("/bin/sh"));
+        String dev = memoryDisk ? " --development" : "";
+        c.withCommand("-c", "set -e; [ -f " + file + " ] || /tigerbeetle format --cluster=0 --replica=0 "
+                + "--replica-count=1" + dev + " " + file + "; exec /tigerbeetle start --addresses=0.0.0.0:"
+                + TIGERBEETLE_PORT + " --cache-grid=" + cacheGrid + dev + " " + file);
+        c.withExposedPorts(TIGERBEETLE_PORT);
+        c.waitingFor(Wait.forLogMessage(".*listening on.*\\n", 1));
+        int total = Runtime.getRuntime().availableProcessors();
+        String cpuset = Math.max(0, total - cpus) + "-" + (total - 1);
+        Ports.Binding binding = stableHostPort
+                ? Ports.Binding.bindIpAndPort("127.0.0.1", freeLoopbackPort())
+                : Ports.Binding.bindIp("127.0.0.1");
+        c.withCreateContainerCmdModifier(cmd -> {
+            if (!memoryDisk) {
+                cmd.withVolumes(new Volume("/data"));
+            }
+            cmd.getHostConfig()
+                    .withTmpFs(memoryDisk ? java.util.Map.of("/data", "rw,size=3g") : java.util.Map.of())
+                    .withCpusetCpus(cpuset)
+                    .withSecurityOpts(List.of("seccomp=unconfined"))
+                    .withPublishAllPorts(false)
+                    .withPortBindings(new PortBinding(binding, ExposedPort.tcp(TIGERBEETLE_PORT)));
+        });
+        return c;
+    }
+
+    private static int freeLoopbackPort() {
+        try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            return s.getLocalPort();
+        } catch (IOException e) {
+            throw new IllegalStateException("no free loopback port", e);
+        }
     }
 }

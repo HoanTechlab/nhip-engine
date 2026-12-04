@@ -13,6 +13,7 @@ assertj = "3.27.7"
 jqwik = "1.10.2"
 archunit = "1.5.1"
 testcontainers = "2.0.5"
+tigerbeetle = "0.17.9"
 
 [libraries]
 protobuf-java = { module = "com.google.protobuf:protobuf-java", version.ref = "protobuf" }
@@ -32,6 +33,7 @@ archunit = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "arc
 testcontainers-bom = { module = "org.testcontainers:testcontainers-bom", version.ref = "testcontainers" }
 testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
 testcontainers-junit = { module = "org.testcontainers:testcontainers-junit-jupiter" }
+tigerbeetle-java = { module = "com.tigerbeetle:tigerbeetle-java", version.ref = "tigerbeetle" }
 
 [plugins]
 protobuf = { id = "com.google.protobuf", version.ref = "protobufPlugin" }

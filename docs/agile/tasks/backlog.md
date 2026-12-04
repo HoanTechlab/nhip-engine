@@ -22,7 +22,7 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | S1 | Sở hữu và rào: `node_lease`, giành phòng (rào → phục hồi → giải quyết việc dở → phục vụ), journal có rào, trao phòng | T-S1-1..7 | Chưa bắt đầu (đã có nền: `bzn_room_fence`, `bzn_journal_append`, test rào mức DB) |
 | S2 | Gateway Netty 4.2: một kết nối đa game, JWT, NATS request–reply, resume, đồng bộ lại | T-S2-1, T-S2-2 | Chưa bắt đầu |
 | S3 | Ví nguyên mẫu PostgreSQL 18.7: giữ tạm/chốt/huỷ/bia mộ, lô liên kết, tài khoản cộng dồn, chủ phân vùng có rào, gom commit, outbox | T-S3-1..6 | Xong trên nhánh `feat/p0.2-s3-wallet`. T-S3-1..5 đạt; T-S3-6 đo được, **chưa đạt** p99 < 20 ms trên máy dev (xem `docs/agile/sprints/P0.2-S3.md`) |
-| S3b | Cùng tải trên TigerBeetle 0.17 | T-S3-7 | Chưa bắt đầu |
+| S3b | Cùng tải trên TigerBeetle 0.17 | T-S3-7 | Xong trên nhánh `feat/p0.2-s3b-tigerbeetle`. Đúng đắn đạt (19 test, bất biến, crash client/server); trên máy dev TigerBeetle thấp hơn PostgreSQL (≈ 4.400 so với 11.800 lệnh/giây, p99 ≈ 1,1 s so với 132 ms) do ổ đĩa (một yêu cầu 10,9 ms); tmpfs ≈ 35.000 lệnh/giây. Cần đo lại trên phần cứng đích ở S5 (xem `docs/agile/sprints/P0.2-S3b.md`) |
 
 ## Sprint P0.3 (tuần 5–6): S4, S5, cổng P0
 
