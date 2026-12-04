@@ -1,0 +1,485 @@
+package bzn.gateway;
+
+import bzn.core.time.Clock;
+import bzn.gateway.auth.AuthException;
+import bzn.gateway.auth.JwtVerifier;
+import bzn.gateway.bus.NatsHeaders;
+import bzn.gateway.bus.Subjects;
+import bzn.gateway.session.RateLimiter;
+import bzn.gateway.session.Session;
+import bzn.gateway.wire.Frames;
+import bzn.protocol.client.v1alpha1.AuthRequest;
+import bzn.protocol.client.v1alpha1.AuthResponse;
+import bzn.protocol.client.v1alpha1.Envelope;
+import bzn.protocol.client.v1alpha1.HelloRequest;
+import bzn.protocol.client.v1alpha1.HelloResponse;
+import bzn.protocol.client.v1alpha1.ResumeRequest;
+import bzn.protocol.client.v1alpha1.ResumeResponse;
+import bzn.protocol.client.v1alpha1.SystemOp;
+import bzn.protocol.client.v1alpha1.WalletOp;
+import bzn.protocol.common.v1alpha1.ErrorCode;
+import com.google.protobuf.InvalidProtocolBufferException;
+import io.nats.client.Message;
+import io.nats.client.impl.Headers;
+import io.netty.buffer.ByteBuf;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.SimpleChannelInboundHandler;
+import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.WebSocketFrame;
+import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
+import io.netty.handler.timeout.IdleStateEvent;
+import io.netty.util.concurrent.ScheduledFuture;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Xử lý một kết nối client: HELLO → AUTH (hoặc RESUME), rồi định tuyến lệnh theo {@code op} và {@code room}.
+ * Mọi callback của kênh này chạy trên một event loop; chỉ phần trả lời từ NATS chạy ở luồng jnats và đi qua
+ * {@link ClientConnection} (an toàn đa luồng).
+ */
+final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame> {
+
+    private static final Logger log = LoggerFactory.getLogger(ConnectionHandler.class);
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Pattern TRACEPARENT = Pattern.compile("[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}");
+    /** Số lần bị giới hạn tần suất liên tiếp trước khi ngắt hẳn kết nối. */
+    private static final int MAX_RATE_VIOLATIONS = 500;
+
+    private final Gateway gw;
+    private final GatewayConfig cfg;
+    private final Clock clock;
+
+    private ClientConnection conn;
+    private RateLimiter preAuthLimiter;
+    private Session session;
+    private boolean hello;
+    private String traceparent;
+    private int rateViolations;
+    private ScheduledFuture<?> authTimer;
+    private ScheduledFuture<?> slowTimer;
+
+    ConnectionHandler(Gateway gw) {
+        super(false);
+        this.gw = gw;
+        this.cfg = gw.config();
+        this.clock = gw.clock();
+    }
+
+    // ---- vòng đời kênh ----
+
+    @Override
+    public void channelActive(ChannelHandlerContext ctx) throws Exception {
+        conn = new ClientConnection(ctx.channel(), cfg.maxPendingWriteBytes(), gw.metrics(), clock);
+        ctx.channel().attr(Gateway.CONNECTION).set(conn);
+        preAuthLimiter = new RateLimiter(cfg.rateBurst(), cfg.ratePerSecond(), clock.nanos());
+        gw.channels().add(ctx.channel());
+        // Chưa AUTH/RESUME xong sau authTimeout thì ngắt (chống giữ kết nối rỗng).
+        authTimer = ctx.executor().schedule(() -> {
+            if (session == null) {
+                log.debug("ngắt kết nối chưa xác thực quá hạn");
+                ctx.close();
+            }
+        }, cfg.authTimeoutMs(), TimeUnit.MILLISECONDS);
+        super.channelActive(ctx);
+    }
+
+    @Override
+    public void channelInactive(ChannelHandlerContext ctx) throws Exception {
+        cancel(authTimer);
+        cancel(slowTimer);
+        if (session != null) {
+            session.detach(conn);
+        }
+        super.channelInactive(ctx);
+    }
+
+    @Override
+    public void userEventTriggered(ChannelHandlerContext ctx, Object evt) throws Exception {
+        if (evt instanceof WebSocketServerProtocolHandler.HandshakeComplete hc) {
+            String tp = hc.requestHeaders().get(NatsHeaders.TRACEPARENT);
+            if (tp != null && TRACEPARENT.matcher(tp).matches()) {
+                traceparent = tp;
+            }
+        } else if (evt instanceof IdleStateEvent) {
+            // Im lặng quá hạn (kể cả không có PING): coi như client chết.
+            gw.metrics().idleClosed.increment();
+            conn.closeWith(1001, "idle timeout");
+        }
+        super.userEventTriggered(ctx, evt);
+    }
+
+    /** Client đọc chậm: socket đầy (vượt high watermark) quá {@code slowClientGraceMs} thì ngắt. */
+    @Override
+    public void channelWritabilityChanged(ChannelHandlerContext ctx) throws Exception {
+        if (!ctx.channel().isWritable()) {
+            if (slowTimer == null) {
+                slowTimer = ctx.executor().schedule(() -> {
+                    if (!ctx.channel().isWritable()) {
+                        gw.metrics().slowClientsClosed.increment();
+                        log.info("ngắt client đọc chậm (socket đầy quá {} ms)", cfg.slowClientGraceMs());
+                        conn.closeWith(1008, "slow consumer");
+                    }
+                }, cfg.slowClientGraceMs(), TimeUnit.MILLISECONDS);
+            }
+        } else {
+            cancel(slowTimer);
+            slowTimer = null;
+        }
+        super.channelWritabilityChanged(ctx);
+    }
+
+    @Override
+    public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+        log.debug("lỗi kênh, đóng", cause);
+        ctx.close();
+    }
+
+    private static void cancel(ScheduledFuture<?> f) {
+        if (f != null) {
+            f.cancel(false);
+        }
+    }
+
+    // ---- nhận khung ----
+
+    @Override
+    protected void channelRead0(ChannelHandlerContext ctx, WebSocketFrame frame) {
+        try {
+            if (frame instanceof BinaryWebSocketFrame bin) {
+                handle(bin.content());
+            } else {
+                conn.closeWith(1003, "binary frames only");
+            }
+        } catch (RuntimeException e) {
+            log.warn("lỗi xử lý khung", e);
+            conn.closeWith(1011, "internal error");
+        } finally {
+            frame.release();
+        }
+    }
+
+    private void handle(ByteBuf content) {
+        long t0 = clock.nanos();
+        Envelope env;
+        try {
+            env = Envelope.parseFrom(content.nioBuffer());
+        } catch (InvalidProtocolBufferException e) {
+            send(Frames.error(0, 0, 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "malformed envelope", 0));
+            return;
+        }
+        int op = env.getOp();
+
+        int wait = (session != null ? session.limiter : preAuthLimiter).tryAcquire(t0);
+        if (wait > 0) {
+            gw.metrics().rateLimited.increment();
+            send(Frames.error(op, env.getRid(), env.getRoom(), ErrorCode.ERROR_CODE_RATE_LIMITED,
+                    "rate limited", wait));
+            if (++rateViolations > MAX_RATE_VIOLATIONS) {
+                conn.closeWith(1008, "rate limit abuse");
+            }
+            return;
+        }
+        rateViolations = 0;
+
+        // Chưa xác thực thì chỉ nhận HELLO, AUTH, RESUME, PING.
+        if (session == null && op != SystemOp.SYSTEM_OP_HELLO_VALUE && op != SystemOp.SYSTEM_OP_AUTH_VALUE
+                && op != SystemOp.SYSTEM_OP_RESUME_VALUE && op != SystemOp.SYSTEM_OP_PING_VALUE) {
+            send(Frames.error(op, env.getRid(), env.getRoom(), ErrorCode.ERROR_CODE_UNAUTHENTICATED,
+                    "authenticate first", 0));
+            conn.closeWith(1008, "unauthenticated");
+            return;
+        }
+
+        switch (op / 1000) {
+            case 0 -> handleSystem(env, t0);
+            case 1 -> handleWallet(env, t0);
+            default -> handleRoomCommand(env, t0);
+        }
+    }
+
+    private void handleSystem(Envelope env, long t0) {
+        long rid = env.getRid();
+        switch (env.getOp()) {
+            case SystemOp.SYSTEM_OP_PING_VALUE ->
+                send(Frames.response(SystemOp.SYSTEM_OP_PONG_VALUE, rid, 0, com.google.protobuf.ByteString.EMPTY));
+            case SystemOp.SYSTEM_OP_PONG_VALUE -> { /* client trả lời PING của server: không cần làm gì */ }
+            case SystemOp.SYSTEM_OP_HELLO_VALUE -> onHello(env);
+            case SystemOp.SYSTEM_OP_AUTH_VALUE -> onAuth(env);
+            case SystemOp.SYSTEM_OP_RESUME_VALUE -> onResume(env);
+            case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> onRoomJoin(env, t0);
+            case SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE -> onRoomLeave(env, t0);
+            case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> forwardToRoom(env, true, t0, null);
+            default -> send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                    "op not accepted from client", 0));
+        }
+    }
+
+    private void onHello(Envelope env) {
+        HelloRequest req;
+        try {
+            req = HelloRequest.parseFrom(env.getBody());
+        } catch (InvalidProtocolBufferException e) {
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "bad HELLO", 0));
+            return;
+        }
+        if (req.getProtocolVersion() != 0 && req.getProtocolVersion() != Frames.PROTOCOL_VERSION) {
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_VERSION_UNSUPPORTED,
+                    "protocol version unsupported", 0));
+            conn.closeWith(1008, "version unsupported");
+            return;
+        }
+        hello = true;
+        send(Frames.response(env.getOp(), env.getRid(), 0, HelloResponse.newBuilder()
+                .setServerTimeMs(clock.millis())
+                .setHeartbeatMs(cfg.heartbeatMs())
+                .setProtocolVersion(Frames.PROTOCOL_VERSION)
+                .build()));
+    }
+
+    private void onAuth(Envelope env) {
+        if (!hello) {
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                    "HELLO required before AUTH", 0));
+            conn.closeWith(1008, "hello required");
+            return;
+        }
+        JwtVerifier.Verified v;
+        try {
+            v = gw.verifier().verify(AuthRequest.parseFrom(env.getBody()).getAccessToken());
+        } catch (AuthException | InvalidProtocolBufferException e) {
+            // Lý do chi tiết chỉ ghi log; client nhận thông báo chung.
+            log.info("AUTH thất bại: {}", e.getMessage());
+            gw.metrics().authFailures.increment();
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_UNAUTHENTICATED,
+                    "invalid token", 0));
+            conn.closeWith(1008, "auth failed");
+            return;
+        }
+        if (session != null) {
+            // Làm mới JWT trên kết nối đang sống; không được đổi user.
+            if (v.userId() != session.userId) {
+                gw.metrics().authFailures.increment();
+                send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_UNAUTHENTICATED,
+                        "user mismatch", 0));
+                conn.closeWith(1008, "auth failed");
+                return;
+            }
+            session.refreshTokenExpiry(v.expiryMs());
+            send(Frames.response(env.getOp(), env.getRid(), 0, authResponse(session)));
+            return;
+        }
+        Session s = new Session(UUID.randomUUID().toString(), v.userId(), newResumeToken(), traceparent,
+                v.expiryMs(), cfg.resumeBufferEvents(),
+                new RateLimiter(cfg.rateBurst(), cfg.ratePerSecond(), clock.nanos()), clock);
+        gw.registry().add(s);
+        // Phản hồi AUTH đi trước; đăng ký sự kiện sau cùng nên không sự kiện nào tới trước phản hồi.
+        s.attach(conn, Frames.response(env.getOp(), env.getRid(), 0, authResponse(s)).toByteArray());
+        session = s;
+        cancel(authTimer);
+        gw.router().subscribeUser(s);
+    }
+
+    private AuthResponse authResponse(Session s) {
+        return AuthResponse.newBuilder()
+                .setUserId(s.userId)
+                .setSessionId(s.id)
+                .setResumeToken(resumeTokenOf(s))
+                .build();
+    }
+
+    private static String newResumeToken() {
+        byte[] b = new byte[32];
+        RANDOM.nextBytes(b);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
+    }
+
+    private String resumeTokenOf(Session s) {
+        return s.resumeTokenText();
+    }
+
+    private void onResume(Envelope env) {
+        if (!hello || session != null) {
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                    "RESUME not allowed here", 0));
+            return;
+        }
+        ResumeRequest req;
+        try {
+            req = ResumeRequest.parseFrom(env.getBody());
+        } catch (InvalidProtocolBufferException e) {
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "bad RESUME", 0));
+            return;
+        }
+        Session s = gw.registry().get(req.getSessionId());
+        boolean ok = s != null && s.resume(conn, req.getResumeToken(), req.getLastSeq(),
+                next -> Frames.response(env.getOp(), env.getRid(), 0,
+                        ResumeResponse.newBuilder().setNextSeq(next).build()).toByteArray());
+        if (!ok) {
+            // Không đóng kết nối: client được phép AUTH ngay trên kết nối này rồi đồng bộ lại.
+            gw.metrics().resumesFailed.increment();
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_RESUME_FAILED,
+                    "resume failed: resync required", 0));
+            return;
+        }
+        gw.metrics().resumesOk.increment();
+        session = s;
+        cancel(authTimer);
+    }
+
+    private void onRoomJoin(Envelope env, long t0) {
+        long room = env.getRoom();
+        if (room == 0) {
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "room required", 0));
+            return;
+        }
+        boolean added = false;
+        if (!session.rooms().contains(room)) {
+            if (session.rooms().size() >= cfg.maxRoomsPerSession()) {
+                send(Frames.error(env.getOp(), env.getRid(), room, ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                        "too many rooms", 0));
+                return;
+            }
+            session.rooms().add(room);
+            // Đăng ký trước khi gửi lệnh tham gia: SUB đi trước PUB trên cùng kết nối NATS nên không lỡ sự kiện.
+            gw.router().subscribeRoom(room, session);
+            added = true;
+        }
+        boolean wasAdded = added;
+        forwardToRoom(env, false, t0, ok -> {
+            if (!ok && wasAdded) {
+                session.rooms().remove(room);
+                gw.router().unsubscribeRoom(room, session);
+            }
+        });
+    }
+
+    private void onRoomLeave(Envelope env, long t0) {
+        long room = env.getRoom();
+        if (room != 0 && session.rooms().remove(room)) {
+            gw.router().unsubscribeRoom(room, session);
+        }
+        forwardToRoom(env, false, t0, null);
+    }
+
+    private void handleWallet(Envelope env, long t0) {
+        if (env.getOp() != WalletOp.WALLET_OP_BALANCES_GET_VALUE) {
+            send(Frames.error(env.getOp(), env.getRid(), env.getRoom(), ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                    "op not accepted from client", 0));
+            return;
+        }
+        forward(env, Subjects.WALLET_BALANCES, true, t0, null);
+    }
+
+    private void handleRoomCommand(Envelope env, long t0) {
+        // Lệnh game: không biết nghiệp vụ, chỉ chuyển cho phòng; phòng tự kiểm quyền theo header user.
+        forwardToRoom(env, false, t0, null);
+    }
+
+    private void forwardToRoom(Envelope env, boolean readOnly, long t0, Consumer<Boolean> done) {
+        if (env.getRoom() == 0) {
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "room required", 0));
+            return;
+        }
+        forward(env, Subjects.roomIn(env.getRoom()), readOnly, t0, done);
+    }
+
+    // ---- chuyển lệnh qua NATS ----
+
+    /**
+     * Gửi lệnh bằng NATS request–reply. {@code readOnly}: lệnh chỉ đọc, an toàn gửi lại; hết giờ thì trả UNAVAILABLE.
+     * Lệnh có thể đổi trạng thái mà hết giờ thì trả OUTCOME_UNKNOWN (lệnh đã rời gateway, kết quả chưa rõ: client
+     * tra lại theo actionId, không tạo lệnh mới). Không có ai nhận thì lệnh chắc chắn chưa chạy: UNAVAILABLE.
+     */
+    private void forward(Envelope env, String subject, boolean readOnly, long t0, Consumer<Boolean> done) {
+        Headers h = new Headers();
+        h.add(NatsHeaders.USER, Long.toUnsignedString(session.userId));
+        h.add(NatsHeaders.SESSION, session.id);
+        h.add(NatsHeaders.GATEWAY, cfg.gatewayId());
+        if (session.traceparent != null) {
+            h.add(NatsHeaders.TRACEPARENT, session.traceparent);
+        }
+        java.util.concurrent.CompletableFuture<Message> f;
+        try {
+            f = gw.bus().request(subject, h, env.toByteArray(), Duration.ofMillis(cfg.requestTimeoutMs()));
+        } catch (RuntimeException e) {
+            log.warn("không gửi được lệnh tới NATS: {}", e.toString());
+            send(unavailable(env));
+            if (done != null) {
+                done.accept(false);
+            }
+            return;
+        }
+        long inbound = clock.nanos() - t0;
+        gw.metrics().commands.increment();
+        gw.metrics().inbound.record(inbound);
+        ClientConnection c = conn;
+        f.whenComplete((msg, err) -> onReply(c, env, readOnly, inbound, done, msg, err));
+    }
+
+    /** Chạy ở luồng jnats. */
+    private void onReply(ClientConnection c, Envelope req, boolean readOnly, long inboundNanos,
+                         Consumer<Boolean> done, Message msg, Throwable err) {
+        long tReply = clock.nanos();
+        if (err != null) {
+            Envelope e = failure(req, err, readOnly);
+            c.send(e.toByteArray());
+            if (done != null) {
+                done.accept(false);
+            }
+            return;
+        }
+        Envelope out;
+        try {
+            Envelope r = Envelope.parseFrom(msg.getData());
+            Envelope.Builder b = r.toBuilder().clearSeq().setRid(req.getRid()).setRoom(req.getRoom());
+            if (r.getOp() == 0) {
+                b.setOp(req.getOp());
+            }
+            out = b.build();
+        } catch (InvalidProtocolBufferException e) {
+            out = Frames.error(req.getOp(), req.getRid(), req.getRoom(), ErrorCode.ERROR_CODE_INTERNAL,
+                    "bad reply from upstream", 0);
+        }
+        if (done != null) {
+            done.accept(!out.hasError() || out.getError().getCode() == ErrorCode.ERROR_CODE_UNSPECIFIED);
+        }
+        c.send(out.toByteArray(), tDone -> {
+            long outbound = tDone - tReply;
+            gw.metrics().outbound.record(outbound);
+            gw.metrics().total.record(inboundNanos + outbound);
+            gw.metrics().replies.increment();
+        });
+    }
+
+    private Envelope failure(Envelope req, Throwable err, boolean readOnly) {
+        Throwable cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
+        if (cause instanceof TimeoutException || cause instanceof CancellationException
+                && !String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT).contains("no responders")) {
+            gw.metrics().requestTimeouts.increment();
+            if (!readOnly) {
+                return Frames.error(req.getOp(), req.getRid(), req.getRoom(),
+                        ErrorCode.ERROR_CODE_OUTCOME_UNKNOWN, "no reply in time; check by actionId", 0);
+            }
+        }
+        return unavailable(req);
+    }
+
+    private static Envelope unavailable(Envelope req) {
+        return Frames.error(req.getOp(), req.getRid(), req.getRoom(), ErrorCode.ERROR_CODE_UNAVAILABLE,
+                "service unavailable", 1000);
+    }
+
+    private void send(Envelope e) {
+        conn.send(e.toByteArray());
+    }
+}
