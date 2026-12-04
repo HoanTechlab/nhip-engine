@@ -1,0 +1,81 @@
+package bzn.architecture;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
+
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchRule;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Quy tắc kiến trúc (CI chặn merge khi vi phạm). Game và lõi engine không tự tạo luồng, không khoá,
+ * không đọc đồng hồ thật ngoài SystemClock, không dùng số thực cho tiền; mã main không phụ thuộc testkit.
+ * Mã sinh từ .proto (bzn.protocol..) và testkit được loại trừ khỏi các quy tắc về luồng.
+ */
+class ArchitectureRulesTest {
+
+    private static JavaClasses classes;
+
+    @BeforeAll
+    static void importClasses() {
+        classes = new ClassFileImporter()
+                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                .importPackages("bzn");
+    }
+
+    @Test
+    void onlySystemClockReadsTheRealClock() {
+        ArchRule rule = noClasses().that().resideOutsideOfPackages("bzn.protocol..", "bzn.testkit..")
+                .and().doNotHaveFullyQualifiedName("bzn.core.time.SystemClock")
+                .should().callMethod(System.class, "currentTimeMillis")
+                .orShould().callMethod(System.class, "nanoTime")
+                .orShould().callMethod(java.time.Instant.class, "now")
+                .because("thời gian đi qua bzn.core.time.Clock để DST thay được đồng hồ");
+        rule.check(classes);
+    }
+
+    @Test
+    void engineAndGamesDoNotStartTheirOwnThreads() {
+        ArchRule rule = noClasses().that().resideInAnyPackage("bzn.core..", "bzn.journal..", "bzn.games..")
+                .should().callConstructor(Thread.class, Runnable.class)
+                .orShould().callMethod(Thread.class, "start")
+                .orShould().dependOnClassesThat().haveFullyQualifiedName("java.util.concurrent.Executors")
+                .because("luồng do runtime quản lý; actor phòng xử lý tuần tự");
+        rule.allowEmptyShould(true).check(classes);
+    }
+
+    @Test
+    void gamesDoNotLock() {
+        ArchRule noLocks = noClasses().that().resideInAPackage("bzn.games..")
+                .should().dependOnClassesThat().resideInAPackage("java.util.concurrent.locks..")
+                .because("logic game chạy trong actor, không cần khoá");
+        noLocks.allowEmptyShould(true).check(classes);
+        ArchRule noSynchronized = noMethods().that().areDeclaredInClassesThat().resideInAPackage("bzn.games..")
+                .should().haveModifier(JavaModifier.SYNCHRONIZED);
+        noSynchronized.allowEmptyShould(true).check(classes);
+    }
+
+    @Test
+    void moneyIsNeverAFloatingPointNumber() {
+        ArchRule rule = fields().that().areDeclaredInClassesThat()
+                .resideInAnyPackage("bzn.core.money..", "bzn.wallet..", "bzn.games..")
+                .should().notHaveRawType(double.class)
+                .andShould().notHaveRawType(float.class)
+                .andShould().notHaveRawType(Double.class)
+                .andShould().notHaveRawType(Float.class)
+                .because("tiền là số nguyên theo đơn vị nhỏ nhất");
+        rule.allowEmptyShould(true).check(classes);
+    }
+
+    @Test
+    void productionCodeDoesNotDependOnTestkit() {
+        noClasses().that().resideOutsideOfPackage("bzn.testkit..")
+                .should().dependOnClassesThat().resideInAPackage("bzn.testkit..")
+                .check(classes);
+    }
+}

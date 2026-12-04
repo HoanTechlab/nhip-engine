@@ -1,4 +1,43 @@
 # bitzero-next
 
 Engine game nhiều cụm và thư viện client mới. Thiết kế: kế hoạch bản 2.1
-(`docs/project/GAME_ENGINE_PLAN_V2_2026-11-29.md` trong repo `game-vin-full`, nhánh `docs/bitzero-upgrade-plan-20261128`).
+(`docs/project/GAME_ENGINE_PLAN_V2_2026-11-29.md` trong repo `game-vin-full`) và
+[ADR](docs/agile/architecture/decisions/README.md). Tiến độ: [backlog](docs/agile/tasks/backlog.md),
+[sprint](docs/agile/sprints/).
+
+## Cấu trúc
+
+| Thư mục | Nội dung |
+| --- | --- |
+| `protocol/` | `.proto` của giao thức client ↔ gateway và kiểu dùng chung; `testdata/` dùng cho test hai phía |
+| `server/engine/bzn-core` | Tiền (`Money`, `Currency`), `Clock`, UUIDv7 và mã dẫn xuất |
+| `server/engine/bzn-protocol` | Mã Java sinh từ `protocol/` |
+| `server/engine/bzn-testkit` | Khung DST (mô phỏng tất định) và container test chỉ bind loopback |
+| `server/engine/bzn-journal` | Schema `room_head`/`room_journal`, rào ghi, phân vùng theo ngày |
+| `server/services/wallet` | Schema ví: sổ cái kép, sổ chống trùng phân vùng theo UUIDv7, `partition_head` |
+| `server/architecture-tests` | Quy tắc ArchUnit |
+| `client/packages/protocol` | `@bzn/protocol`: mã TypeScript sinh bằng protobuf-es |
+| `deploy/dev` | Môi trường dev (PostgreSQL 18.7, NATS 2.15.3, Valkey 9.2.1), mặc định không mở port |
+| `tools/bench/wallet-db` | Bộ đo giao dịch ví trên PostgreSQL/MySQL |
+| `docs/agile` | ADR, backlog, báo cáo sprint |
+
+## Yêu cầu
+
+- JDK 17+ để chạy Gradle; Gradle tự tải JDK 25 (Temurin) cho toolchain.
+- Node.js 24.11+ (CI dùng 26 LTS theo `.node-version`), Corepack để dùng pnpm 12.
+- Docker cho test tích hợp (Testcontainers) và môi trường dev.
+
+## Lệnh thường dùng
+
+```bash
+./gradlew build                          # Java: build, test, ArchUnit, DST 500 seed
+./gradlew test -PdstSeeds=10000 --rerun  # DST dài
+corepack pnpm install
+corepack pnpm check                      # Biome
+corepack pnpm typecheck                  # TypeScript 7
+corepack pnpm test                       # Vitest
+corepack pnpm proto:lint                 # buf lint
+corepack pnpm proto:breaking             # buf breaking so với nhánh main
+deploy/dev/dev.sh up                     # môi trường dev, không mở port
+deploy/dev/dev.sh up --loopback          # mở port trên 127.0.0.1 (15432, 14222, 16379)
+```

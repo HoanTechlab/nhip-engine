@@ -1,0 +1,59 @@
+syntax = "proto3";
+
+package bzn.client.v1alpha1;
+
+import "bzn/common/v1alpha1/common.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "SystemProto";
+option java_package = "bzn.protocol.client.v1alpha1";
+
+message HelloRequest {
+  string client_version = 1;
+  string platform = 2;
+  uint32 protocol_version = 3;
+}
+
+message HelloResponse {
+  uint64 server_time_ms = 1;
+  uint32 heartbeat_ms = 2;
+  uint32 protocol_version = 3;
+}
+
+message AuthRequest {
+  // JWT ngắn hạn; không bao giờ đặt trên URL.
+  string access_token = 1;
+}
+
+message AuthResponse {
+  uint64 user_id = 1;
+  string session_id = 2;
+  string resume_token = 3;
+}
+
+message ResumeRequest {
+  string session_id = 1;
+  string resume_token = 2;
+  uint64 last_seq = 3;
+}
+
+message ResumeResponse {
+  uint64 next_seq = 1;
+}
+
+// Server yêu cầu client đồng bộ lại: ảnh chụp phòng đang tham gia và số dư mọi loại tiền.
+message ResyncRequired {
+  string reason = 1;
+}
+
+message BalancesGetRequest {}
+
+message BalancesGetResponse {
+  repeated bzn.common.v1alpha1.Balance balances = 1;
+}
+
+message BalanceEvent {
+  // UUIDv7; bên nhận chống trùng theo event_id.
+  string event_id = 1;
+  bzn.common.v1alpha1.Balance balance = 2;
+}

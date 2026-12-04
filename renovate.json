@@ -1,0 +1,17 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver", ":semanticCommitTypeAll(chore)"],
+  "timezone": "Asia/Ho_Chi_Minh",
+  "schedule": ["* 0-5 1 * *"],
+  "minimumReleaseAge": "7 days",
+  "packageRules": [
+    { "matchUpdateTypes": ["patch"], "groupName": "patch updates" },
+    { "matchUpdateTypes": ["major"], "dependencyDashboardApproval": true },
+    {
+      "description": "PostgreSQL và Kubernetes chỉ nâng theo ma trận hỗ trợ của CloudNativePG (ADR-0012)",
+      "matchDepNames": ["postgres", "org.testcontainers:testcontainers-postgresql"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
+}

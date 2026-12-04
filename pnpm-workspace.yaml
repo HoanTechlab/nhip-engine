@@ -1,0 +1,11 @@
+packages:
+  - client/packages/*
+
+# Chỉ các gói này được chạy script cài đặt (tải binary theo nền tảng).
+allowBuilds:
+  "@bufbuild/buf": true
+  esbuild: true
+
+# Không cài bản phát hành mới hơn 7 ngày (chống tấn công chuỗi cung ứng). Không thêm ngoại lệ:
+# cần bản mới hơn thì chờ đủ hạn.
+minimumReleaseAge: 10080

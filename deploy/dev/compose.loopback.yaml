@@ -1,0 +1,8 @@
+# Chỉ dùng qua `./dev.sh up --loopback`: mở port trên 127.0.0.1, đổi được bằng biến môi trường.
+services:
+  postgres:
+    ports: ["127.0.0.1:${BZN_PG_PORT:-15432}:5432"]
+  nats:
+    ports: ["127.0.0.1:${BZN_NATS_PORT:-14222}:4222"]
+  valkey:
+    ports: ["127.0.0.1:${BZN_VALKEY_PORT:-16379}:6379"]

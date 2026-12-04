@@ -1,0 +1,76 @@
+# CI chặn merge khi một bước không đạt (kế hoạch bản 2.1 mục 10, việc P0-02).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  java:
+    name: Java build, test, ArchUnit, DST
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+      # Test tích hợp dùng Testcontainers (Docker có sẵn trên runner); DST chạy 1.000 seed mỗi PR.
+      - run: ./gradlew build -PdstSeeds=1000 --console=plain
+
+  client:
+    name: TypeScript lint, typecheck, test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  protocol:
+    name: Protocol lint and breaking-change check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm proto:lint
+      - name: buf breaking against the target branch
+        if: github.event_name == 'pull_request'
+        run: pnpm exec buf breaking protocol --against ".git#branch=origin/${{ github.base_ref }},subdir=protocol"
+      - name: buf breaking against the previous commit
+        if: github.event_name == 'push'
+        run: pnpm exec buf breaking protocol --against ".git#ref=HEAD~1,subdir=protocol"
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure

@@ -1,0 +1,34 @@
+# Backlog P0
+
+Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`, `Chưa bắt đầu`, `Chặn`.
+
+## Sprint P0.1 (tuần 1–2): nền móng
+
+| ID | Việc | Tiêu chí chấp nhận | Trạng thái |
+| --- | --- | --- | --- |
+| P0-01 | Monorepo: Gradle 9.9 + toolchain Java 25, pnpm workspace, Buf, khung `docs/agile` | Clone sạch: `./gradlew build` và `pnpm test` xanh | Xong ([báo cáo](../sprints/P0.1.md)) |
+| P0-02 | CI: build, test, `buf lint`/`buf breaking`, ArchUnit, quét phụ thuộc, Renovate | PR phá schema bị chặn; báo cáo phụ thuộc chạy | Xong phần cấu hình; chạy thật khi repo có remote |
+| P0-03 | ADR 0001–0014 | Mỗi ADR có bối cảnh, quyết định, hệ quả, cách kiểm | Xong |
+| P0-04 | Môi trường dev: PostgreSQL 18.7, NATS 2.15, Valkey 9.2; Testcontainers; không mở port ra ngoài | Một lệnh dựng được; test tích hợp mẫu xanh | Xong |
+| P0-05 | Khung DST (S6) | Lỗi cài cố ý bị DST tìm ra, tái hiện bằng seed | Xong |
+| P0-06 | Giao thức v0: envelope, `Balance`, `Currency`, mã lỗi, mã lệnh; sinh mã Java và TS | Sinh ra cả hai; test khứ hồi | Xong |
+| P0-07 | Chuyển bộ đo ví sang `tools/bench`, thêm PostgreSQL 18.7 | Chạy từ clone sạch; mã thoát đúng; có phép thử âm | Xong |
+| P0-08 | Lược đồ journal và ví bằng Flyway | Migration chạy trên PostgreSQL 18.7; tạo phân vùng tự động | Xong |
+
+## Sprint P0.2 (tuần 3–4): S1, S2, S3
+
+| ID | Việc | Tiêu chí chấp nhận | Trạng thái |
+| --- | --- | --- | --- |
+| S1 | Sở hữu và rào: `node_lease`, giành phòng (rào → phục hồi → giải quyết việc dở → phục vụ), journal có rào, trao phòng | T-S1-1..7 | Chưa bắt đầu (đã có nền: `bzn_room_fence`, `bzn_journal_append`, test rào mức DB) |
+| S2 | Gateway Netty 4.2: một kết nối đa game, JWT, NATS request–reply, resume, đồng bộ lại | T-S2-1, T-S2-2 | Chưa bắt đầu |
+| S3 | Ví nguyên mẫu PostgreSQL 18.7: giữ tạm/chốt/huỷ/bia mộ, lô liên kết, tài khoản cộng dồn, chủ phân vùng có rào, gom commit, outbox | T-S3-1..6 | Chưa bắt đầu (đã có schema) |
+| S3b | Cùng tải trên TigerBeetle 0.17 | T-S3-7 | Chưa bắt đầu |
+
+## Sprint P0.3 (tuần 5–6): S4, S5, cổng P0
+
+| ID | Việc | Tiêu chí chấp nhận | Trạng thái |
+| --- | --- | --- | --- |
+| S4 | `@bzn/net` + `@bzn/state` trên Cocos 3.8.8 | T-S4-1, T-S4-2 | Chưa bắt đầu |
+| S5 | Một ô Kubernetes 1.36 + CloudNativePG 1.30 + PostgreSQL 18.7 | T-S5-1..6 | Chặn: cần D-V2-2 (tài khoản cloud) |
+| P0-09 | Tổng hợp, chốt D-V2-2/4/11/12/13 | Biên bản cổng P0 | Chưa bắt đầu |
+| P0-10 | Backlog P1.1–P1.2 đủ điều kiện bắt đầu | Mỗi việc đạt Definition of Ready | Chưa bắt đầu |

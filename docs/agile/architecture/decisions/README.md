@@ -1,0 +1,21 @@
+# Bản ghi quyết định kiến trúc (ADR)
+
+Nguồn: kế hoạch bản 2.1 (`docs/project/GAME_ENGINE_PLAN_V2_2026-11-29.md` trong repo `game-vin-full`), việc P0-03.
+Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đề xuất" sẽ được chốt hoặc đổi ở cổng P0 (P0-09).
+
+| Số | Tiêu đề | Trạng thái | File |
+| --- | --- | --- | --- |
+| 0001 | Java 25 LTS cho server (luồng ảo; chưa dùng Structured Concurrency) | Chấp nhận | [0001-java-25-lts-server.md](0001-java-25-lts-server.md) |
+| 0002 | Netty 4.2 cho gateway (io_uring, WebSocket nhị phân, một kết nối đa game) | Chấp nhận | [0002-netty-42-gateway.md](0002-netty-42-gateway.md) |
+| 0003 | Protobuf + Buf cho giao thức client và nội bộ | Chấp nhận | [0003-protobuf-buf-protocol.md](0003-protobuf-buf-protocol.md) |
+| 0004 | Quyền ghi kiểm tại nơi commit (`room_head.owner_epoch`) | Chấp nhận | [0004-write-authority-at-commit.md](0004-write-authority-at-commit.md) |
+| 0005 | Rào rồi mới phục hồi (fence-then-recover) khi giành phòng và phân vùng ví | Chấp nhận | [0005-fence-then-recover.md](0005-fence-then-recover.md) |
+| 0006 | Ghi ý định vào journal trước khi gọi ví | Chấp nhận | [0006-journal-before-wallet.md](0006-journal-before-wallet.md) |
+| 0007 | Một CSDL ví vật lý cho P1–P2, 1.024 phân vùng logic, tài khoản cộng dồn | Đề xuất – chốt ở cổng P0 | [0007-single-wallet-db-p1-p2.md](0007-single-wallet-db-p1-p2.md) |
+| 0008 | Sổ cái kép và giữ tạm (hold/post/void), `cancel(transferId)` một ý nghĩa | Chấp nhận | [0008-double-entry-hold-post-void.md](0008-double-entry-hold-post-void.md) |
+| 0009 | UUIDv7 cho mã ngoài và chống trùng; `tx_registry` phân vùng theo chính `tx_id` | Chấp nhận | [0009-uuidv7-ids-tx-registry.md](0009-uuidv7-ids-tx-registry.md) |
+| 0010 | NATS 2.15 + JetStream chỉ để chuyển tin; nguồn sự thật là PostgreSQL | Chấp nhận | [0010-nats-transport-only.md](0010-nats-transport-only.md) |
+| 0011 | Chế độ bầu DB chính theo quorum (Q1 hay Q2) | Đề xuất – chốt ở cổng P0 | [0011-primary-election-quorum-mode.md](0011-primary-election-quorum-mode.md) |
+| 0012 | Ma trận phiên bản được hỗ trợ (CloudNativePG 1.30 + PostgreSQL 18.7 + Kubernetes 1.36) | Chấp nhận | [0012-supported-version-matrix.md](0012-supported-version-matrix.md) |
+| 0013 | Engine client Cocos Creator 3.8.8 LTS + lõi TypeScript không phụ thuộc engine | Đề xuất – chốt trước sprint P0.3 | [0013-client-engine-cocos.md](0013-client-engine-cocos.md) |
+| 0014 | Monorepo `bitzero-next` (Gradle 9.9 + pnpm workspace + Buf) | Chấp nhận | [0014-monorepo-structure.md](0014-monorepo-structure.md) |

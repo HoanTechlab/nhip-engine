@@ -1,0 +1,11 @@
+# Sinh mã TS vào src/gen (không commit). Nguồn: thư mục protocol/ ở gốc repo.
+version: v2
+clean: true
+inputs:
+  - directory: ../../../protocol
+plugins:
+  - local: protoc-gen-es
+    out: src/gen
+    opt:
+      - target=ts
+      - import_extension=js

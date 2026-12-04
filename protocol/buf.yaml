@@ -1,0 +1,10 @@
+# Giao thức client ↔ gateway và các kiểu dùng chung. `buf lint` và `buf breaking` chạy trong CI (ADR-0003).
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

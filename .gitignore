@@ -19,3 +19,7 @@ local/
 .idea/
 .vscode/
 *.iml
+# mã TS sinh từ .proto
+client/packages/*/src/gen/
+.jqwik-database
+.kotlin/

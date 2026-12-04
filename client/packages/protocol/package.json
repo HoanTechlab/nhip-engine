@@ -1,0 +1,25 @@
+{
+  "name": "@bzn/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Mã TypeScript sinh từ protocol/*.proto (protobuf-es 2). Không phụ thuộc engine đồ hoạ.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "buf generate",
+    "typecheck": "buf generate && tsc -p tsconfig.json",
+    "test": "buf generate && vitest run"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0"
+  },
+  "devDependencies": {
+    "@bufbuild/buf": "1.75.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

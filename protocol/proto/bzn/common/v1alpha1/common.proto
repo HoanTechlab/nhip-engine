@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package bzn.common.v1alpha1;
+
+option java_multiple_files = true;
+option java_outer_classname = "CommonProto";
+option java_package = "bzn.protocol.common.v1alpha1";
+
+// Loại tiền. Mã số trùng với bzn.core.money.Currency; không đổi mã đã cấp.
+enum Currency {
+  CURRENCY_UNSPECIFIED = 0;
+  CURRENCY_VIN = 1;
+  CURRENCY_XU = 2;
+}
+
+// Số dư khả dụng của một loại tiền, dùng chung cho phản hồi và sự kiện.
+// Client chỉ nhận nếu (epoch, version) lớn hơn hoặc bằng giá trị đang giữ.
+// version tăng theo tài khoản; epoch chỉ đổi khi đổi nguồn phát version (ví dụ khi chuyển dữ liệu).
+message Balance {
+  Currency currency = 1;
+  int64 amount = 2;
+  uint64 epoch = 3;
+  uint64 version = 4;
+}
+
+// Mã lỗi chuẩn. Nhóm 20+ là lỗi tiền.
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_INTERNAL = 1;
+  ERROR_CODE_INVALID_ARGUMENT = 2;
+  ERROR_CODE_UNAUTHENTICATED = 3;
+  ERROR_CODE_PERMISSION_DENIED = 4;
+  ERROR_CODE_RATE_LIMITED = 5;
+  ERROR_CODE_NOT_FOUND = 6;
+  // Tạm thời không phục vụ được; gửi lại đúng actionId sau retry_after_ms.
+  ERROR_CODE_UNAVAILABLE = 7;
+  ERROR_CODE_VERSION_UNSUPPORTED = 8;
+  ERROR_CODE_SERVER_DRAINING = 9;
+  // Không resume được: client phải lấy ảnh chụp phòng và lấy lại số dư mọi loại tiền.
+  ERROR_CODE_RESUME_FAILED = 10;
+  ERROR_CODE_ROOM_MOVED = 11;
+  ERROR_CODE_PHASE_CLOSED = 12;
+  ERROR_CODE_INSUFFICIENT_FUNDS = 20;
+  ERROR_CODE_DUPLICATE_ACTION_MISMATCH = 21;
+  ERROR_CODE_ACTION_EXPIRED = 22;
+  ERROR_CODE_TX_EXPIRED = 23;
+  // Chưa rõ kết quả; tra lại theo actionId, không tạo lệnh mới.
+  ERROR_CODE_OUTCOME_UNKNOWN = 24;
+}
+
+message Error {
+  ErrorCode code = 1;
+  string message = 2;
+  uint32 retry_after_ms = 3;
+}

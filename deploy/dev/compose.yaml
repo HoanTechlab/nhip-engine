@@ -1,0 +1,55 @@
+# Môi trường dev của bitzero-next: PostgreSQL 18.7, NATS 2.15.3 (JetStream), Valkey 9.2.1.
+# Mặc định KHÔNG mở port nào ra máy chủ. Cần truy cập từ máy thì dùng `./dev.sh up --loopback`
+# (thêm compose.loopback.yaml, chỉ bind 127.0.0.1, kiểm port trống trước). Test tích hợp dùng Testcontainers.
+name: bzn-dev
+
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: bzn
+      POSTGRES_USER: bzn
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+    secrets: [pg_password]
+    volumes:
+      # Từ PostgreSQL 18, image lưu dữ liệu ở /var/lib/postgresql/18/docker: gắn volume vào thư mục cha.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bzn -d bzn"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [bzn]
+
+  nats:
+    image: nats:2.15.3-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - natsdata:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [bzn]
+
+  valkey:
+    image: valkey/valkey:9.2.1
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [bzn]
+
+secrets:
+  pg_password:
+    file: ../../.secrets/dev/pg_password
+
+volumes:
+  pgdata:
+  natsdata:
+
+networks:
+  bzn:

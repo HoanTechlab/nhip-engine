@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package bzn.client.v1alpha1;
+
+import "bzn/common/v1alpha1/common.proto";
+import "google/protobuf/descriptor.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "EnvelopeProto";
+option java_package = "bzn.protocol.client.v1alpha1";
+
+// Khối mã lệnh của một enum *Op: khối N gồm các mã N*1000 .. N*1000+999 (khối 0: 1..999).
+// Mã lệnh là toàn cục trên một kết nối; test ở hai phía kiểm mã nằm đúng khối và không trùng.
+extend google.protobuf.EnumOptions {
+  uint32 op_block = 50001;
+}
+
+// Mọi khung WebSocket nhị phân giữa client và gateway.
+message Envelope {
+  // Mã lệnh toàn cục (một giá trị của một enum *Op).
+  uint32 op = 1;
+  // Mã yêu cầu do client đặt; phản hồi mang lại đúng rid. Bằng 0 với sự kiện.
+  uint64 rid = 2;
+  // Số thứ tự sự kiện trên kết nối, để resume và phát hiện thiếu.
+  uint64 seq = 3;
+  // Phòng đích hoặc nguồn; 0 nếu không gắn phòng.
+  uint64 room = 4;
+  bytes body = 5;
+  bzn.common.v1alpha1.Error error = 6;
+  // Bit 0: body nén zstd.
+  uint32 flags = 7;
+}
+
+// Khối 0: lệnh hệ thống.
+enum SystemOp {
+  option (op_block) = 0;
+  SYSTEM_OP_UNSPECIFIED = 0;
+  SYSTEM_OP_HELLO = 1;
+  SYSTEM_OP_AUTH = 2;
+  SYSTEM_OP_RESUME = 3;
+  SYSTEM_OP_PING = 4;
+  SYSTEM_OP_PONG = 5;
+  SYSTEM_OP_SERVER_DRAINING = 6;
+  SYSTEM_OP_RESYNC_REQUIRED = 7;
+  SYSTEM_OP_ROOM_JOIN = 20;
+  SYSTEM_OP_ROOM_LEAVE = 21;
+  SYSTEM_OP_ROOM_SNAPSHOT = 22;
+}
+
+// Khối 1: ví.
+enum WalletOp {
+  option (op_block) = 1;
+  WALLET_OP_UNSPECIFIED = 0;
+  WALLET_OP_BALANCES_GET = 1000;
+  WALLET_OP_BALANCE_EVENT = 1001;
+}
