@@ -4,7 +4,10 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaConstructorCall;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -18,6 +21,9 @@ import org.junit.jupiter.api.Test;
  * Mã sinh từ .proto (bzn.protocol..) và testkit được loại trừ khỏi các quy tắc về luồng.
  */
 class ArchitectureRulesTest {
+
+    private static final DescribedPredicate<JavaClass> JOURNALED = DescribedPredicate.describe(
+            "bzn.cluster.room.Journaled", c -> c.getFullName().equals("bzn.cluster.room.Journaled"));
 
     private static JavaClasses classes;
 
@@ -41,12 +47,36 @@ class ArchitectureRulesTest {
 
     @Test
     void engineAndGamesDoNotStartTheirOwnThreads() {
-        ArchRule rule = noClasses().that().resideInAnyPackage("bzn.core..", "bzn.journal..", "bzn.games..")
+        ArchRule rule = noClasses().that().resideInAnyPackage("bzn.core..", "bzn.journal..", "bzn.cluster..", "bzn.games..")
                 .should().callConstructor(Thread.class, Runnable.class)
                 .orShould().callMethod(Thread.class, "start")
                 .orShould().dependOnClassesThat().haveFullyQualifiedName("java.util.concurrent.Executors")
                 .because("luồng do runtime quản lý; actor phòng xử lý tuần tự");
         rule.allowEmptyShould(true).check(classes);
+    }
+
+    @Test
+    void clusterLogicDoesNotLock() {
+        noClasses().that().resideInAPackage("bzn.cluster..")
+                .should().dependOnClassesThat().resideInAPackage("java.util.concurrent.locks..")
+                .because("RoomHost và NodeAgent chạy đơn luồng trên hộp thư; cùng mã chạy trong DST")
+                .check(classes);
+        noMethods().that().areDeclaredInClassesThat().resideInAPackage("bzn.cluster..")
+                .should().haveModifier(JavaModifier.SYNCHRONIZED)
+                .check(classes);
+    }
+
+    @Test
+    void onlyRoomHostMarksAValueAsJournaled() {
+        // ADR-0006: cổng ví chỉ nhận Journaled<...>; giá trị này chỉ được tạo sau khi lệnh ghi journal đã commit.
+        noClasses().that().doNotHaveFullyQualifiedName("bzn.cluster.room.RoomHost")
+                .and().doNotHaveFullyQualifiedName("bzn.cluster.room.Journaled")
+                .should().callMethod("bzn.cluster.room.Journaled", "committed", Object.class.getName(), "long",
+                        "long", "long")
+                .orShould().callConstructorWhere(JavaConstructorCall.Predicates.target(
+                        com.tngtech.archunit.core.domain.properties.HasOwner.Predicates.With.owner(JOURNALED)))
+                .because("giá trị Journaled chỉ được tạo sau khi bản ghi journal đã commit")
+                .check(classes);
     }
 
     @Test

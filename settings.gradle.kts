@@ -16,6 +16,8 @@ include(
     ":server:engine:bzn-protocol",
     ":server:engine:bzn-testkit",
     ":server:engine:bzn-journal",
+    ":server:engine:bzn-cluster",
+    ":server:engine:bzn-runtime",
     ":server:services:wallet",
     ":server:architecture-tests",
 )

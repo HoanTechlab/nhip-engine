@@ -7,9 +7,15 @@ import java.util.List;
 /** Dấu vết chạy: băm FNV-1a 64 bit của mọi sự kiện (để so hai lần chạy) và N dòng cuối (để báo lỗi). */
 public final class Trace {
 
-    private static final int TAIL = 60;
+    private static volatile int tailSize = 60;
     private long hash = 0xcbf29ce484222325L;
-    private final ArrayDeque<String> tail = new ArrayDeque<>(TAIL);
+    private final int capacity = tailSize;
+    private final ArrayDeque<String> tail = new ArrayDeque<>(capacity);
+
+    /** Số dòng cuối giữ lại cho các lần chạy sau (tăng lên khi gỡ lỗi một seed). */
+    public static void setTailSize(int lines) {
+        tailSize = lines;
+    }
 
     void record(long at, String label) {
         String line = at + " " + label;
@@ -17,7 +23,7 @@ public final class Trace {
             hash ^= b & 0xff;
             hash *= 0x100000001b3L;
         }
-        if (tail.size() == TAIL) {
+        if (tail.size() == capacity) {
             tail.removeFirst();
         }
         tail.addLast(line);

@@ -84,6 +84,15 @@ public final class SimDb extends SimNode {
         return Optional.ofNullable(store.get(key)).map(type::cast);
     }
 
+    /** Chạy ngay một transaction, không qua mạng (chỉ để dựng dữ liệu ban đầu của kịch bản). */
+    public <R> R execNow(Work<R> work) {
+        Tx tx = new Tx();
+        R value = work.apply(tx);
+        store.putAll(tx.writes);
+        tx.deletes.keySet().forEach(store::remove);
+        return value;
+    }
+
     public long commits() {
         return commits;
     }

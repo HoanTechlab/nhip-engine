@@ -1,0 +1,560 @@
+package bzn.cluster.room;
+
+import bzn.cluster.room.AppendOutcome.Committed;
+import bzn.cluster.room.AppendOutcome.Lost;
+import bzn.cluster.room.AppendOutcome.Unknown;
+import bzn.cluster.room.BetLedger.Bet;
+import bzn.cluster.room.BetLedger.Status;
+import bzn.core.id.Uuid7Generator;
+import bzn.journal.JournalEntry;
+import bzn.journal.Snapshot;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Chủ của một phòng trên một node (kế hoạch bản 2.1 mục 4.3, 5.2; ADR-0004..0006). Đơn luồng: mọi phương thức chạy
+ * trên hộp thư của phòng. Vòng đời: rào → phục hồi → giải quyết việc dở → phục vụ; mất quyền thì dừng ngay.
+ * <ul>
+ *   <li>Chỉ ghi được khi {@code owner_epoch} trong DB bằng đúng thế hệ của mình (kiểm tại nơi commit).</li>
+ *   <li>Ghi journal trước, gọi ví sau: {@code hold} chỉ cho BET_INTENT đã commit, {@code cancel} chỉ cho vé mà
+ *       BETS_LOCKED đã commit quyết định loại. Mọi lần thử lại dùng cùng {@code transferId}.</li>
+ *   <li>Một lần ghi không rõ kết quả: đọc lại journal và nhận ra bản ghi của mình theo {@code recordId}.</li>
+ *   <li>Trả lời "cuối cùng" cho client (HELD, REJECTED, EXCLUDED, CLOSED) chỉ dựa trên sự kiện đã commit, nên không
+ *       bao giờ bị chủ sau làm trái.</li>
+ * </ul>
+ */
+public final class RoomHost {
+
+    public enum Phase { NEW, FENCING, RECOVERING, SERVING, HANDING_OFF, STOPPED, HANDED_OFF }
+
+    /**
+     * Kết quả cho người đặt cược. Cuối cùng: HELD, REJECTED, EXCLUDED (vé bị loại khi khoá cược), CLOSED (ván đã
+     * khoá, vé không được nhận). MOVED: phòng không phục vụ ở đây, gửi lại cùng actionId tới chủ hiện tại.
+     */
+    public enum BetStatus { HELD, REJECTED, EXCLUDED, CLOSED, MOVED, MISMATCH, INVALID }
+
+    public record PlaceBet(UUID actionId, long round, long userId, int currency, long amount) {
+    }
+
+    public sealed interface Reply {
+    }
+
+    public record BetReply(UUID actionId, BetStatus status, UUID transferId, long round) implements Reply {
+    }
+
+    /** Trả lời lệnh chuyển ván. {@code moved}: phòng không phục vụ ở đây. */
+    public record RoundReply(boolean moved, long round, boolean open) implements Reply {
+    }
+
+    private record Deferred(PlaceBet cmd, Object replyTo) {
+    }
+
+    static final long RETRY_MS = 200;
+
+    private final long roomId;
+    private final RoomIo io;
+    private final Uuid7Generator ids;
+    private Phase phase = Phase.NEW;
+    private long epoch;
+    private long lastSeq;
+    private BetLedger ledger = new BetLedger();
+    private final ArrayDeque<JournalRecord> queue = new ArrayDeque<>();
+    private JournalRecord inFlight;
+    private final Map<UUID, PlaceBet> uncommittedActions = new LinkedHashMap<>();
+    private final Map<UUID, List<Object>> waiters = new LinkedHashMap<>();
+    private final List<Deferred> deferred = new ArrayList<>();
+    private final Set<UUID> walletInFlight = new HashSet<>();
+    private final Set<UUID> outcomeQueued = new HashSet<>();
+    private boolean closing;
+    private boolean opening;
+
+    public RoomHost(long roomId, RoomIo io, Uuid7Generator ids) {
+        this.roomId = roomId;
+        this.io = io;
+        this.ids = ids;
+    }
+
+    public long roomId() {
+        return roomId;
+    }
+
+    public Phase phase() {
+        return phase;
+    }
+
+    public long epoch() {
+        return epoch;
+    }
+
+    public long lastSeq() {
+        return lastSeq;
+    }
+
+    /** Trạng thái đã commit (chỉ đọc; dùng cho test và báo cáo). */
+    public BetLedger ledger() {
+        return ledger;
+    }
+
+    // ---------------------------------------------------------------- giành phòng
+
+    /** Bắt đầu giành phòng: rào với thế hệ đã thấy. */
+    public void claim(long seenEpoch) {
+        if (phase != Phase.NEW) {
+            throw new IllegalStateException("claim from " + phase);
+        }
+        phase = Phase.FENCING;
+        io.fence(roomId, seenEpoch);
+    }
+
+    public void onFenced(OptionalLong newEpoch) {
+        if (phase != Phase.FENCING) {
+            return;
+        }
+        if (newEpoch.isEmpty()) {
+            stop(Phase.STOPPED); // node khác đã giành trước, hoặc không rõ
+            return;
+        }
+        epoch = newEpoch.getAsLong();
+        phase = Phase.RECOVERING;
+        io.recover(roomId, 0); // đọc SAU khi rào: thấy mọi thứ chủ cũ đã commit
+    }
+
+    public void onRecovered(Recovery r) {
+        if (phase != Phase.RECOVERING) {
+            return;
+        }
+        if (r.failed()) {
+            io.later(RETRY_MS, () -> {
+                if (phase == Phase.RECOVERING) {
+                    io.recover(roomId, lastSeq);
+                }
+            });
+            return;
+        }
+        if (r.head().ownerEpoch() != epoch) {
+            stop(Phase.STOPPED); // đã bị rào trong lúc đọc
+            return;
+        }
+        if (r.snapshot() != null && r.snapshot().seq() > lastSeq) {
+            ledger = BetLedger.decode(r.snapshot().state());
+            lastSeq = r.snapshot().seq();
+        }
+        boolean inFlightCommitted = false;
+        for (JournalEntry e : r.entries()) {
+            if (e.seq() <= lastSeq) {
+                continue;
+            }
+            if (e.seq() != lastSeq + 1) {
+                throw new IllegalStateException("journal gap in room " + roomId + ": " + lastSeq + " -> " + e.seq());
+            }
+            if (e.epoch() > epoch) {
+                stop(Phase.STOPPED); // chủ mới đã ghi
+                return;
+            }
+            ledger.apply(e);
+            lastSeq = e.seq();
+            if (inFlight != null && e.recordId().equals(inFlight.recordId())) {
+                inFlightCommitted = true;
+            }
+        }
+        phase = Phase.SERVING;
+        if (inFlight != null) {
+            JournalRecord rec = inFlight;
+            inFlight = null;
+            if (inFlightCommitted) {
+                afterCommit(rec);
+            } else {
+                queue.addFirst(rec);
+            }
+        }
+        resolvePending();
+        answerResolvedWaiters();
+        drainDeferred();
+        pump();
+    }
+
+    // ---------------------------------------------------------------- lệnh nghiệp vụ
+
+    public void placeBet(PlaceBet cmd, Object replyTo) {
+        switch (phase) {
+            case NEW, FENCING, RECOVERING -> {
+                deferred.add(new Deferred(cmd, replyTo));
+                return;
+            }
+            case HANDING_OFF, STOPPED, HANDED_OFF -> {
+                io.reply(replyTo, moved(cmd));
+                return;
+            }
+            case SERVING -> {
+                // xử lý dưới đây
+            }
+        }
+        var existing = ledger.byAction(cmd.actionId());
+        if (existing.isPresent()) {
+            Bet b = existing.get();
+            if (!sameContent(b.intent(), cmd)) {
+                io.reply(replyTo, new BetReply(cmd.actionId(), BetStatus.MISMATCH, null, ledger.round()));
+            } else if (b.status().resolved()) {
+                io.reply(replyTo, reply(b));
+            } else {
+                waiters.computeIfAbsent(cmd.actionId(), k -> new ArrayList<>()).add(replyTo);
+            }
+            return;
+        }
+        PlaceBet queued = uncommittedActions.get(cmd.actionId());
+        if (queued != null) {
+            if (!queued.equals(cmd)) {
+                io.reply(replyTo, new BetReply(cmd.actionId(), BetStatus.MISMATCH, null, ledger.round()));
+            } else {
+                waiters.computeIfAbsent(cmd.actionId(), k -> new ArrayList<>()).add(replyTo);
+            }
+            return;
+        }
+        if (cmd.amount() <= 0) {
+            io.reply(replyTo, new BetReply(cmd.actionId(), BetStatus.INVALID, null, ledger.round()));
+            return;
+        }
+        if (closing || (opening && cmd.round() == ledger.round() + 1)) {
+            // Chờ BETS_LOCKED / ROUND_OPENED commit để trả lời dựa trên sự kiện bền.
+            deferred.add(new Deferred(cmd, replyTo));
+            return;
+        }
+        if (cmd.round() < ledger.round() || (cmd.round() == ledger.round() && !ledger.open())) {
+            io.reply(replyTo, new BetReply(cmd.actionId(), BetStatus.CLOSED, null, ledger.round()));
+            return;
+        }
+        if (cmd.round() > ledger.round()) {
+            io.reply(replyTo, moved(cmd)); // ván mình chưa biết: có thể mình đã cũ
+            return;
+        }
+        BetIntent intent = new BetIntent(ids.next(), cmd.actionId(), cmd.round(), cmd.userId(), cmd.currency(),
+                cmd.amount());
+        uncommittedActions.put(cmd.actionId(), cmd);
+        waiters.computeIfAbsent(cmd.actionId(), k -> new ArrayList<>()).add(replyTo);
+        enqueue(BetRoomCodec.intent(ids.next(), intent));
+    }
+
+    /** Chuyển ván: đang mở thì khoá cược; đã khoá và mọi vé đã có kết quả thì mở ván mới. */
+    public void advanceRound(Object replyTo) {
+        if (phase != Phase.SERVING) {
+            io.reply(replyTo, new RoundReply(true, ledger.round(), ledger.open()));
+            return;
+        }
+        if (ledger.open()) {
+            if (!closing) {
+                closing = true;
+                enqueue(BetRoomCodec.locked(ids.next(), ledger.round()));
+            }
+        } else if (!opening && !ledger.hasUnresolved()) {
+            opening = true;
+            enqueue(BetRoomCodec.opened(ids.next(), ledger.round() + 1));
+        }
+        io.reply(replyTo, new RoundReply(false, ledger.round(), ledger.open()));
+    }
+
+    public void onHoldResult(UUID transferId, HoldOutcome outcome) {
+        walletInFlight.remove(transferId);
+        if (phase != Phase.SERVING) {
+            return; // phục hồi sẽ gọi lại ví với cùng transferId
+        }
+        Bet b = ledger.byTransfer(transferId).orElse(null);
+        if (b != null && b.status() == Status.EXCLUDING) {
+            // BETS_LOCKED đã commit trong lúc hold đang bay (cancel bị hoãn vì mã đang bận): giờ mới huỷ.
+            issueCancel(transferId);
+            return;
+        }
+        if (b == null || b.status() != Status.INTENT || outcomeQueued.contains(transferId) || closing) {
+            // Đã có kết quả, hoặc đã/sắp bị quyết định loại: BETS_LOCKED đang chờ ghi sẽ loại mọi vé chưa có
+            // BET_HELD, và cancel sẽ lo phần ví. Ghi BET_HELD sau BETS_LOCKED là vi phạm luật phòng.
+            return;
+        }
+        switch (outcome) {
+            case HELD -> {
+                outcomeQueued.add(transferId);
+                enqueue(BetRoomCodec.held(ids.next(), transferId));
+            }
+            case REJECTED -> {
+                outcomeQueued.add(transferId);
+                enqueue(BetRoomCodec.rejected(ids.next(), transferId));
+            }
+            case UNKNOWN -> io.later(RETRY_MS, () -> {
+                if (phase == Phase.SERVING) {
+                    issueHold(transferId);
+                }
+            });
+        }
+    }
+
+    public void onCancelResult(UUID transferId, boolean confirmed) {
+        walletInFlight.remove(transferId);
+        if (phase != Phase.SERVING) {
+            return;
+        }
+        Bet b = ledger.byTransfer(transferId).orElse(null);
+        if (b == null || b.status() != Status.EXCLUDING || outcomeQueued.contains(transferId)) {
+            return;
+        }
+        if (confirmed) {
+            outcomeQueued.add(transferId);
+            enqueue(BetRoomCodec.excluded(ids.next(), transferId));
+        } else {
+            io.later(RETRY_MS, () -> {
+                if (phase == Phase.SERVING) {
+                    issueCancel(transferId);
+                }
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------- trao phòng có kế hoạch
+
+    /**
+     * Trao phòng ở ranh giới an toàn giữa hai ván: ván đã khoá, mọi vé đã có kết quả, không còn bản ghi chờ.
+     * Trả false nếu chưa tới ranh giới. Các bước: HANDOFF_READY → ảnh chụp → trả phòng (owner_node = NULL);
+     * node được chọn rào với thế hệ hiện tại để nhận.
+     */
+    public boolean handOff() {
+        if (phase != Phase.SERVING || ledger.open() || ledger.hasUnresolved() || inFlight != null || !queue.isEmpty()
+                || !uncommittedActions.isEmpty() || closing || opening || !deferred.isEmpty()) {
+            return false;
+        }
+        phase = Phase.HANDING_OFF;
+        inFlight = BetRoomCodec.handoffReady(ids.next());
+        io.append(roomId, epoch, lastSeq, inFlight);
+        return true;
+    }
+
+    public void onSnapshotSaved(boolean ok) {
+        if (phase != Phase.HANDING_OFF) {
+            return; // ảnh chụp định kỳ: lỗi không sao, lần sau chụp lại
+        }
+        if (ok) {
+            io.release(roomId, epoch);
+        } else {
+            io.later(RETRY_MS, () -> {
+                if (phase == Phase.HANDING_OFF) {
+                    io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, ledger.encode()));
+                }
+            });
+        }
+    }
+
+    /** Trả phòng xong (hoặc không rõ: node sẽ thấy mình vẫn là chủ mà không giữ phòng và trả lại). */
+    public void onReleased(boolean ok) {
+        if (phase == Phase.HANDING_OFF) {
+            stop(Phase.HANDED_OFF);
+        }
+    }
+
+    // ---------------------------------------------------------------- ghi journal
+
+    public void onAppended(AppendOutcome outcome) {
+        if (inFlight == null || (phase != Phase.SERVING && phase != Phase.HANDING_OFF)) {
+            return;
+        }
+        switch (outcome) {
+            case Committed c -> {
+                JournalRecord rec = inFlight;
+                inFlight = null;
+                ledger.apply(new JournalEntry(c.seq(), epoch, rec.recordId(), rec.kind(), rec.payload()));
+                lastSeq = c.seq();
+                afterCommit(rec);
+                pump();
+            }
+            case Lost l -> stop(Phase.STOPPED);
+            case Unknown u -> {
+                if (phase == Phase.HANDING_OFF) {
+                    stop(Phase.STOPPED); // node nhận sẽ rào và đọc lại
+                    return;
+                }
+                phase = Phase.RECOVERING;
+                io.recover(roomId, lastSeq);
+            }
+        }
+    }
+
+    private void enqueue(JournalRecord rec) {
+        queue.addLast(rec);
+        pump();
+    }
+
+    private void pump() {
+        while (phase == Phase.SERVING && inFlight == null && !queue.isEmpty()) {
+            JournalRecord next = queue.pollFirst();
+            if (stillValid(next)) {
+                inFlight = next;
+                io.append(roomId, epoch, lastSeq, inFlight);
+            }
+        }
+    }
+
+    /**
+     * Kiểm lại ngay trước khi ghi, trên trạng thái đã commit mới nhất: bản ghi xếp hàng từ trước có thể đã hết hợp lệ
+     * vì các bản ghi đứng trước nó. Bản ghi không hợp lệ bị bỏ (việc tương ứng sẽ được làm lại theo trạng thái mới).
+     */
+    private boolean stillValid(JournalRecord rec) {
+        return switch (rec.kind()) {
+            case BetRoomCodec.BET_INTENT -> {
+                // Ý định chỉ được xếp khi ván mở và chưa có lệnh khoá, nên luôn đứng trước BETS_LOCKED.
+                if (!ledger.open() || BetRoomCodec.readIntent(rec.payload()).round() != ledger.round()) {
+                    throw new IllegalStateException("queued intent no longer valid in room " + roomId + ": " + rec);
+                }
+                yield true;
+            }
+            case BetRoomCodec.BET_HELD, BetRoomCodec.BET_REJECTED -> {
+                UUID t = BetRoomCodec.readTransferId(rec.payload());
+                boolean ok = ledger.byTransfer(t).map(b -> b.status() == Status.INTENT).orElse(false);
+                if (!ok) {
+                    outcomeQueued.remove(t);
+                }
+                yield ok;
+            }
+            case BetRoomCodec.BET_EXCLUDED -> {
+                UUID t = BetRoomCodec.readTransferId(rec.payload());
+                boolean ok = ledger.byTransfer(t).map(b -> b.status() == Status.EXCLUDING).orElse(false);
+                if (!ok) {
+                    outcomeQueued.remove(t);
+                }
+                yield ok;
+            }
+            case BetRoomCodec.BETS_LOCKED -> {
+                boolean ok = ledger.open() && BetRoomCodec.readRound(rec.payload()) == ledger.round();
+                if (!ok) {
+                    closing = false;
+                }
+                yield ok;
+            }
+            case BetRoomCodec.ROUND_OPENED -> {
+                boolean ok = !ledger.open() && !ledger.hasUnresolved()
+                        && BetRoomCodec.readRound(rec.payload()) == ledger.round() + 1;
+                if (!ok) {
+                    opening = false;
+                }
+                yield ok;
+            }
+            default -> true;
+        };
+    }
+
+    /** Việc làm sau khi một bản ghi của chính mình đã commit (đã áp vào ledger). */
+    private void afterCommit(JournalRecord rec) {
+        switch (rec.kind()) {
+            case BetRoomCodec.BET_INTENT -> {
+                BetIntent i = BetRoomCodec.readIntent(rec.payload());
+                uncommittedActions.remove(i.actionId());
+                issueHold(i.transferId());
+            }
+            case BetRoomCodec.BET_HELD, BetRoomCodec.BET_REJECTED, BetRoomCodec.BET_EXCLUDED -> {
+                UUID t = BetRoomCodec.readTransferId(rec.payload());
+                outcomeQueued.remove(t);
+                ledger.byTransfer(t).ifPresent(this::answer);
+            }
+            case BetRoomCodec.BETS_LOCKED -> {
+                closing = false;
+                resolvePending();
+                drainDeferred();
+            }
+            case BetRoomCodec.ROUND_OPENED -> {
+                opening = false;
+                io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, ledger.encode()));
+                drainDeferred();
+            }
+            case BetRoomCodec.HANDOFF_READY -> io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, ledger.encode()));
+            default -> throw new IllegalStateException("unknown journal kind " + rec.kind());
+        }
+    }
+
+    /** Gọi ví cho mọi vé chưa có kết quả: INTENT → hold, EXCLUDING → cancel. Idempotent theo transferId. */
+    private void resolvePending() {
+        for (Bet b : ledger.unresolved()) {
+            if (b.status() == Status.INTENT) {
+                issueHold(b.intent().transferId());
+            } else {
+                issueCancel(b.intent().transferId());
+            }
+        }
+    }
+
+    private void issueHold(UUID transferId) {
+        Bet b = ledger.byTransfer(transferId).orElseThrow();
+        if (b.status() != Status.INTENT || !walletInFlight.add(transferId)) {
+            return;
+        }
+        io.hold(Journaled.committed(b.intent(), roomId, b.intentSeq(), b.intentEpoch()));
+    }
+
+    private void issueCancel(UUID transferId) {
+        Bet b = ledger.byTransfer(transferId).orElseThrow();
+        if (b.status() != Status.EXCLUDING || !walletInFlight.add(transferId)) {
+            return;
+        }
+        io.cancel(Journaled.committed(new ExcludeDecision(transferId), roomId, b.decisionSeq(), b.decisionEpoch()));
+    }
+
+    private void drainDeferred() {
+        if (deferred.isEmpty()) {
+            return;
+        }
+        List<Deferred> again = new ArrayList<>(deferred);
+        deferred.clear();
+        again.forEach(d -> placeBet(d.cmd(), d.replyTo()));
+    }
+
+    private void answerResolvedWaiters() {
+        for (UUID actionId : List.copyOf(waiters.keySet())) {
+            ledger.byAction(actionId).filter(b -> b.status().resolved()).ifPresent(this::answer);
+        }
+    }
+
+    private void answer(Bet b) {
+        List<Object> ws = waiters.remove(b.intent().actionId());
+        if (ws != null) {
+            BetReply r = reply(b);
+            ws.forEach(w -> io.reply(w, r));
+        }
+    }
+
+    private BetReply reply(Bet b) {
+        BetStatus s = switch (b.status()) {
+            case HELD -> BetStatus.HELD;
+            case REJECTED -> BetStatus.REJECTED;
+            case EXCLUDED -> BetStatus.EXCLUDED;
+            case INTENT, EXCLUDING -> throw new IllegalStateException("not resolved: " + b);
+        };
+        return new BetReply(b.intent().actionId(), s, b.intent().transferId(), b.intent().round());
+    }
+
+    private BetReply moved(PlaceBet cmd) {
+        return new BetReply(cmd.actionId(), BetStatus.MOVED, null, ledger.round());
+    }
+
+    private static boolean sameContent(BetIntent i, PlaceBet c) {
+        return i.round() == c.round() && i.userId() == c.userId() && i.currency() == c.currency()
+                && i.amount() == c.amount();
+    }
+
+    /** Dừng phòng: trả MOVED cho mọi người đang chờ; client gửi lại cùng actionId tới chủ mới. */
+    public void stop(Phase reason) {
+        if (phase == Phase.STOPPED || phase == Phase.HANDED_OFF) {
+            return;
+        }
+        phase = reason;
+        for (var e : waiters.entrySet()) {
+            BetReply r = new BetReply(e.getKey(), BetStatus.MOVED, null, ledger.round());
+            e.getValue().forEach(w -> io.reply(w, r));
+        }
+        waiters.clear();
+        deferred.forEach(d -> io.reply(d.replyTo(), moved(d.cmd())));
+        deferred.clear();
+        queue.clear();
+        inFlight = null;
+        io.stopped(roomId, reason);
+    }
+}

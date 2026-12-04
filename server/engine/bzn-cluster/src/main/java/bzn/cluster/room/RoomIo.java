@@ -1,0 +1,44 @@
+package bzn.cluster.room;
+
+import bzn.journal.Snapshot;
+
+/**
+ * Cổng I/O của {@link RoomHost}. Mọi lời gọi là bất đồng bộ; kết quả phải được đưa lại vào hộp thư của chính phòng
+ * (gọi {@code host.onXxx(...)} trên luồng của actor), không bao giờ gọi đồng thời với actor. Bản cài biết node của
+ * mình (dùng khi rào và trả phòng).
+ */
+public interface RoomIo {
+
+    /** Rào → {@link RoomHost#onFenced}. Không rõ kết quả thì báo rỗng (node sẽ thử giành lại sau). */
+    void fence(long roomId, long seenEpoch);
+
+    /**
+     * Đọc trong MỘT transaction: room_head, (nếu {@code afterSeq == 0}) ảnh chụp mới nhất, và journal sau đó
+     * → {@link RoomHost#onRecovered}.
+     */
+    void recover(long roomId, long afterSeq);
+
+    /** Ghi một bản ghi có rào → {@link RoomHost#onAppended}. */
+    void append(long roomId, long epoch, long expectedSeq, JournalRecord record);
+
+    /** Gọi ví giữ tiền cho một ý định ĐÃ ghi journal → {@link RoomHost#onHoldResult}. */
+    void hold(Journaled<BetIntent> intent);
+
+    /** Gọi ví huỷ ({@code cancel(transferId)}) theo quyết định ĐÃ ghi journal → {@link RoomHost#onCancelResult}. */
+    void cancel(Journaled<ExcludeDecision> decision);
+
+    /** Lưu ảnh chụp → {@link RoomHost#onSnapshotSaved}. */
+    void saveSnapshot(long roomId, Snapshot snapshot);
+
+    /** Trả phòng sau khi trao (owner_node = NULL, giữ thế hệ) → {@link RoomHost#onReleased}. */
+    void release(long roomId, long epoch);
+
+    /** Trả lời người gửi lệnh. */
+    void reply(Object replyTo, RoomHost.Reply reply);
+
+    /** Hẹn giờ; {@code action} chạy trên luồng của actor. */
+    void later(long delayMillis, Runnable action);
+
+    /** Phòng đã dừng (mất quyền, trao xong, hoặc node tự dừng). */
+    void stopped(long roomId, RoomHost.Phase reason);
+}

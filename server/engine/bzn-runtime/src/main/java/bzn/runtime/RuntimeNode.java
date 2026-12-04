@@ -1,0 +1,155 @@
+package bzn.runtime;
+
+import bzn.cluster.node.HostHandle;
+import bzn.cluster.node.NodeAgent;
+import bzn.cluster.room.RoomHost;
+import bzn.core.id.Uuid7Generator;
+import bzn.core.time.Clock;
+import bzn.journal.JournalStore;
+import bzn.journal.JournalUnavailableException;
+import bzn.journal.RoomHead;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
+/**
+ * Một node game chạy thật: {@link NodeAgent} trên hộp thư riêng, mỗi phòng một hộp thư, mọi I/O chặn trên luồng ảo.
+ * Nguyên mẫu S1: chưa có NATS/gateway; lệnh vào phòng qua {@link #route}.
+ */
+public final class RuntimeNode implements AutoCloseable {
+
+    /** Phòng dừng vì lý do nào (để quan sát/báo cáo). */
+    @FunctionalInterface
+    public interface StopListener {
+        void onStopped(String node, long roomId, RoomHost.Phase reason);
+    }
+
+    private final String node;
+    private final String cell;
+    private final NodeAgent.Config config;
+    private final JournalStore store;
+    private final WalletPort wallet;
+    private final BiConsumer<Object, RoomHost.Reply> replies;
+    private final StopListener stops;
+    private final Consumer<Throwable> errors;
+    private final ExecutorService blocking = Executors.newVirtualThreadPerTaskExecutor();
+    private final ScheduledExecutorService timer =
+            Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("bzn-timer").factory());
+    private final Mailbox agentBox;
+    private final Uuid7Generator ids = Uuid7Generator.system();
+    private final NodeAgent agent;
+
+    public RuntimeNode(NodeAgent.Config config, String cell, JournalStore store, WalletPort wallet,
+                       BiConsumer<Object, RoomHost.Reply> replies, StopListener stops, Consumer<Throwable> errors) {
+        this.node = config.node();
+        this.cell = cell;
+        this.config = config;
+        this.store = store;
+        this.wallet = wallet;
+        this.replies = replies;
+        this.stops = stops;
+        this.errors = errors;
+        this.agentBox = new Mailbox(blocking, errors);
+        this.agent = new NodeAgent(config, Clock.system(), new Io());
+    }
+
+    public String node() {
+        return node;
+    }
+
+    public void start() {
+        agentBox.execute(agent::start);
+    }
+
+    /** Phòng đang được node này phục vụ (đọc trên hộp thư của agent). */
+    public CompletableFuture<Optional<HostHandle>> route(long roomId) {
+        CompletableFuture<Optional<HostHandle>> f = new CompletableFuture<>();
+        agentBox.execute(() -> f.complete(agent.hosted(roomId)));
+        return f;
+    }
+
+    public CompletableFuture<List<Long>> hostedRooms() {
+        CompletableFuture<List<Long>> f = new CompletableFuture<>();
+        agentBox.execute(() -> f.complete(agent.hostedRooms()));
+        return f;
+    }
+
+    /** Tắt node: dừng mọi phòng (chủ mới sẽ rào khi lease hết hạn). */
+    @Override
+    public void close() {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        agentBox.execute(() -> {
+            agent.shutdown();
+            done.complete(null);
+        });
+        done.orTimeout(5, TimeUnit.SECONDS).join();
+        timer.shutdownNow();
+        blocking.shutdown();
+    }
+
+    private final class Io implements NodeAgent.NodeIo {
+        @Override
+        public void renew(long sentAtMillis) {
+            blocking.execute(() -> {
+                boolean ok;
+                try {
+                    store.renewNode(node, cell, (int) config.leaseTtlMillis());
+                    ok = true;
+                } catch (JournalUnavailableException e) {
+                    ok = false;
+                }
+                boolean result = ok;
+                agentBox.execute(() -> agent.onRenewed(result, sentAtMillis));
+            });
+        }
+
+        @Override
+        public void scan() {
+            blocking.execute(() -> {
+                try {
+                    List<String> live = store.liveNodes(cell);
+                    List<RoomHead> toClaim = store.roomsToClaim(node);
+                    agentBox.execute(() -> agent.onScanned(live, toClaim));
+                } catch (JournalUnavailableException e) {
+                    // lần quét sau
+                }
+            });
+        }
+
+        @Override
+        public HostHandle open(long roomId) {
+            Mailbox box = new Mailbox(blocking, errors);
+            HostHandle h = new HostHandle(roomId, box);
+            JdbcRoomIo io = new JdbcRoomIo(node, store, wallet, blocking, box, timer, replies, h,
+                    reason -> stops.onStopped(node, roomId, reason));
+            RoomHost host = new RoomHost(roomId, io, ids);
+            io.bind(host);
+            h.bind(host);
+            return h;
+        }
+
+        @Override
+        public void release(long roomId, long epoch) {
+            blocking.execute(() -> {
+                try {
+                    store.release(roomId, node, epoch);
+                } catch (JournalUnavailableException e) {
+                    // lần quét sau
+                }
+            });
+        }
+
+        @Override
+        public void later(long delayMillis, Runnable action) {
+            if (!timer.isShutdown()) {
+                timer.schedule(() -> agentBox.execute(action), delayMillis, TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+}
