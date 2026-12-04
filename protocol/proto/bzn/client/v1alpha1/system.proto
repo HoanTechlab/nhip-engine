@@ -57,3 +57,14 @@ message BalanceEvent {
   string event_id = 1;
   bzn.common.v1alpha1.Balance balance = 2;
 }
+
+// Yêu cầu ảnh chụp phòng (SYSTEM_OP_ROOM_SNAPSHOT); phòng đích nằm ở Envelope.room.
+message RoomSnapshotRequest {}
+
+message RoomSnapshotResponse {
+  uint64 room_id = 1;
+  // Phiên bản trạng thái phòng; client dùng để bỏ sự kiện cũ hơn ảnh chụp.
+  uint64 version = 2;
+  // Trạng thái phòng đã mã hoá theo schema của từng game.
+  bytes state = 3;
+}

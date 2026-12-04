@@ -13,6 +13,9 @@ assertj = "3.27.7"
 jqwik = "1.10.2"
 archunit = "1.5.1"
 testcontainers = "2.0.5"
+netty = "4.2.21.Final"
+jnats = "2.27.0"
+nimbusJose = "10.11"
 
 [libraries]
 protobuf-java = { module = "com.google.protobuf:protobuf-java", version.ref = "protobuf" }
@@ -29,6 +32,14 @@ junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 jqwik = { module = "net.jqwik:jqwik", version.ref = "jqwik" }
 archunit = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
+netty-bom = { module = "io.netty:netty-bom", version.ref = "netty" }
+netty-transport = { module = "io.netty:netty-transport" }
+netty-handler = { module = "io.netty:netty-handler" }
+netty-codec-http = { module = "io.netty:netty-codec-http" }
+netty-epoll = { module = "io.netty:netty-transport-native-epoll" }
+netty-io-uring = { module = "io.netty:netty-transport-native-io_uring" }
+jnats = { module = "io.nats:jnats", version.ref = "jnats" }
+nimbus-jose-jwt = { module = "com.nimbusds:nimbus-jose-jwt", version.ref = "nimbusJose" }
 testcontainers-bom = { module = "org.testcontainers:testcontainers-bom", version.ref = "testcontainers" }
 testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
 testcontainers-junit = { module = "org.testcontainers:testcontainers-junit-jupiter" }
