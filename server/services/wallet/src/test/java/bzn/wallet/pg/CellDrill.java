@@ -331,6 +331,7 @@ public final class CellDrill {
         }
         double runSeconds = (System.nanoTime() - startNanos) / 1e9;
         service.close();
+        out("DRILL_METRICS " + service.metrics());
         verify(seconds, clients, lanes, runSeconds, maxStallMs, stallStartMs, verifyTimeoutS);
     }
 
