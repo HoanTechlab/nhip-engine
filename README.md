@@ -37,7 +37,7 @@ corepack pnpm check                      # Biome
 corepack pnpm typecheck                  # TypeScript 7
 corepack pnpm test                       # Vitest
 corepack pnpm proto:lint                 # buf lint
-corepack pnpm proto:breaking             # buf breaking so với nhánh main
+corepack pnpm proto:breaking             # buf breaking so với nhánh trunk (BZN_PROTO_BASE, mặc định integration/p0.2)
 deploy/dev/dev.sh up                     # môi trường dev, không mở port
 deploy/dev/dev.sh up --loopback          # mở port trên 127.0.0.1 (15432, 14222, 16379)
 ```
