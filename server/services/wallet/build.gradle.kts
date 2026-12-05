@@ -9,3 +9,28 @@ dependencies {
     testImplementation(libs.postgresql)
     testImplementation(libs.flyway.postgresql)
 }
+
+tasks.test {
+    useJUnitPlatform { excludeTags("load") }
+}
+
+// T-S3-6: đo tải trên PostgreSQL ghi bền. Tham số: -Pload.players=100000 -Pload.seconds=60 -Pload.clients=512
+// -Pload.rate=0 (vòng mở: số thao tác/giây) -Pload.lanes=16 -Pload.maxBatch=64 -Pload.lingerMicros=0
+// -Pload.crash=true -Pload.pgCpus=4
+tasks.register<Test>("loadTest") {
+    description = "T-S3-6: đo tải Wallet Service (PostgreSQL 18.7, fsync bật), node chết giữa tải."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("load") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = "3g"
+    testLogging { showStandardStreams = true }
+    listOf("players", "seconds", "clients", "rate", "lanes", "maxBatch", "lingerMicros", "crash", "pgCpus", "fsync", "pglog").forEach { k ->
+        providers.gradleProperty("load.$k").orNull?.let { systemProperty("load.$k", it) }
+    }
+    systemProperty("load.report", layout.buildDirectory.file("reports/wallet-load/result.txt").get().asFile.path)
+    if (providers.gradleProperty("load.gclog").isPresent) {
+        jvmArgs("-Xlog:gc:file=" + layout.buildDirectory.file("reports/wallet-load/gc.log").get().asFile.path)
+    }
+}

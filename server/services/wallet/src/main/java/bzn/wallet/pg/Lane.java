@@ -1,0 +1,394 @@
+package bzn.wallet.pg;
+
+import bzn.core.id.Uuid7;
+import bzn.wallet.api.AccountIds;
+import bzn.wallet.api.TxState;
+import bzn.wallet.api.WalletRequest;
+import bzn.wallet.api.WalletResult;
+import bzn.wallet.api.WalletStatus;
+import java.sql.Array;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Một làn của chủ phân vùng: một kết nối, xử lý TUẦN TỰ các lệnh của các phân vùng thuộc làn, nên mỗi tài khoản người
+ * chơi có tối đa một transaction đang chạy (kế hoạch 5.3). Gom commit: lấy mọi lệnh đang chờ (tới {@code maxBatch}),
+ * chạy trong một transaction, commit một lần. Đầu mỗi transaction kiểm {@code partition_head.owner_epoch} (FOR SHARE):
+ * chủ đã bị rào thì không ghi được gì.
+ */
+final class Lane implements Runnable {
+
+    private static final Logger LOG = Logger.getLogger(Lane.class.getName());
+
+    private final PgWalletService service;
+    private final int index;
+    private final int[] partitions;
+    final BlockingQueue<Op> queue = new LinkedBlockingQueue<>();
+    private volatile boolean running = true;
+    private Connection conn;
+    private final Map<String, PreparedStatement> statements = new HashMap<>();
+    private long nextExpiryMillis;
+
+    Lane(PgWalletService service, int index, int[] partitions) {
+        this.service = service;
+        this.index = index;
+        this.partitions = partitions;
+    }
+
+    void stop() {
+        running = false;
+    }
+
+    /** Ngắt kết nối ngay, không commit (giả lập node chết giữa lô). */
+    void abort() {
+        running = false;
+        Connection c = conn;
+        if (c != null) {
+            try {
+                c.abort(Runnable::run);
+            } catch (SQLException e) {
+                LOG.log(Level.FINE, "abort", e);
+            }
+        }
+    }
+
+    @Override
+    public void run() {
+        Thread.currentThread().setName("wallet-lane-" + index);
+        List<Op> batch = new ArrayList<>(service.config().maxBatch());
+        while (running) {
+            try {
+                Op first = queue.poll(service.config().expiryEveryMillis(), TimeUnit.MILLISECONDS);
+                if (first != null) {
+                    batch.add(first);
+                    if (service.config().lingerMicros() > 0) {
+                        LockSupport.parkNanos(service.config().lingerMicros() * 1_000);
+                    }
+                    queue.drainTo(batch, service.config().maxBatch() - 1);
+                    execute(batch);
+                    batch.clear();
+                }
+                long now = service.clock().millis();
+                if (now >= nextExpiryMillis) {
+                    nextExpiryMillis = now + service.config().expiryEveryMillis();
+                    expireTick();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "lane " + index, e);
+                batch.forEach(o -> o.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)));
+                batch.clear();
+            }
+        }
+        if (!running) {
+            Op o;
+            while ((o = queue.poll()) != null) {
+                o.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+            }
+        }
+        closeQuietly();
+    }
+
+    private Connection conn() throws SQLException {
+        if (conn == null || conn.isClosed()) {
+            if (!running) {
+                // Node đã dừng/chết: không mở kết nối mới để chạy nốt lệnh (bên gọi gửi lại tới chủ mới).
+                throw new SQLException("lane stopped", "08003");
+            }
+            statements.clear();
+            conn = service.dataSource().getConnection();
+            conn.setAutoCommit(false);
+        }
+        return conn;
+    }
+
+    private PreparedStatement ps(String sql) throws SQLException {
+        PreparedStatement p = statements.get(sql);
+        if (p == null) {
+            p = conn().prepareStatement(sql);
+            statements.put(sql, p);
+        }
+        return p;
+    }
+
+    private void closeQuietly() {
+        try {
+            if (conn != null) {
+                conn.close();
+            }
+        } catch (SQLException e) {
+            LOG.log(Level.FINE, "close", e);
+        }
+        conn = null;
+        statements.clear();
+    }
+
+    /** Lỗi ở bước commit: transaction có thể đã commit hoặc chưa. */
+    static final class CommitUnknown extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        CommitUnknown(SQLException cause) {
+            super(cause);
+        }
+    }
+
+    private void execute(List<Op> batch) {
+        List<WalletResult> results;
+        try {
+            results = runInTransaction(batch);
+        } catch (CommitUnknown e) {
+            // Có thể đã commit: bên gọi gửi lại cùng mã để biết kết quả (mọi lệnh idempotent theo mã).
+            batch.forEach(o -> o.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)));
+            closeQuietly();
+            return;
+        } catch (SQLException e) {
+            // Lỗi khi chạy lệnh: transaction chưa commit (đã rollback hoặc kết nối mất). Chạy lại từng lệnh riêng để một
+            // lệnh hỏng không làm hỏng cả lô.
+            resetAfter(e);
+            service.metrics().batchFallbacks.increment();
+            for (Op op : batch) {
+                try {
+                    complete(op, runInTransaction(List.of(op)).getFirst());
+                } catch (CommitUnknown single) {
+                    op.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+                    closeQuietly();
+                } catch (SQLException single) {
+                    resetAfter(single);
+                    op.future().complete(WalletResult.of(mapError(single)));
+                }
+            }
+            return;
+        }
+        service.metrics().batch(batch.size());
+        for (int i = 0; i < batch.size(); i++) {
+            complete(batch.get(i), results.get(i));
+        }
+    }
+
+    private void complete(Op op, WalletResult r) {
+        Fault fault = service.fault();
+        if (fault != null && r.status() != WalletStatus.NOT_OWNER && fault.loseReply(op.request())) {
+            op.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)); // đã commit, mất phản hồi
+        } else {
+            op.future().complete(r);
+        }
+    }
+
+    private void resetAfter(SQLException e) {
+        rollbackQuietly();
+        if (isConnectionFailure(e)) {
+            closeQuietly();
+        }
+    }
+
+    private List<WalletResult> runInTransaction(List<Op> batch) throws SQLException, CommitUnknown {
+        Connection c = conn();
+        long started = service.clock().millis();
+        TreeSet<Integer> parts = new TreeSet<>();
+        batch.forEach(o -> parts.add(o.partition()));
+        Map<Integer, Long> epochs = lockEpochs(parts);
+        List<WalletResult> out = new ArrayList<>(batch.size());
+        BalanceEvents events = new BalanceEvents(batch.size());
+        for (Op op : batch) {
+            Long e = epochs.get(op.partition());
+            if (e == null || e != service.epoch(op.partition())) {
+                service.lost(op.partition());
+                service.metrics().notOwner.increment();
+                out.add(WalletResult.of(WalletStatus.NOT_OWNER));
+                continue;
+            }
+            out.add(run(op, events));
+        }
+        if (events.count() > 0) {
+            // MỘT dòng outbox cho cả lô, cùng transaction: bộ chuyển tách thành từng sự kiện số dư.
+            PreparedStatement p = ps("INSERT INTO outbox (event_id, partition_id, topic, payload) "
+                    + "VALUES (uuidv7(), ?, '" + BalanceEvents.TOPIC + "', ?)");
+            p.setInt(1, events.partition());
+            p.setBytes(2, events.payload());
+            p.executeUpdate();
+        }
+        long committing = service.clock().millis();
+        try {
+            c.commit();
+        } catch (SQLException e) {
+            throw new CommitUnknown(e);
+        }
+        long done = service.clock().millis();
+        WalletMetrics.timing(service.metrics().batchMillis, done - started);
+        WalletMetrics.timing(service.metrics().commitMillis, done - committing);
+        return out;
+    }
+
+    /** Khoá chia sẻ các dòng partition_head tới hết transaction: lệnh rào (UPDATE) phải chờ lô này commit. */
+    private Map<Integer, Long> lockEpochs(TreeSet<Integer> parts) throws SQLException {
+        PreparedStatement p = ps("SELECT partition_id, owner_epoch FROM partition_head WHERE partition_id = ANY(?) "
+                + "FOR SHARE");
+        Array arr = conn().createArrayOf("int4", parts.toArray());
+        p.setArray(1, arr);
+        Map<Integer, Long> out = new HashMap<>();
+        try (ResultSet rs = p.executeQuery()) {
+            while (rs.next()) {
+                out.put(rs.getInt(1), rs.getLong(2));
+            }
+        }
+        return out;
+    }
+
+    private WalletResult run(Op op, BalanceEvents events) throws SQLException {
+        PreparedStatement p;
+        switch (op.request()) {
+            case WalletRequest.Hold h -> {
+                p = ps("SELECT * FROM bzn_wallet_hold(?, ?, ?, ?, ?, ?)");
+                p.setObject(1, h.txId());
+                p.setObject(2, AccountIds.player(h.userId(), h.currency()));
+                p.setObject(3, AccountIds.house(h.game(), h.currency()));
+                p.setLong(4, h.amount());
+                p.setBytes(5, op.hash());
+                p.setObject(6, OffsetDateTime.ofInstant(Instant.ofEpochMilli(h.expiresAtMillis()), ZoneOffset.UTC));
+            }
+            case WalletRequest.Settle s -> {
+                p = ps("SELECT * FROM bzn_wallet_settle(?, ?, ?)");
+                p.setObject(1, s.txId());
+                p.setObject(2, Uuid7.derive(s.txId(), "win"));
+                p.setLong(3, s.payout());
+            }
+            case WalletRequest.Cancel c -> {
+                p = ps("SELECT * FROM bzn_wallet_cancel(?, ?)");
+                p.setObject(1, c.txId());
+                p.setInt(2, op.partition());
+            }
+            case WalletRequest.Credit c -> {
+                p = ps("SELECT * FROM bzn_wallet_credit(?, ?, ?, ?, ?)");
+                p.setObject(1, c.txId());
+                p.setObject(2, c.fromAccount());
+                p.setObject(3, AccountIds.player(c.userId(), c.currency()));
+                p.setLong(4, c.amount());
+                p.setBytes(5, op.hash());
+            }
+            case WalletRequest.Spin s -> {
+                p = ps("SELECT * FROM bzn_wallet_spin(?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                p.setObject(1, s.actionId());
+                p.setObject(2, s.txId());
+                p.setObject(3, AccountIds.player(s.userId(), s.currency()));
+                p.setObject(4, AccountIds.house(s.game(), s.currency()));
+                p.setObject(5, AccountIds.jackpot(s.pot(), s.currency()));
+                p.setLong(6, s.bet());
+                p.setLong(7, s.win());
+                p.setLong(8, s.contribution());
+                p.setBytes(9, op.hash());
+            }
+        }
+        try (ResultSet rs = p.executeQuery()) {
+            rs.next();
+            int code = rs.getInt(1);
+            int state = rs.getInt(2);
+            TxState st = rs.wasNull() ? null : TxState.ofCode(state);
+            WalletResult r = new WalletResult(status(code, op.request(), st), st, rs.getLong(3), rs.getLong(4),
+                    rs.getLong(5));
+            if (code == 0 && st != TxState.CANCELLED) { // số dư người chơi đã đổi (bia mộ không đổi gì)
+                events.add(op.partition(), op.request().userId(), rs.getInt(7), r.available(), r.held(),
+                        rs.getLong(6), r.version());
+            }
+            return r;
+        }
+    }
+
+    private static WalletStatus status(int code, WalletRequest r, TxState st) {
+        return switch (code) {
+            case 0 -> WalletStatus.OK;
+            case 1 -> WalletStatus.DUPLICATE;
+            case 2 -> WalletStatus.INSUFFICIENT_FUNDS;
+            case 3 -> WalletStatus.MISMATCH;
+            case 5 -> WalletStatus.NOT_FOUND;
+            case 6 -> WalletStatus.ALREADY_POSTED;
+            case 7 -> WalletStatus.NOT_PENDING;
+            case 8 -> WalletStatus.NO_ACCOUNT;
+            default -> throw new IllegalStateException("unknown result " + code + " for " + r + " state " + st);
+        };
+    }
+
+    /** Quét khoản giữ hết hạn, tuần tự với post/void trong cùng làn: ai tới trước thắng. */
+    private void expireTick() {
+        if (partitions.length == 0) {
+            return;
+        }
+        try {
+            TreeSet<Integer> owned = new TreeSet<>();
+            for (int p : partitions) {
+                if (service.epoch(p) > 0) {
+                    owned.add(p);
+                }
+            }
+            if (owned.isEmpty()) {
+                return;
+            }
+            Map<Integer, Long> epochs = lockEpochs(owned);
+            List<Integer> mine = new ArrayList<>();
+            for (int p : owned) {
+                Long e = epochs.get(p);
+                if (e != null && e == service.epoch(p)) {
+                    mine.add(p);
+                } else {
+                    service.lost(p);
+                }
+            }
+            PreparedStatement p = ps("SELECT bzn_wallet_expire(?, ?)");
+            p.setArray(1, conn().createArrayOf("int4", mine.toArray()));
+            p.setInt(2, 500);
+            int n;
+            try (ResultSet rs = p.executeQuery()) {
+                rs.next();
+                n = rs.getInt(1);
+            }
+            conn().commit();
+            service.metrics().expired.add(n);
+        } catch (SQLException e) {
+            resetAfter(e);
+            LOG.log(Level.FINE, "expire", e);
+        }
+    }
+
+    private void rollbackQuietly() {
+        try {
+            if (conn != null && !conn.isClosed()) {
+                conn.rollback();
+            }
+        } catch (SQLException e) {
+            closeQuietly();
+        }
+    }
+
+    static boolean isConnectionFailure(SQLException e) {
+        String s = e.getSQLState();
+        return s == null || s.startsWith("08") || s.startsWith("57") || s.equals("XX000");
+    }
+
+    static WalletStatus mapError(SQLException e) {
+        String s = e.getSQLState();
+        if ("23514".equals(s)) {
+            return WalletStatus.TX_EXPIRED; // không có phân vùng cho mã này (cũ hơn phân vùng trực tuyến cũ nhất)
+        }
+        if ("23505".equals(s)) {
+            return WalletStatus.DUPLICATE;
+        }
+        return WalletStatus.OUTCOME_UNKNOWN;
+    }
+}
