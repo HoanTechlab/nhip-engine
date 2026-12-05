@@ -1,0 +1,19 @@
+{
+  "name": "@bzn/state",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kho trạng thái dạng signal cho client: số dư theo loại tiền, phòng, phiên. Không phụ thuộc engine, không phụ thuộc gói chạy nào khác.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

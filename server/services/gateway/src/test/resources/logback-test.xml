@@ -1,0 +1,12 @@
+<configuration>
+    <!-- Test và harness chỉ cần cảnh báo; ghi ra stderr để stdout của harness chỉ có dòng máy đọc được. -->
+    <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+        <target>System.err</target>
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level %logger{20} - %msg%n</pattern>
+        </encoder>
+    </appender>
+    <root level="WARN">
+        <appender-ref ref="STDERR"/>
+    </root>
+</configuration>

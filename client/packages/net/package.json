@@ -1,0 +1,29 @@
+{
+  "name": "@bzn/net",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Một kết nối WebSocket cho mọi game: request/response theo rid, sự kiện có kiểu, heartbeat, resume, đồng bộ lại, kho actionId lưu bền. Không phụ thuộc engine.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "pnpm --dir ../protocol generate",
+    "typecheck": "pnpm generate && tsc -p tsconfig.json",
+    "test": "pnpm generate && vitest run",
+    "test:integration": "pnpm generate && vitest run -c vitest.integration.config.ts",
+    "bundle:size": "pnpm generate && node scripts/bundle-size.mjs",
+    "test:int64-string": "pnpm generate && BUF_BIGINT_DISABLE=1 vitest run test/int64-modes.test.ts"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@bzn/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@bzn/state": "workspace:*",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}
