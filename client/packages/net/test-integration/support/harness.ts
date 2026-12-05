@@ -1,0 +1,232 @@
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import {
+  Connection,
+  type ConnectionOptions,
+  defaultSocketFactory,
+  MemoryStorage,
+  type SocketFactory,
+  type SocketLike,
+} from "../../src/index.js";
+
+const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
+
+export interface HarnessPorts {
+  gatewayA: number;
+  gatewayB: number;
+  control: number;
+  nats: number;
+}
+
+/**
+ * Chạy `bzn.gateway.dev.DevHarness` qua Gradle (NATS thật + hai gateway Java thật + ví/phòng giả), đọc dòng
+ * `DEV_HARNESS_READY`, và dừng bằng cách đóng stdin. Cần `JAVA_HOME` trỏ tới JDK 21 để chạy Gradle, Docker và
+ * toolchain Java 25 của dự án.
+ */
+export class Harness {
+  private constructor(
+    private readonly proc: ChildProcess,
+    readonly ports: HarnessPorts,
+  ) {}
+
+  static async start(): Promise<Harness> {
+    const proc = spawn("./gradlew", ["-q", "--console=plain", ":server:services:gateway:devHarness"], {
+      cwd: REPO_ROOT,
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: true,
+    });
+    const lines: string[] = [];
+    let ports: HarnessPorts | undefined;
+    let early: ((e: Error) => void) | undefined;
+    const ready = new Promise<HarnessPorts>((resolve, reject) => {
+      early = reject;
+      let buf = "";
+      proc.stdout?.on("data", (d: Buffer) => {
+        buf += d.toString("utf8");
+        for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 1);
+          lines.push(line);
+          if (line.startsWith("DEV_HARNESS_READY ")) {
+            ports = JSON.parse(line.slice("DEV_HARNESS_READY ".length)) as HarnessPorts;
+            resolve(ports);
+          }
+        }
+      });
+      proc.stderr?.on("data", (d: Buffer) => lines.push(`[stderr] ${d.toString("utf8").trimEnd()}`));
+      proc.on("exit", (code) => reject(new Error(`harness thoát sớm (mã ${code}):\n${lines.join("\n")}`)));
+    });
+    const timer = setTimeout(
+      () => early?.(new Error(`harness không sẵn sàng sau 240 giây:\n${lines.join("\n")}`)),
+      240_000,
+    );
+    try {
+      return new Harness(proc, await ready);
+    } catch (e) {
+      killTree(proc);
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  url(gateway: "A" | "B"): string {
+    return `ws://127.0.0.1:${gateway === "A" ? this.ports.gatewayA : this.ports.gatewayB}/ws`;
+  }
+
+  private async call(path: string, query: Record<string, string | number | boolean> = {}): Promise<string> {
+    const qs = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString();
+    const res = await fetch(`http://127.0.0.1:${this.ports.control}${path}${qs ? `?${qs}` : ""}`, { method: "POST" });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`${path}: ${res.status} ${text}`);
+    return text;
+  }
+
+  token(user: number): Promise<string> {
+    return this.call("/token", { user });
+  }
+
+  /** Đổi số dư trong ví giả; `publish` = có phát sự kiện hay không. Trả `{amount, epoch, version}` dạng chuỗi. */
+  async setBalance(
+    user: number,
+    currency: "VIN" | "XU",
+    amount: number,
+    publish: boolean,
+  ): Promise<{ currency: string; amount: string; epoch: string; version: string }> {
+    return JSON.parse(await this.call("/balance", { user, currency, amount, publish }));
+  }
+
+  /** Chỉ phát một sự kiện số dư (kể cả cũ), không đổi ví. */
+  async publishRawBalance(user: number, currency: "VIN" | "XU", amount: number, epoch: number, version: number) {
+    await this.call("/balance/raw", { user, currency, amount, epoch, version });
+  }
+
+  async roomEvent(room: number, payload: string): Promise<number> {
+    return Number(await this.call("/room/event", { room, payload }));
+  }
+
+  abortGateway(g: "A" | "B"): Promise<string> {
+    return this.call(`/gateway/${g}/abort`);
+  }
+
+  drainGateway(g: "A" | "B"): Promise<string> {
+    return this.call(`/gateway/${g}/drain`);
+  }
+
+  async state(): Promise<Record<string, { sessions: number; connections: number }>> {
+    return JSON.parse(await this.call("/state"));
+  }
+
+  /** Đóng stdin để harness tự dừng, chờ thoát, rồi kiểm không còn container nào mang nhãn bzn.testcontainers. */
+  async stop(): Promise<void> {
+    this.proc.stdin?.end();
+    const exited = new Promise<void>((resolve) => this.proc.once("exit", () => resolve()));
+    const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 90_000));
+    if ((await Promise.race([exited.then(() => "ok" as const), timeout])) === "timeout") {
+      killTree(this.proc);
+      await exited;
+    }
+    assertNoContainersLeft();
+  }
+}
+
+function killTree(proc: ChildProcess): void {
+  try {
+    if (proc.pid) process.kill(-proc.pid, "SIGTERM");
+  } catch {
+    // đã thoát
+  }
+}
+
+export function assertNoContainersLeft(): void {
+  const out = execFileSync("docker", ["ps", "-a", "--filter", "label=bzn.testcontainers=true", "-q"], {
+    encoding: "utf8",
+  }).trim();
+  if (out !== "") throw new Error(`container sót lại: ${out}`);
+}
+
+/** Cổng giả lập mạng chập chờn trên socket THẬT: chặn nối tới một URL, hoặc đóng socket hiện tại từ phía client. */
+export class SocketGate {
+  private readonly blocked = new Set<string>();
+  private current: SocketLike | undefined;
+  readonly factory: SocketFactory = (url) => {
+    if (this.blocked.has(url)) return failingSocket();
+    const sock = defaultSocketFactory(url);
+    this.current = sock;
+    return sock;
+  };
+
+  block(...urls: string[]): void {
+    for (const u of urls) this.blocked.add(u);
+  }
+
+  unblock(...urls: string[]): void {
+    for (const u of urls) this.blocked.delete(u);
+  }
+
+  /** Đóng socket thật hiện tại (như rớt wifi); gateway thấy TCP đóng và giữ phiên để resume. */
+  dropCurrent(): void {
+    this.current?.close(1000);
+  }
+}
+
+function failingSocket(): SocketLike {
+  const sock: SocketLike = {
+    binaryType: "arraybuffer",
+    send() {
+      throw new Error("không nối được");
+    },
+    close() {},
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  setTimeout(() => {
+    sock.onerror?.({});
+    sock.onclose?.({ code: 1006 });
+  }, 5);
+  return sock;
+}
+
+export async function waitFor(what: string, cond: () => boolean, timeoutMs = 20_000): Promise<void> {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > timeoutMs) throw new Error(`hết giờ chờ: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+export interface ClientKit {
+  conn: Connection;
+  gate: SocketGate;
+  storage: MemoryStorage;
+}
+
+/** Tạo Connection thật (WebSocket thật của Node) tới harness; token lấy từ máy chủ điều khiển. */
+export function makeClient(
+  h: Harness,
+  user: number,
+  urls: string[],
+  overrides: Partial<ConnectionOptions> = {},
+  shared?: { gate?: SocketGate; storage?: MemoryStorage },
+): ClientKit {
+  const gate = shared?.gate ?? new SocketGate();
+  const storage = shared?.storage ?? new MemoryStorage();
+  const conn = new Connection({
+    urls,
+    getToken: () => h.token(user),
+    clientVersion: "it-1",
+    platform: "node-vitest",
+    socketFactory: gate.factory,
+    storage,
+    backoffBaseMs: 40,
+    backoffCapMs: 400,
+    requestTimeoutMs: 5000,
+    onHandlerError: (e) => {
+      throw e;
+    },
+    ...overrides,
+  });
+  return { conn, gate, storage };
+}

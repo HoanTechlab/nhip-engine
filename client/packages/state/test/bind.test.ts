@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import { BalanceStore, type BindableConnection, bindConnection, RoomStore, SessionStore } from "../src/index.js";
+
+/** Kết nối giả tối thiểu để thử việc nối kho; bản chạy thật với `Connection` nằm ở test của @bzn/net. */
+class FakeConn implements BindableConnection {
+  private readonly handlers = new Map<string, Set<(e: never) => void>>();
+  private readonly subs = new Map<number, Set<(e: { room: bigint; body: Uint8Array }) => void>>();
+  on(event: string, handler: (e: never) => void): () => void {
+    const set = this.handlers.get(event) ?? new Set();
+    this.handlers.set(event, set);
+    set.add(handler);
+    return () => set.delete(handler);
+  }
+  subscribe(op: number, handler: (e: { room: bigint; body: Uint8Array }) => void): () => void {
+    const set = this.subs.get(op) ?? new Set();
+    this.subs.set(op, set);
+    set.add(handler);
+    return () => set.delete(handler);
+  }
+  fire(event: string, payload: unknown): void {
+    for (const h of this.handlers.get(event) ?? []) (h as (e: unknown) => void)(payload);
+  }
+  fireOp(op: number, room: bigint, body: Uint8Array): void {
+    for (const h of this.subs.get(op) ?? []) h({ room, body });
+  }
+}
+
+const b = (currency: number, amount: number, version: number) => ({
+  currency,
+  amount: BigInt(amount),
+  epoch: BigInt(1),
+  version: BigInt(version),
+});
+
+describe("bindConnection", () => {
+  it("nối sự kiện, mất kết nối, resumed, resynced, balances và trạng thái vào kho", () => {
+    const conn = new FakeConn();
+    const balances = new BalanceStore();
+    const session = new SessionStore();
+    const rooms = new RoomStore<string>((body) => ({ version: BigInt(body[0] ?? 0), event: "e" }));
+    const off = bindConnection(conn as unknown as BindableConnection, {
+      balances,
+      rooms,
+      session,
+      roomEventOps: [2101],
+    });
+
+    conn.fire("state", { state: "ready" });
+    conn.fire("authenticated", { userId: BigInt(42), sessionId: "s1" });
+    expect(session.online.get()).toBe(true);
+    expect(session.userId.get()).toBe(BigInt(42));
+
+    conn.fire("resynced", {
+      balances: [b(1, 100, 1), b(2, 5, 1)],
+      snapshots: [{ roomId: BigInt(7), version: BigInt(1), state: new Uint8Array() }],
+    });
+    conn.fire("balance", { balance: b(1, 90, 2) });
+    expect(balances.current(1)?.amount).toBe(BigInt(90));
+
+    conn.fire("disconnected", {});
+    expect(balances.needsSync.get()).toBe(true);
+    expect(rooms.needsSync.get()).toBe(true);
+    conn.fire("resumed", {});
+    expect(balances.needsSync.get()).toBe(false);
+    expect(rooms.needsSync.get()).toBe(false);
+
+    conn.fire("disconnected", {});
+    conn.fire("balances", { balances: [b(1, 80, 3), b(2, 5, 1)] });
+    expect(balances.needsSync.get()).toBe(false);
+
+    conn.fireOp(2101, BigInt(7), new Uint8Array([5]));
+    expect(rooms.current(7)?.version).toBe(BigInt(5));
+
+    off();
+    conn.fire("balance", { balance: b(1, 1, 99) });
+    expect(balances.current(1)?.amount).toBe(BigInt(80));
+  });
+});

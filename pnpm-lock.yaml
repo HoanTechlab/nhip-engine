@@ -192,6 +192,31 @@ importers:
         specifier: 1.75.0
         version: 1.75.0
 
+  client/packages/net:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.17.0
+        version: 2.17.0
+      '@bzn/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+    devDependencies:
+      '@bzn/state':
+        specifier: workspace:*
+        version: link:../state
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vite:
+        specifier: 8.4.0
+        version: 8.4.0(@types/node@26.6.11)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
+
   client/packages/protocol:
     dependencies:
       '@bufbuild/protobuf':
@@ -204,6 +229,18 @@ importers:
       '@bufbuild/protoc-gen-es':
         specifier: 2.17.0
         version: 2.17.0(@bufbuild/protobuf@2.17.0)
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
+
+  client/packages/state:
+    devDependencies:
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
