@@ -12,7 +12,7 @@
     "check": "biome ci .",
     "format": "biome check --write .",
     "proto:lint": "buf lint protocol",
-    "proto:breaking": "buf breaking protocol --against '.git#branch=main,subdir=protocol'"
+    "proto:breaking": "buf breaking protocol --against \".git#branch=${BZN_PROTO_BASE:-integration/p0.2},subdir=protocol\""
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

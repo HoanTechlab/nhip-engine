@@ -7,6 +7,14 @@
 - **Quyết định kiến trúc** ở [`architecture/decisions/`](architecture/decisions/README.md). Đổi một quyết định thì
   viết ADR mới thay thế, ghi rõ ADR bị thay.
 
+## Nhánh
+
+- **Trunk của P0 là `integration/p0.2`.** Nhánh `main` chỉ có commit khởi tạo; chưa gộp gì vào `main` cho tới khi
+  chủ dự án quyết định.
+- Mỗi việc làm trên nhánh riêng (`feat/...`, `fix/...`, `chore/...`) tách từ trunk, trong worktree riêng. Xong và kiểm
+  đạt thì gộp vào trunk bằng merge commit.
+- `pnpm proto:breaking` so giao thức với trunk; đổi nhánh so sánh bằng biến `BZN_PROTO_BASE`.
+
 ## Definition of Ready (đủ điều kiện bắt đầu)
 
 Một việc chỉ vào sprint khi có: kết quả mong muốn, phạm vi, tiêu chí chấp nhận kiểm được, phụ thuộc đã rõ, cách kiểm.
