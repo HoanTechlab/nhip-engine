@@ -39,3 +39,15 @@ val loadTest = tasks.register<Test>("loadTest") {
         providers.gradleProperty("load.$key").orNull?.let { systemProperty("bzn.load.$key", it) }
     }
 }
+
+// Môi trường dev cho test client TypeScript (S4): NATS + hai gateway + ví/phòng giả + máy chủ điều khiển loopback.
+// Dừng bằng cách đóng stdin (hoặc Ctrl+C); luôn dừng container. In một dòng `DEV_HARNESS_READY {json}`.
+tasks.register<JavaExec>("devHarness") {
+    group = "verification"
+    description = "Chạy môi trường dev cho test client TypeScript (S4); đóng stdin để dừng"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "bzn.gateway.dev.DevHarness"
+    standardInput = System.`in`
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    environment("TESTCONTAINERS_RYUK_DISABLED", "true")
+}
