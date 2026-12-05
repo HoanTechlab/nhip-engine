@@ -18,6 +18,10 @@ dependencies {
     runtimeOnly(libs.logback.classic)
 
     testImplementation(project(":server:engine:bzn-testkit"))
+    // T-S1-7: chỉ nối phòng và ví thật trong bài kiểm thử giao tiếp xuyên suốt.
+    testImplementation(project(":server:engine:bzn-runtime"))
+    testImplementation(project(":server:services:wallet"))
+    testImplementation(libs.postgresql)
 }
 
 // Netty nạp thư viện gốc (epoll/io_uring) bằng System.loadLibrary; cho phép rõ ràng để không có cảnh báo.
