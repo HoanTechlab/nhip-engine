@@ -88,15 +88,16 @@ export class RoomStore<E = Uint8Array> {
   }
 
   /**
-   * Áp ảnh chụp. Từ chối (trả false, giữ `needsSync`) nếu ảnh chụp cũ hơn phiên bản đã biết: có sự kiện mới hơn tới
-   * trước ảnh chụp, game nên yêu cầu ảnh chụp lại.
+   * Áp ảnh chụp. Phòng đang `needsSync` (mất kết nối, thiếu seq) nhận mọi ảnh chụp: trạng thái cũ không còn tin được,
+   * và sự kiện tới trong lúc đó đã được giữ lại để phát sau ảnh chụp. Phòng đang khớp thì từ chối (trả false) ảnh
+   * chụp cũ hơn phiên bản đã biết: đó là ảnh chụp tới muộn, trạng thái hiện có đã mới hơn.
    */
   applySnapshot(snapshot: RoomSnapshotLike): boolean {
     const roomId = toBigInt(snapshot.roomId);
     const version = toBigInt(snapshot.version);
     const slot = this.slot(roomId);
     const old = slot.peek();
-    if (old && version < old.version) return false;
+    if (old && !old.needsSync && version < old.version) return false;
     const entry: RoomEntry = Object.freeze({
       roomId,
       version,
@@ -118,13 +119,17 @@ export class RoomStore<E = Uint8Array> {
     return true;
   }
 
-  /** Áp một sự kiện phòng thô (thân do game mã hoá). Trả true nếu được nhận hoặc đang chờ ảnh chụp. */
+  /**
+   * Áp một sự kiện phòng thô (thân do game mã hoá). Trả true nếu được nhận hoặc đang chờ. Phòng chưa có ảnh chụp
+   * hoặc đang `needsSync`: giữ sự kiện lại (không áp lên trạng thái đã cũ), phát khi ảnh chụp tới hoặc khi
+   * `clearNeedsSync` (resume thành công: gateway đã phát lại đủ).
+   */
   applyEvent(roomId: Int64Like, body: Uint8Array): boolean {
     const id = toBigInt(roomId);
     const decoded = this.decode(body);
     const version = toBigInt(decoded.version);
     const old = this.slot(id).peek();
-    if (!old) {
+    if (!old || old.needsSync) {
       let list = this.buffered.get(id);
       if (!list) {
         list = [];
@@ -167,13 +172,25 @@ export class RoomStore<E = Uint8Array> {
   }
 
   clearNeedsSync(): void {
+    const flush: bigint[] = [];
     batch(() => {
-      for (const s of this.slots.values()) {
+      for (const [roomId, s] of this.slots) {
         const e = s.peek();
-        if (e?.needsSync) s.set({ ...e, needsSync: false });
+        if (e?.needsSync) {
+          s.set({ ...e, needsSync: false });
+          flush.push(roomId);
+        }
       }
       this.refreshFlag();
     });
+    // Sự kiện giữ lại trong lúc `needsSync`: phát theo thứ tự phiên bản (lọc bản đã có).
+    for (const roomId of flush) {
+      const pending = this.buffered.get(roomId);
+      this.buffered.delete(roomId);
+      if (!pending) continue;
+      pending.sort((a, b) => (a.version < b.version ? -1 : a.version > b.version ? 1 : 0));
+      for (const p of pending) this.accept(roomId, p.version, p.event);
+    }
   }
 
   /** Rời phòng: bỏ mục và sự kiện đang chờ. */

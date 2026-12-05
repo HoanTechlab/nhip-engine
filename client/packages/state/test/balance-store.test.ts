@@ -119,4 +119,16 @@ describe("BalanceStore: needsSync", () => {
     expect(vin).toEqual([1, 3]);
     expect(xu).toEqual([2]);
   });
+
+  it("cùng (epoch, version) mà khác số tiền: giữ bản cũ, đánh dấu cần đồng bộ lại", () => {
+    const store = new BalanceStore();
+    store.applySnapshot([{ currency: 1, amount: BigInt(100), epoch: BigInt(1), version: BigInt(3) }]);
+    expect(store.applyEvent({ currency: 1, amount: BigInt(999), epoch: BigInt(1), version: BigInt(3) })).toBe(false);
+    expect(store.current(1)).toMatchObject({ amount: BigInt(100), needsSync: true });
+    // Bản mới hơn thật sự vẫn được nhận.
+    expect(
+      store.applySnapshot([{ currency: 1, amount: BigInt(90), epoch: BigInt(1), version: BigInt(4) }]),
+    ).toBeUndefined();
+    expect(store.current(1)).toMatchObject({ amount: BigInt(90), needsSync: false });
+  });
 });

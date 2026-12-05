@@ -286,6 +286,12 @@ export class FakeGateway {
       conn.close(1008);
       return;
     }
+    if (
+      (op === SystemOp.ROOM_JOIN || op === SystemOp.ROOM_SNAPSHOT || op === WalletOp.BALANCES_GET) &&
+      this.scripted(conn, op, rid, room)
+    ) {
+      return;
+    }
     switch (op) {
       case SystemOp.PING:
         this.reply(conn, SystemOp.PONG, rid, BigInt(0));
@@ -350,6 +356,19 @@ export class FakeGateway {
       default:
         this.onCommand(conn, { op, rid, room, body: env.body });
     }
+  }
+
+  /** Hành vi cài sẵn (`failNext`) cho lệnh hệ thống của bước đồng bộ lại. Trả true nếu đã xử lý (im lặng hoặc lỗi). */
+  private scripted(conn: ServerConn, op: number, rid: bigint, room: bigint): boolean {
+    const i = this.script.findIndex((x) => x.op === op);
+    if (i < 0) return false;
+    const behavior = this.script.splice(i, 1)[0]?.behavior;
+    if (behavior?.kind === "silent") return true;
+    if (behavior?.kind === "error") {
+      this.error(conn, op, rid, room, behavior.code, behavior.retryAfterMs ?? 0);
+      return true;
+    }
+    return false;
   }
 
   private onAuth(conn: ServerConn, env: { op: number; rid: bigint; body: Uint8Array }): void {

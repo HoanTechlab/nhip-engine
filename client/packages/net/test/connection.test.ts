@@ -1,5 +1,6 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import { Currency, EnvelopeSchema, ErrorCode, SystemOp, WalletOp } from "@bzn/protocol";
+import { BalanceStore, bindConnection } from "@bzn/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type Connection,
@@ -551,6 +552,122 @@ describe("tiện ích", () => {
     await tick();
     expect(conn.state).toBe("ready");
     expect(seen).toHaveLength(1);
+    conn.stop();
+  });
+});
+
+describe("sửa sau review S4", () => {
+  it("stop() trong lúc chờ getToken: giữ stopped (không bị ghi đè thành resyncing), start() lại được", async () => {
+    const r = makeRig();
+    let release: ((t: string) => void) | undefined;
+    let calls = 0;
+    const conn = r.make({
+      getToken: () => {
+        calls++;
+        if (calls === 1) return new Promise<string>((res) => (release = res));
+        return Promise.resolve("jwt:42");
+      },
+    });
+    conn.start();
+    await tick();
+    expect(conn.state).toBe("authenticating");
+    conn.stop();
+    release?.("jwt:42");
+    await tick(100);
+    expect(conn.state).toBe("stopped");
+    conn.start();
+    await tick();
+    expect(conn.state).toBe("ready");
+    conn.stop();
+  });
+
+  it("rớt khi đang chờ getToken: trạng thái giữ backoff cho tới lần nối sau", async () => {
+    const r = makeRig();
+    let release: ((t: string) => void) | undefined;
+    let calls = 0;
+    const conn = r.make({
+      getToken: () => {
+        calls++;
+        if (calls === 1) return new Promise<string>((res) => (release = res));
+        return Promise.resolve("jwt:42");
+      },
+    });
+    conn.start();
+    await tick();
+    r.a.dropConnections();
+    await tick();
+    expect(conn.state).toBe("backoff");
+    release?.("jwt:42");
+    await tick();
+    expect(conn.state).toBe("backoff");
+    await tick(1000);
+    expect(conn.state).toBe("ready");
+    conn.stop();
+  });
+
+  it("RESYNC_REQUIRED đang chạy thì rớt; RESUME thành công vẫn chạy lại đồng bộ, không xoá cờ sớm", async () => {
+    const r = makeRig();
+    r.net.world.set(USER, Currency.VIN, 10, false);
+    const conn = r.make();
+    const balances = new BalanceStore();
+    bindConnection(conn, { balances });
+    const reasons: string[] = [];
+    const resumed: boolean[] = [];
+    conn.on("resynced", (e) => reasons.push(e.reason));
+    conn.on("resumed", (e) => resumed.push(e.resyncPending));
+    conn.start();
+    await tick();
+    r.net.world.set(USER, Currency.VIN, 99, false); // lỡ, không có sự kiện
+    r.a.failNext(WalletOp.BALANCES_GET, { kind: "silent" }); // lượt đồng bộ lại treo
+    r.a.publishUser(USER, SystemOp.RESYNC_REQUIRED, new Uint8Array());
+    await tick();
+    r.a.dropConnections(); // rớt khi lượt đồng bộ lại chưa xong
+    await tick(1000);
+    expect(conn.state).toBe("ready");
+    expect(resumed).toEqual([true]);
+    expect(r.a.authCount).toBe(1);
+    expect(reasons).toEqual(["connect", "server"]);
+    expect(balances.current(Currency.VIN)).toMatchObject({ amount: BigInt(99), needsSync: false });
+    conn.stop();
+  });
+
+  it("lượt đồng bộ lại đầu tiên sau AUTH bị rớt; lần sau RESUME được vẫn lấy số dư", async () => {
+    const r = makeRig();
+    r.net.world.set(USER, Currency.VIN, 10, false);
+    r.a.failNext(WalletOp.BALANCES_GET, { kind: "silent" });
+    const conn = r.make({ urls: [GW_A] });
+    const reasons: string[] = [];
+    conn.on("resynced", (e) => reasons.push(e.reason));
+    conn.start();
+    await tick();
+    expect(conn.state).toBe("resyncing");
+    r.a.dropConnections();
+    await tick(1000);
+    expect(conn.state).toBe("ready");
+    expect(r.a.resumeAttempts).toBe(1);
+    expect(r.a.authCount).toBe(1);
+    expect(reasons).toEqual(["connect"]);
+    conn.stop();
+  });
+
+  it("RATE_LIMITED khi đồng bộ lại: chờ retry_after_ms rồi thử lại, không bỏ socket", async () => {
+    const r = makeRig();
+    const conn = r.make();
+    const reasons: string[] = [];
+    const lost: string[] = [];
+    conn.on("resynced", (e) => reasons.push(e.reason));
+    conn.on("disconnected", (e) => lost.push(e.reason));
+    conn.start();
+    await tick();
+    await conn.joinRoom(ROOM);
+    r.a.failNext(SystemOp.ROOM_SNAPSHOT, { kind: "error", code: ErrorCode.RATE_LIMITED, retryAfterMs: 300 });
+    r.a.publishUser(USER, SystemOp.RESYNC_REQUIRED, new Uint8Array());
+    await tick(100);
+    expect(reasons).toEqual(["connect"]);
+    await tick(300);
+    expect(reasons).toEqual(["connect", "server"]);
+    expect(lost).toEqual([]);
+    expect(conn.state).toBe("ready");
     conn.stop();
   });
 });

@@ -89,6 +89,69 @@ describe("lệnh đang chờ (actionId lưu bền)", () => {
     conn.stop();
   });
 
+  it("INTERNAL (trả lời hỏng từ phòng): kết quả chưa rõ nên giữ lệnh và gửi lại cùng actionId", async () => {
+    const r = makeRig();
+    const conn = await ready(r);
+    r.a.failNext(OP_PLACE_BET, { kind: "error", code: ErrorCode.INTERNAL });
+    const reply = conn.sendAction(OP_PLACE_BET, ROOM, betBody("act-1", 100), "act-1");
+    await tick(100);
+    expect(conn.pendingActionCount).toBe(1);
+    await tick(5000);
+    await expect(reply).resolves.toBeDefined();
+    expect(bets(r)).toBe(2);
+    expect(r.net.world.executions.get("act-1")).toBe(1);
+    expect(conn.pendingActionCount).toBe(0);
+    conn.stop();
+  });
+
+  it("gọi lại sendAction khi đang chờ hẹn gửi lại: không gửi thêm bản thứ hai", async () => {
+    const r = makeRig();
+    const conn = await ready(r);
+    r.a.failNext(OP_PLACE_BET, { kind: "error", code: ErrorCode.UNAVAILABLE, retryAfterMs: 1000 });
+    const p1 = conn.sendAction(OP_PLACE_BET, ROOM, betBody("act-1", 100), "act-1");
+    await tick(10);
+    expect(bets(r)).toBe(1);
+    const p2 = conn.sendAction(OP_PLACE_BET, ROOM, betBody("act-1", 100), "act-1");
+    await tick(10);
+    expect(bets(r)).toBe(1); // tôn trọng retry_after_ms, không gửi ngay
+    await tick(1000);
+    expect(bets(r)).toBe(2);
+    await expect(p1).resolves.toBeDefined();
+    expect(p2).toBe(p1);
+    await tick(5000);
+    expect(bets(r)).toBe(2);
+    conn.stop();
+  });
+
+  it("không ghi được việc xoá lệnh đã xong: báo lỗi qua sự kiện error", async () => {
+    const r = makeRig();
+    let failWrites = false;
+    const inner = new MemoryStorage();
+    const storage: KeyValueStorage = {
+      getItem: (k) => inner.getItem(k),
+      setItem: (k, v) => {
+        if (failWrites) throw new Error("disk full");
+        inner.setItem(k, v);
+      },
+      removeItem: (k) => {
+        if (failWrites) throw new Error("disk full");
+        inner.removeItem(k);
+      },
+    };
+    const conn = await ready(r, { storage });
+    const errors: string[] = [];
+    conn.on("error", (e) => errors.push(e.where));
+    r.a.failNext(OP_PLACE_BET, { kind: "silent" });
+    const reply = conn.sendAction(OP_PLACE_BET, ROOM, betBody("act-1", 100), "act-1");
+    await tick(10);
+    failWrites = true;
+    await tick(15_000); // hết giờ, gửi lại, thành công
+    await expect(reply).resolves.toBeDefined();
+    expect(errors).toContain("pending-actions persist");
+    expect(inner.getItem("bzn.pending-actions")).not.toBeNull(); // còn trong kho: lần sau gửi lại, server dedupe
+    conn.stop();
+  });
+
   it("rớt kết nối khi lệnh đang bay: gửi lại đúng body + actionId, server chạy đúng một lần", async () => {
     const r = makeRig();
     const conn = await ready(r);
@@ -278,7 +341,27 @@ describe("PendingActionStore", () => {
     const store = new PendingActionStore(storage, "k");
     expect(store.size).toBe(0);
     expect(store.loadError).toBeDefined();
-    expect(storage.getItem("k.corrupt")).toBe("{not json");
+    expect(JSON.parse(storage.getItem("k.corrupt") ?? "[]")[0].raw).toBe("{not json");
+  });
+
+  it("một mục hỏng không làm mất các lệnh khác; phần hỏng được nối thêm vào .corrupt", () => {
+    const storage = new MemoryStorage();
+    const good = (id: string) => ({ id, op: 2010, room: "7", body: "0aff", at: 1 });
+    storage.setItem("k.corrupt", JSON.stringify([{ at: 1, raw: "lần trước" }]));
+    storage.setItem(
+      "k",
+      JSON.stringify({
+        v: 1,
+        actions: [good("a"), { id: "bad", op: 2010, room: "7", body: "zz", at: 2 }, null, good("b")],
+      }),
+    );
+    const store = new PendingActionStore(storage, "k");
+    expect(store.list().map((a) => a.actionId)).toEqual(["a", "b"]);
+    expect(store.loadError).toBeDefined();
+    const corrupt = JSON.parse(storage.getItem("k.corrupt") ?? "[]");
+    expect(corrupt).toHaveLength(2);
+    expect(corrupt[0].raw).toBe("lần trước");
+    expect(JSON.parse(corrupt[1].raw).map((x: { id?: string } | null) => x?.id ?? null)).toEqual(["bad", null]);
   });
 
   it("khứ hồi qua storage giữ nguyên byte của thân, room 64 bit và thứ tự", () => {

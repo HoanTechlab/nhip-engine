@@ -12,13 +12,18 @@ export interface BindableConnection {
   on(event: "authenticated", handler: (e: { userId: Int64Like; sessionId: string }) => void): () => void;
   on(event: "disconnected", handler: (e: unknown) => void): () => void;
   on(event: "resumeFailed", handler: (e: unknown) => void): () => void;
-  on(event: "resumed", handler: (e: unknown) => void): () => void;
+  on(event: "gap", handler: (e: unknown) => void): () => void;
+  on(event: "resumed", handler: (e: { resyncPending?: boolean }) => void): () => void;
   on(event: "roomSnapshot", handler: (e: { snapshot: RoomSnapshotLike }) => void): () => void;
   on(event: "balance", handler: (e: { balance: BalanceLike }) => void): () => void;
   on(event: "balances", handler: (e: { balances: readonly BalanceLike[] }) => void): () => void;
   on(
     event: "resynced",
-    handler: (e: { balances: readonly BalanceLike[]; snapshots: readonly RoomSnapshotLike[] }) => void,
+    handler: (e: {
+      balances: readonly BalanceLike[];
+      snapshots: readonly RoomSnapshotLike[];
+      failedRooms?: readonly Int64Like[];
+    }) => void,
   ): () => void;
   subscribe(op: number, handler: (e: { room: Int64Like; body: Uint8Array }) => void): () => void;
 }
@@ -29,6 +34,8 @@ export interface RoomSink {
   applySnapshot(snapshot: RoomSnapshotLike): boolean;
   markNeedsSync(): void;
   clearNeedsSync(): void;
+  /** Bỏ phòng không vào lại được khi đồng bộ lại. */
+  remove(roomId: Int64Like): void;
 }
 
 export interface BindOptions {
@@ -42,9 +49,11 @@ export interface BindOptions {
 /**
  * Nối một kết nối với các kho:
  * - sự kiện số dư → `BalanceStore.applyEvent`;
- * - mất kết nối / resume thất bại → `markNeedsSync` (số dư và phòng);
+ * - mất kết nối, resume thất bại, thiếu seq, `stop()` → `markNeedsSync` (số dư và phòng);
  * - `roomSnapshot` (vừa vào phòng), `resynced` (ảnh chụp số dư + phòng) và `balances` (lấy lại khi trở lại tiền cảnh) → `applySnapshot`;
- * - `resumed` (gateway đã phát lại đúng phần lỡ) → `clearNeedsSync`;
+ *   phòng trong `resynced.failedRooms` bị bỏ khỏi kho;
+ * - `resumed` (gateway đã phát lại đúng phần lỡ) → `clearNeedsSync`, trừ khi còn một lượt đồng bộ lại đang nợ
+ *   (`resyncPending`): khi đó cờ được xoá bởi `resynced`;
  * - trạng thái kết nối và phiên → `SessionStore`.
  * Trả hàm gỡ nối.
  */
@@ -59,8 +68,15 @@ export function bindConnection(conn: BindableConnection, opts: BindOptions): () 
   offs.push(conn.on("balance", (e) => balances.applyEvent(e.balance)));
   offs.push(conn.on("disconnected", markStale));
   offs.push(conn.on("resumeFailed", markStale));
+  offs.push(conn.on("gap", markStale));
   offs.push(
-    conn.on("resumed", () => {
+    conn.on("state", (e) => {
+      if (e.state === "stopped") markStale(); // không còn sự kiện nào tới: giá trị đang hiện có thể đã cũ
+    }),
+  );
+  offs.push(
+    conn.on("resumed", (e) => {
+      if (e.resyncPending) return;
       balances.clearNeedsSync();
       rooms?.clearNeedsSync();
     }),
@@ -70,7 +86,10 @@ export function bindConnection(conn: BindableConnection, opts: BindOptions): () 
   offs.push(
     conn.on("resynced", (e) => {
       balances.applySnapshot(e.balances);
-      if (rooms) for (const s of e.snapshots) rooms.applySnapshot(s);
+      if (rooms) {
+        for (const s of e.snapshots) rooms.applySnapshot(s);
+        for (const r of e.failedRooms ?? []) rooms.remove(r);
+      }
     }),
   );
   if (session) {

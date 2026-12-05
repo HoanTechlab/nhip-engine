@@ -68,8 +68,29 @@ describe("bindConnection", () => {
     conn.fire("balances", { balances: [b(1, 80, 3), b(2, 5, 1)] });
     expect(balances.needsSync.get()).toBe(false);
 
+    // Phòng vẫn cần đồng bộ (BALANCES_GET không phải ảnh chụp phòng): sự kiện được giữ, không áp lên trạng thái cũ.
     conn.fireOp(2101, BigInt(7), new Uint8Array([5]));
+    expect(rooms.current(7)?.version).toBe(BigInt(1));
+    expect(rooms.needsSync.get()).toBe(true);
+    // Ảnh chụp v3 tới (cũ hơn sự kiện đang giữ): nhận, rồi phát sự kiện v5 đang giữ.
+    conn.fire("resynced", {
+      balances: [b(1, 80, 3)],
+      snapshots: [{ roomId: BigInt(7), version: BigInt(3), state: new Uint8Array() }],
+    });
     expect(rooms.current(7)?.version).toBe(BigInt(5));
+    expect(rooms.needsSync.get()).toBe(false);
+
+    // Resume thành công nhưng còn nợ đồng bộ lại: chưa xoá cờ; `resynced` mới xoá.
+    conn.fire("gap", {});
+    expect(balances.needsSync.get()).toBe(true);
+    conn.fire("resumed", { resyncPending: true });
+    expect(balances.needsSync.get()).toBe(true);
+    conn.fire("resynced", { balances: [b(1, 80, 3), b(2, 5, 1)], snapshots: [], failedRooms: [BigInt(7)] });
+    expect(balances.needsSync.get()).toBe(false);
+    expect(rooms.current(7)).toBeUndefined(); // không vào lại được: bỏ khỏi kho
+
+    conn.fire("state", { state: "stopped" });
+    expect(balances.needsSync.get()).toBe(true);
 
     off();
     conn.fire("balance", { balance: b(1, 1, 99) });

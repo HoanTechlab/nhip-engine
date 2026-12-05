@@ -49,6 +49,20 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+function parseStored(a: unknown): PendingAction {
+  const x = a as Partial<StoredAction> | null;
+  if (!x || typeof x.id !== "string" || x.id === "") throw new Error("thiếu id");
+  if (typeof x.op !== "number" || !Number.isInteger(x.op)) throw new Error("op sai");
+  if (typeof x.room !== "string" || typeof x.body !== "string") throw new Error("room/body sai");
+  return {
+    actionId: x.id,
+    op: x.op,
+    room: BigInt(x.room),
+    body: fromHex(x.body),
+    createdAt: typeof x.at === "number" ? x.at : 0,
+  };
+}
+
 /**
  * Kho lệnh đang chờ, lưu bền qua `KeyValueStorage` (một khoá, JSON). `add` ghi xuống trước khi trả về: người gọi
  * chỉ được gửi lệnh sau khi `add` thành công. `remove` chỉ gọi khi có trả lời dứt khoát. Thứ tự chèn được giữ để gửi
@@ -56,39 +70,66 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
  */
 export class PendingActionStore {
   private readonly actions = new Map<string, PendingAction>();
-  /** Lỗi đọc dữ liệu cũ (hỏng định dạng); dữ liệu hỏng được giữ ở khoá `<key>.corrupt` thay vì mất lặng lẽ. */
+  /**
+   * Lỗi đọc dữ liệu cũ. Mục hỏng được cách ly từng mục (các lệnh còn đọc được vẫn giữ và gửi lại); phần hỏng được
+   * NỐI THÊM vào khoá `<key>.corrupt` (danh sách `{at, raw}`), không ghi đè lần hỏng trước.
+   */
   readonly loadError: unknown;
 
   constructor(
     private readonly storage: KeyValueStorage,
     private readonly key: string,
+    /** Ghi xuống kho lỗi ở chỗ không ném được cho người gọi (xoá lệnh đã xong, cách ly dữ liệu hỏng). */
+    private readonly onPersistError: (error: unknown) => void = () => {},
   ) {
     let loadError: unknown;
     try {
       const raw = storage.getItem(key);
       if (raw) {
+        let entries: unknown[] | undefined;
         try {
           const parsed = JSON.parse(raw) as StoredShape;
-          if (parsed.v !== 1 || !Array.isArray(parsed.actions)) throw new Error("định dạng không hỗ trợ");
-          for (const a of parsed.actions) {
-            this.actions.set(a.id, {
-              actionId: a.id,
-              op: a.op,
-              room: BigInt(a.room),
-              body: fromHex(a.body),
-              createdAt: a.at,
-            });
-          }
+          if (parsed?.v !== 1 || !Array.isArray(parsed.actions)) throw new Error("định dạng không hỗ trợ");
+          entries = parsed.actions;
         } catch (e) {
           loadError = e;
-          this.actions.clear();
-          storage.setItem(`${key}.corrupt`, raw);
+          this.quarantine(raw);
         }
+        const bad: unknown[] = [];
+        for (const a of entries ?? []) {
+          try {
+            const action = parseStored(a);
+            if (!this.actions.has(action.actionId)) this.actions.set(action.actionId, action);
+          } catch (e) {
+            loadError ??= e;
+            bad.push(a);
+          }
+        }
+        if (bad.length > 0) this.quarantine(JSON.stringify(bad));
       }
     } catch (e) {
-      loadError = e;
+      loadError ??= e;
     }
     this.loadError = loadError;
+  }
+
+  /** Nối dữ liệu hỏng vào `<key>.corrupt`, giữ các lần trước. */
+  private quarantine(raw: string): void {
+    const corruptKey = `${this.key}.corrupt`;
+    try {
+      let list: unknown[] = [];
+      try {
+        const old = this.storage.getItem(corruptKey);
+        const parsed: unknown = old ? JSON.parse(old) : [];
+        list = Array.isArray(parsed) ? parsed : [{ at: 0, raw: old }];
+      } catch {
+        list = [{ at: 0, raw: this.storage.getItem(corruptKey) }];
+      }
+      list.push({ at: Date.now(), raw });
+      this.storage.setItem(corruptKey, JSON.stringify(list));
+    } catch (e) {
+      this.onPersistError(e);
+    }
   }
 
   get size(): number {
@@ -135,8 +176,10 @@ export class PendingActionStore {
     if (!this.actions.delete(actionId)) return false;
     try {
       this.persist();
-    } catch {
-      // Không ghi được thì lần khởi động sau lệnh được gửi lại: server chống trùng theo actionId nên an toàn.
+    } catch (e) {
+      // Lần khởi động sau lệnh được gửi lại (server chống trùng theo actionId, trả lại cùng kết quả) và được báo
+      // `actionSettled` thêm một lần: app phải xử lý kết quả theo actionId một cách idempotent. Báo lỗi để app biết.
+      this.onPersistError(e);
     }
     return true;
   }

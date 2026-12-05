@@ -112,7 +112,8 @@ export interface ActionSettled {
 export interface ConnectionEvents {
   state: { state: ConnectionState; previous: ConnectionState };
   authenticated: { userId: bigint; sessionId: string };
-  resumed: { nextSeq: bigint };
+  /** `resyncPending`: còn một lượt đồng bộ lại chưa xong từ trước khi rớt (thiếu seq, server đòi, đồng bộ dở); nó chạy ngay sau đó. */
+  resumed: { nextSeq: bigint; resyncPending: boolean };
   resumeFailed: { reason: string };
   resynced: ResyncedEvent;
   /** Lấy lại số dư ngoài quy trình đồng bộ (trở lại tiền cảnh, gọi tay `refreshBalances`). */
@@ -151,6 +152,8 @@ interface Deferred<T> {
 const ZERO = BigInt(0);
 const EMPTY = new Uint8Array(0);
 const DEFAULT_HEARTBEAT_MS = 15_000;
+/** Số lần thử lại một yêu cầu của bước đồng bộ lại khi gặp RATE_LIMITED/UNAVAILABLE. */
+const RESYNC_RETRIES = 3;
 
 function deferred<T>(): Deferred<T> {
   let resolve!: (v: T) => void;
@@ -173,10 +176,16 @@ function toBytes(data: unknown): Uint8Array | undefined {
   return undefined;
 }
 
-/** Lỗi tạm thời của lệnh đang chờ: giữ lệnh, gửi lại đúng actionId. */
+/**
+ * Lỗi tạm thời của lệnh đang chờ: giữ lệnh, gửi lại đúng actionId (server chống trùng). `INTERNAL` thuộc nhóm này vì
+ * gateway trả nó cả khi phòng đã chạy lệnh nhưng trả lời hỏng ("bad reply from upstream"): kết quả chưa rõ, không
+ * được báo thất bại. `ROOM_MOVED`: phòng đổi chủ, lệnh chưa được chủ mới nhận; gửi lại khi định tuyến cập nhật.
+ */
 function isTransientForAction(error: GatewayError): boolean {
   return (
     error.code === ErrorCode.OUTCOME_UNKNOWN ||
+    error.code === ErrorCode.INTERNAL ||
+    error.code === ErrorCode.ROOM_MOVED ||
     error.code === ErrorCode.UNAVAILABLE ||
     error.code === ErrorCode.RATE_LIMITED ||
     error.code === ErrorCode.SERVER_DRAINING ||
@@ -234,8 +243,14 @@ export class Connection {
   private lastSeq = ZERO;
   private readonly joined = new Map<bigint, Uint8Array>();
   private readonly subscribers = new Map<number, Set<(env: Envelope) => void>>();
-  private resyncRunning = false;
-  private resyncRerun: string | undefined;
+  /** Lý do của lượt đồng bộ lại đang chạy (chặn hoặc nền). */
+  private resyncRunning: string | undefined;
+  /**
+   * Lượt đồng bộ lại còn nợ: yêu cầu tới khi chưa `ready` hoặc khi đang chạy một lượt, hoặc lượt đang chạy bị cắt
+   * ngang vì rớt kết nối. Giữ qua các lần nối lại: RESUME chỉ phát lại sau `lastSeq`, không bù phần đã thiếu trước đó.
+   */
+  private resyncOwed: string | undefined;
+  private readonly pauses = new Map<unknown, (e: unknown) => void>();
 
   private readonly waiters = new Map<string, Deferred<Envelope>>();
   private readonly inFlight = new Set<string>();
@@ -269,6 +284,7 @@ export class Connection {
     this.store = new PendingActionStore(
       options.storage ?? new MemoryStorage(),
       options.storageKey ?? "bzn.pending-actions",
+      (error) => this.emitter.emit("error", { error, where: "pending-actions persist" }),
     );
     if (this.store.loadError !== undefined) {
       queueMicrotask(() => this.emitter.emit("error", { error: this.store.loadError, where: "pending-actions" }));
@@ -364,9 +380,12 @@ export class Connection {
     this.gen++;
     this.clearLinkTimers();
     this.clearTimer("reconnectTimer");
+    this.clearPauses();
     for (const t of this.actionTimers.values()) this.timers.clearTimeout(t);
     this.actionTimers.clear();
     this.inFlight.clear();
+    if (this.resyncRunning !== undefined) this.resyncOwed ??= this.resyncRunning;
+    this.resyncRunning = undefined;
     const sock = this.socket;
     this.socket = null;
     this.detach(sock);
@@ -431,7 +450,8 @@ export class Connection {
     if (!actionId) return Promise.reject(new Error("actionId rỗng"));
     const existing = this.waiters.get(actionId);
     try {
-      this.store.add({ actionId, op, room: big(room), body, createdAt: this.now() });
+      // Chép body: người gọi có thể dùng lại bộ đệm; bản trong bộ nhớ phải giống bản đã lưu bền.
+      this.store.add({ actionId, op, room: big(room), body: body.slice(), createdAt: this.now() });
     } catch (e) {
       return Promise.reject(e);
     }
@@ -626,8 +646,12 @@ export class Connection {
       }
 
       await this.authenticate(gen, url);
+      // Lượt chặn này bù mọi nợ trước đó; rớt giữa chừng thì `linkLost` ghi nợ lại.
+      this.resyncOwed = undefined;
+      this.resyncRunning = reason;
       await this.resync(gen, reason, true);
       if (gen !== this.gen) return;
+      this.resyncRunning = undefined;
       this.linkReady(gen);
     } catch (e) {
       if (gen !== this.gen) return;
@@ -637,6 +661,7 @@ export class Connection {
   }
 
   private async tryResume(gen: number, session: SessionInfo): Promise<boolean> {
+    this.assertLive(gen);
     this.setState("resuming");
     try {
       const reply = await this.send(
@@ -652,7 +677,8 @@ export class Connection {
         ),
       );
       const body = fromBinary(ResumeResponseSchema, reply.body);
-      this.emitter.emit("resumed", { nextSeq: big(body.nextSeq) });
+      this.assertLive(gen);
+      this.emitter.emit("resumed", { nextSeq: big(body.nextSeq), resyncPending: this.resyncOwed !== undefined });
       return true;
     } catch (e) {
       // RESUME_FAILED: gateway giữ socket mở để AUTH ngay trên đó.
@@ -665,9 +691,11 @@ export class Connection {
   }
 
   private async authenticate(gen: number, url: string): Promise<void> {
+    this.assertLive(gen);
     this.setState("authenticating");
     const token = await this.getToken();
-    if (gen !== this.gen) return;
+    // Trong lúc chờ token có thể đã `stop()` hoặc rớt: dừng ở đây, không đổi trạng thái của thế hệ mới.
+    this.assertLive(gen);
     const reply = await this.send(
       gen,
       SystemOp.AUTH,
@@ -690,6 +718,7 @@ export class Connection {
    * `blocking`: đang dựng kết nối (trạng thái `resyncing`); ngược lại chạy nền khi đang `ready` (thiếu seq, server yêu cầu).
    */
   private async resync(gen: number, reason: string, blocking: boolean): Promise<void> {
+    this.assertLive(gen);
     if (blocking) this.setState("resyncing");
     const failedRooms: bigint[] = [];
     const dead = (e: unknown) => !(e instanceof GatewayError) || e.retryable || e.code === ErrorCode.UNAUTHENTICATED;
@@ -698,7 +727,7 @@ export class Connection {
     await Promise.all(
       rooms.map(async ([room, body]) => {
         try {
-          await this.send(gen, SystemOp.ROOM_JOIN, body, room);
+          await this.sendForResync(gen, SystemOp.ROOM_JOIN, body, room);
           joined.push(room);
         } catch (e) {
           if (dead(e)) throw e;
@@ -712,7 +741,7 @@ export class Connection {
       this.fetchBalances(gen),
       ...joined.map(async (room) => {
         try {
-          const reply = await this.send(
+          const reply = await this.sendForResync(
             gen,
             SystemOp.ROOM_SNAPSHOT,
             toBinary(RoomSnapshotRequestSchema, create(RoomSnapshotRequestSchema, {})),
@@ -731,7 +760,7 @@ export class Connection {
   }
 
   private async fetchBalances(gen: number): Promise<Balance[]> {
-    const reply = await this.send(
+    const reply = await this.sendForResync(
       gen,
       WalletOp.BALANCES_GET,
       toBinary(BalancesGetRequestSchema, create(BalancesGetRequestSchema, {})),
@@ -745,31 +774,75 @@ export class Connection {
     this.attempt = 0;
     this.setState("ready");
     this.dispatchAllActions();
-    // Có yêu cầu đồng bộ lại tới trong lúc đang dựng kết nối: chạy ngay một lượt nữa.
-    const again = this.resyncRerun;
-    this.resyncRerun = undefined;
-    if (again) this.requestResync(again);
+    // Còn nợ đồng bộ lại (yêu cầu tới lúc đang dựng kết nối, hoặc lượt trước bị cắt ngang): chạy ngay.
+    const owed = this.resyncOwed;
+    if (owed !== undefined) this.requestResync(owed);
   }
 
-  /** Yêu cầu đồng bộ lại khi đang `ready` (thiếu seq hoặc server đòi). Gộp các yêu cầu chồng nhau. */
+  /**
+   * Yêu cầu đồng bộ lại (thiếu seq, server đòi, nợ từ lần trước). Đang `ready` và không có lượt nào chạy thì chạy
+   * nền ngay; còn lại ghi nợ để chạy khi `ready`. Các yêu cầu chồng nhau gộp thành một lượt kế tiếp.
+   */
   private requestResync(reason: string): void {
-    const gen = this.gen;
-    if (this.currentState !== "ready" && this.currentState !== "resyncing") return;
-    if (this.resyncRunning || this.currentState === "resyncing") {
-      this.resyncRerun = reason;
+    if (this.currentState === "idle" || this.currentState === "stopped") return;
+    if (this.currentState !== "ready" || this.resyncRunning !== undefined) {
+      this.resyncOwed = reason;
       return;
     }
-    this.resyncRunning = true;
-    void this.resync(gen, reason, false)
-      .catch((e) => {
+    const gen = this.gen;
+    this.resyncOwed = undefined;
+    this.resyncRunning = reason;
+    this.resync(gen, reason, false).then(
+      () => {
+        if (gen !== this.gen) return; // bị cắt ngang: `linkLost`/`stop` đã ghi nợ
+        this.resyncRunning = undefined;
+        const again = this.resyncOwed;
+        if (again !== undefined) this.requestResync(again);
+      },
+      (e) => {
         if (gen === this.gen) this.linkLost(gen, `resync failed: ${String(e)}`, false);
-      })
-      .finally(() => {
-        this.resyncRunning = false;
-        const again = this.resyncRerun;
-        this.resyncRerun = undefined;
-        if (again && gen === this.gen) this.requestResync(again);
-      });
+      },
+    );
+  }
+
+  /** Ném nếu thế hệ `gen` đã bị thay (dừng, rớt): bước bắt tay cũ không được đổi trạng thái của kết nối nữa. */
+  private assertLive(gen: number): void {
+    if (gen !== this.gen) throw new ConnectionLostError("liên kết đã bị thay");
+  }
+
+  /** Yêu cầu của bước đồng bộ lại: RATE_LIMITED/UNAVAILABLE thì chờ `retry_after_ms` rồi thử lại (tối đa 3 lần). */
+  private async sendForResync(gen: number, op: number, body: Uint8Array, room?: bigint): Promise<Envelope> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.send(gen, op, body, room);
+      } catch (e) {
+        const limited =
+          e instanceof GatewayError && (e.code === ErrorCode.RATE_LIMITED || e.code === ErrorCode.UNAVAILABLE);
+        if (!limited || attempt >= RESYNC_RETRIES) throw e;
+        await this.pause(gen, Math.max(e.retryAfterMs, 100));
+      }
+    }
+  }
+
+  /** Chờ `ms` trên đồng hồ được tiêm; bị huỷ (từ chối) khi rớt hoặc `stop()`. */
+  private pause(gen: number, ms: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = this.timers.setTimeout(() => {
+        this.pauses.delete(timer);
+        if (gen === this.gen) resolve();
+        else reject(new ConnectionLostError("liên kết đã bị thay"));
+      }, ms);
+      this.pauses.set(timer, reject);
+    });
+  }
+
+  private clearPauses(): void {
+    const all = [...this.pauses.entries()];
+    this.pauses.clear();
+    for (const [timer, reject] of all) {
+      this.timers.clearTimeout(timer);
+      reject(new ConnectionLostError("liên kết đã bị thay"));
+    }
   }
 
   /**
@@ -784,11 +857,12 @@ export class Connection {
     this.socket = null;
     this.detach(sock);
     this.failRequests(new ConnectionLostError(reason));
+    this.clearPauses();
     for (const t of this.actionTimers.values()) this.timers.clearTimeout(t);
     this.actionTimers.clear();
     this.inFlight.clear();
-    this.resyncRunning = false;
-    this.resyncRerun = undefined;
+    if (this.resyncRunning !== undefined) this.resyncOwed ??= this.resyncRunning;
+    this.resyncRunning = undefined;
     const wasEstablished = this.linkEstablished;
     this.linkEstablished = false;
     this.emitter.emit("disconnected", { reason, url: this.currentUrl });
@@ -982,7 +1056,8 @@ export class Connection {
   }
 
   private dispatchAction(actionId: string): void {
-    if (this.currentState !== "ready" || this.inFlight.has(actionId)) return;
+    // Đang chờ hẹn gửi lại (lùi, `retry_after_ms`): để hẹn đó gửi, không gửi thêm một bản.
+    if (this.currentState !== "ready" || this.inFlight.has(actionId) || this.actionTimers.has(actionId)) return;
     const action = this.store.get(actionId);
     if (!action) return;
     const gen = this.gen;
@@ -1008,6 +1083,8 @@ export class Connection {
       hint,
       backoffDelay(attempts - 1, this.opts.actionRetryBaseMs, this.opts.actionRetryCapMs, this.random),
     );
+    const old = this.actionTimers.get(actionId);
+    if (old !== undefined) this.timers.clearTimeout(old);
     const timer = this.timers.setTimeout(() => {
       this.actionTimers.delete(actionId);
       this.dispatchAction(actionId);

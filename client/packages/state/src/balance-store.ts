@@ -99,6 +99,12 @@ export class BalanceStore {
     const version = toBigInt(balance.version);
     const slot = this.slot(balance.currency);
     const old = slot.peek();
+    if (old && old.amount !== amount && compareVersion(epoch, version, old.epoch, old.version) === 0) {
+      // Cùng (epoch, version) mà khác số tiền: dữ liệu mâu thuẫn, không biết bản nào đúng. Giữ bản cũ, đánh dấu cần
+      // đồng bộ lại (kể cả khi đây là ảnh chụp) thay vì ghi đè lặng lẽ.
+      if (!old.needsSync) slot.set(Object.freeze({ ...old, needsSync: true }));
+      return false;
+    }
     const newer = !old || compareVersion(epoch, version, old.epoch, old.version) >= 0;
     if (!newer) {
       if (clearFlag && old?.needsSync) slot.set({ ...old, needsSync: false });
