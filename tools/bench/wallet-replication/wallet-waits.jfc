@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Chỉ sự kiện chờ cần cho bộ đo; không ghi biến môi trường/JDBC URL. -->
+<configuration version="2.0" label="Wallet wait events" description="Local wallet benchmark only" provider="bitzero-next">
+  <event name="jdk.VirtualThreadPinned">
+    <setting name="enabled">true</setting>
+    <setting name="threshold">2 ms</setting>
+    <setting name="stackTrace">true</setting>
+  </event>
+  <event name="jdk.SocketRead">
+    <setting name="enabled">true</setting>
+    <setting name="threshold">10 ms</setting>
+    <setting name="stackTrace">true</setting>
+  </event>
+  <event name="jdk.GCPhasePause">
+    <setting name="enabled">true</setting>
+    <setting name="threshold">2 ms</setting>
+    <setting name="stackTrace">false</setting>
+  </event>
+</configuration>

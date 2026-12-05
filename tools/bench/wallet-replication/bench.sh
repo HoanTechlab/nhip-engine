@@ -2,7 +2,8 @@
 # Đo ví trên một PostgreSQL chính + hai bản sao, chỉ trong mạng Docker nội bộ. Không phải cụm chuyển dự phòng.
 #   ./bench.sh image expiry-base               Dựng ảnh ví từ mã nguồn hiện tại (chạy trước khi sửa ứng viên).
 #   ./bench.sh up                              Dựng cụm Q1 mới, không mở cổng host.
-#   ./bench.sh run expiry-base 128 60           Mỗi lượt dùng một DB mới, lưu log trong local/wallet-replication.
+#   ./bench.sh run expiry-opt 128 60 16         [giây=60] [số làn=8]; DB mới, log trong local/wallet-replication.
+#   ./bench.sh profile expiry-opt 128 35 8      Lượt riêng ghi JFR và lấy mẫu chờ PostgreSQL; không dùng để so tải.
 #   ./bench.sh psql perf_... 'SELECT ...'        Đọc số đo hoặc kế hoạch truy vấn trên DB thử.
 #   ./bench.sh down                            Dừng và xoá dữ liệu của bộ đo này, giữ log.
 set -euo pipefail
@@ -15,6 +16,8 @@ PG='postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf71370
 DRILL_DIR="$ROOT/deploy/cell-local"
 # shellcheck source=../../../../deploy/cell-local/versions.env
 source "$DRILL_DIR/versions.env"
+# shellcheck source=profile.sh
+source "$(dirname "$0")/profile.sh"
 
 log() { printf '[wallet-perf %s] %s\n' "$(date -u +%T)" "$*" >&2; }
 die() { log "LỖI: $*"; exit 1; }
@@ -87,23 +90,31 @@ up() {
 }
 
 run() {
-  local tag=${1:?ảnh đo} clients=${2:?số máy khách} seconds=${3:-60} db pwd config
+  local tag=${1:?ảnh đo} clients=${2:?số máy khách} seconds=${3:-60} lanes=${4:-8} db pwd config
   tag_ok "$tag"
   [[ "$clients" =~ ^[1-9][0-9]{0,2}$ && "$seconds" =~ ^[1-9][0-9]{0,2}$ ]] || die 'số máy khách/thời gian không hợp lệ'
+  [[ "$lanes" =~ ^[1-9][0-9]?$ ]] && [ "$lanes" -le 64 ] || die 'số làn phải từ 1 đến 64'
   safe_net
   ready "AND sync_state = 'quorum'"
   config=$(psql_in bzn "SELECT current_setting('fsync')||'/'||current_setting('synchronous_commit')||'/'||current_setting('synchronous_standby_names')")
   [ "$config" = 'on/on/ANY 1 (r1,r2)' ] || die "cấu hình không phải Q1 ghi bền: $config"
   read -r pwd < "$STATE/password"
-  db=perf_${tag//-/_}_${clients}_$(date +%s%N)
+  db=perf_${tag//-/_}_${clients}_l${lanes}_$(date +%s%N)
   psql_in bzn "CREATE DATABASE $db OWNER bzn"
-  local -a job=(docker run --rm --pull=never --network "$NET" --label "$LABEL=true" --memory 1g
+  local -a job=(--pull=never --network "$NET" --label "$LABEL=true" --memory 1g
     -e "BZN_JDBC_URL=jdbc:postgresql://$PRIMARY:5432/$db?user=bzn&password=$pwd" "bzn/cell-drill:$tag")
+  local -a load=(run --seconds "$seconds" --clients "$clients" --lanes "$lanes" --verify-timeout-s 120)
   log "$tag: dựng dữ liệu $db"
-  "${job[@]}" setup --players 20000 > "$STATE/runs/$db.setup.log" 2>&1 || { tail -20 "$STATE/runs/$db.setup.log" >&2; exit 1; }
-  log "$tag: đo $clients máy khách trong $seconds giây, 8 luồng xử lý ví"
-  "${job[@]}" run --seconds "$seconds" --clients "$clients" --lanes 8 --verify-timeout-s 120 > "$STATE/runs/$db.log" 2>&1 ||
-    { tail -20 "$STATE/runs/$db.log" >&2; exit 1; }
+  docker run --rm "${job[@]}" setup --players 20000 > "$STATE/runs/$db.setup.log" 2>&1 ||
+    { tail -20 "$STATE/runs/$db.setup.log" >&2; exit 1; }
+  log "$tag: đo $clients máy khách trong $seconds giây, $lanes làn xử lý ví"
+  if [ "${BZN_PROFILE_WAITS:-0}" = 1 ]; then
+    profile_run "$db" "$seconds" "${job[@]}" "${load[@]}" ||
+      { tail -20 "$STATE/runs/$db.log" >&2; die 'lượt chẩn đoán thất bại'; }
+  else
+    docker run --rm "${job[@]}" "${load[@]}" > "$STATE/runs/$db.log" 2>&1 ||
+      { tail -20 "$STATE/runs/$db.log" >&2; exit 1; }
+  fi
   grep -E '^DRILL_(RESULT|METRICS) ' "$STATE/runs/$db.log"
   python3 - "$STATE/runs/$db.log" <<'PY'
 import json, sys
@@ -120,8 +131,9 @@ PY
 case "${1:-}" in
   image) shift; image "$@" ;;
   up) up ;;
-  run) shift; run "$@" ;;
-  psql) [[ "${2:-}" =~ ^perf_[a-z0-9_]{1,50}$ ]] || die 'chỉ đọc DB perf_...'; safe_net; psql_in "$2" "${3:?SQL}" ;;
+  run) shift; BZN_PROFILE_WAITS=0 run "$@" ;;
+  profile) shift; BZN_PROFILE_WAITS=1 run "$@" ;;
+  psql) [[ "${2:-}" =~ ^perf_[a-z0-9_]{1,58}$ ]] || die 'chỉ cho phép DB perf_...'; safe_net; psql_in "$2" "${3:?SQL}" ;;
   down)
     safe_net
     mapfile -t containers < <(docker ps -q --filter "network=$NET" --filter "label=$LABEL=true")
