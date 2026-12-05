@@ -23,3 +23,5 @@ local/
 client/packages/*/src/gen/
 .jqwik-database
 .kotlin/
+test-results/
+playwright-report/
