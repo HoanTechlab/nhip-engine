@@ -1,0 +1,39 @@
+# DB ví của ô thử: CloudNativePG 1.30 + PostgreSQL 18.7, ba bản ở ba zone.
+# Mặc định Q1 (kế hoạch 5.7, D-V2-11): `ANY 1` trên hai bản sao + failover quorum. Q2: `cell.sh mode q2` đổi number = 2.
+# __PG_IMAGE__ được cell.sh thay bằng image ghim digest trong versions.env.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: wallet-db
+  namespace: bzn
+spec:
+  instances: 3
+  imageName: __PG_IMAGE__
+  primaryUpdateStrategy: unsupervised
+  bootstrap:
+    initdb:
+      database: bzn
+      owner: bzn
+  postgresql:
+    parameters:
+      # Máy dev dùng chung: giữ bộ nhớ thấp.
+      shared_buffers: 128MB
+      max_connections: "120"
+      log_min_duration_statement: "1000"
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+      failoverQuorum: true
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: topology.kubernetes.io/zone
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      memory: 768Mi
+  storage:
+    size: 2Gi

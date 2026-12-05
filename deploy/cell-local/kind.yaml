@@ -1,0 +1,18 @@
+# Ô thử S5: control-plane riêng (đóng vai control plane do cloud quản lý: không chạy tải, không bị "mất zone"),
+# ba worker gán ba zone. API server chỉ nghe trên 127.0.0.1, cổng do hệ điều hành chọn.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  apiServerAddress: "127.0.0.1"
+  apiServerPort: 0
+nodes:
+  - role: control-plane
+  - role: worker
+    labels:
+      topology.kubernetes.io/zone: zone-a
+  - role: worker
+    labels:
+      topology.kubernetes.io/zone: zone-b
+  - role: worker
+    labels:
+      topology.kubernetes.io/zone: zone-c

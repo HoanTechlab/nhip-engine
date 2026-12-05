@@ -1,0 +1,11 @@
+# Operator chạy trên node control-plane (đóng vai control plane do cloud quản lý), để diễn tập "mất một zone" không
+# đồng thời làm mất bộ điều khiển chuyển dự phòng. Áp bằng `kubectl patch --type merge`.
+spec:
+  template:
+    spec:
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
