@@ -30,5 +30,5 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | --- | --- | --- | --- |
 | S4 | `@bzn/net` + `@bzn/state` trên Cocos 3.8.8 | T-S4-1, T-S4-2 | Lõi không phụ thuộc engine xong, đã gộp vào trunk `integration/p0.2` ([báo cáo](../sprints/P0.3-S4.md)): T-S4-1 và T-S4-2 đạt trên gateway giả và trên gateway Java thật; bundle lõi 31 KB gzip; đã chạy T-S4-1/T-S4-2 trên Chromium, Firefox, WebKit (Playwright) và JavaScriptCore (Bun) với gateway thật; ADR-0015 (int64 = bigint, đề xuất). **Phần Cocos hoãn** (quyết định 05/12/2026): không build Cocos trên máy dev; project Cocos 3.8.8 và thử native Android/iOS làm sau trên máy Windows/macOS |
 | S5 | Một ô Kubernetes 1.36 + CloudNativePG 1.30 + PostgreSQL 18.7 | T-S5-1..6 | [Đã diễn tập cục bộ](../sprints/P0.3-S5.md): T-S5-1/2/3 đạt; T-S5-4 ghi giới hạn một ô; T-S5-5 chưa đạt mục tiêu (Q1 cao nhất 2.483 thao tác/giây, p99 148,6 ms); T-S5-6 chưa đo vùng dự phòng. Cần D-V2-2 để đo lại trên hạ tầng đích; chưa mở cổng P0. |
-| P0-09 | Tổng hợp, chốt D-V2-2/4/11/12/13 | Biên bản cổng P0 | Chưa bắt đầu |
-| P0-10 | Backlog P1.1–P1.2 đủ điều kiện bắt đầu | Mỗi việc đạt Definition of Ready | Chưa bắt đầu |
+| P0-09 | Tổng hợp, chốt D-V2-2/4/11/12/13 và lớp cụm | Biên bản cổng P0 | Đã lập [hồ sơ đánh giá](../sprints/P0.3-GATE.md); **chưa qua cổng P0**. Chờ bằng chứng hạ tầng đích hoặc quyết định thay đổi thiết kế được ghi nhận. |
+| P0-10 | Backlog P1.1–P1.2 đủ điều kiện bắt đầu | Mỗi việc đạt Definition of Ready | Chưa bắt đầu; phụ thuộc P0-09. |
