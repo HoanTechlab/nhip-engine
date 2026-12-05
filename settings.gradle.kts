@@ -19,5 +19,6 @@ include(
     ":server:engine:bzn-cluster",
     ":server:engine:bzn-runtime",
     ":server:services:wallet",
+    ":server:services:gateway",
     ":server:architecture-tests",
 )

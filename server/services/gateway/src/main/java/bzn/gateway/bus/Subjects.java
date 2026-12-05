@@ -1,0 +1,22 @@
+package bzn.gateway.bus;
+
+/** Subject NATS (ADR-0010). */
+public final class Subjects {
+
+    public static final String WALLET_BALANCES = "wallet.balances";
+
+    private Subjects() {
+    }
+
+    public static String roomIn(long room) {
+        return "room." + Long.toUnsignedString(room) + ".in";
+    }
+
+    public static String roomOut(long room) {
+        return "room." + Long.toUnsignedString(room) + ".out";
+    }
+
+    public static String userOut(long user) {
+        return "user." + Long.toUnsignedString(user) + ".out";
+    }
+}

@@ -12,4 +12,9 @@ public final class SystemClock implements Clock {
     public long millis() {
         return System.currentTimeMillis();
     }
+
+    @Override
+    public long nanos() {
+        return System.nanoTime();
+    }
 }

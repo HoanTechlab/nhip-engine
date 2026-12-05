@@ -1,0 +1,41 @@
+plugins { id("bzn.java-conventions") }
+
+dependencies {
+    api(project(":server:engine:bzn-protocol"))
+    api(project(":server:engine:bzn-core"))
+    implementation(platform(libs.netty.bom))
+    implementation(libs.netty.transport)
+    implementation(libs.netty.handler)
+    implementation(libs.netty.codec.http)
+    implementation(libs.netty.epoll)
+    implementation(libs.netty.io.uring)
+    // Mã gốc (JNI) của epoll và io_uring; không có thì gateway tự lùi về NIO.
+    runtimeOnly(variantOf(libs.netty.epoll) { classifier("linux-x86_64") })
+    runtimeOnly(variantOf(libs.netty.io.uring) { classifier("linux-x86_64") })
+    implementation(libs.jnats)
+    api(libs.nimbus.jose.jwt)
+    implementation(libs.slf4j.api)
+    runtimeOnly(libs.logback.classic)
+
+    testImplementation(project(":server:engine:bzn-testkit"))
+}
+
+// Netty nạp thư viện gốc (epoll/io_uring) bằng System.loadLibrary; cho phép rõ ràng để không có cảnh báo.
+tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
+
+// Test đo tải (T-S2-1) có thẻ "load": không chạy trong `./gradlew build`; chạy bằng :server:services:gateway:loadTest.
+tasks.test { useJUnitPlatform { excludeTags("load") } }
+
+val loadTest = tasks.register<Test>("loadTest") {
+    group = "verification"
+    description = "Đo tải gateway (T-S2-1): -Pload.connections=N -Pload.rate=R -Pload.seconds=S"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("load") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = providers.gradleProperty("load.clientHeap").getOrElse("4g")
+    testLogging { showStandardStreams = true }
+    for (key in listOf("connections", "rate", "seconds", "rooms", "gwJvmArgs", "gwTransport", "report")) {
+        providers.gradleProperty("load.$key").orNull?.let { systemProperty("bzn.load.$key", it) }
+    }
+}

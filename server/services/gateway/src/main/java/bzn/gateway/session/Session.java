@@ -1,0 +1,144 @@
+package bzn.gateway.session;
+
+import bzn.core.time.Clock;
+import bzn.gateway.wire.Frames;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongFunction;
+
+/**
+ * Phiên của một user trên gateway này. Sống lâu hơn một kết nối: khi kết nối rớt, phiên được giữ
+ * {@code resumeRetentionMs} và tiếp tục gom sự kiện vào bộ đệm vòng để client resume.
+ *
+ * <p>Mọi thay đổi seq/bộ đệm/kết nối nằm trong một khoá của phiên. Khoá được giữ cả lúc giao khung cho kết nối
+ * (việc đó chỉ xếp hàng ghi vào event loop, không chặn), nhờ vậy thứ tự ghi ra socket luôn đúng thứ tự seq.
+ */
+public final class Session {
+
+    public final String id;
+    public final long userId;
+    public final String traceparent;
+    public final RateLimiter limiter;
+    private final String resumeTokenText;
+    private final byte[] resumeToken;
+    private final Clock clock;
+    private final EventRing ring;
+    /** Phòng đã tham gia (đã đăng ký nhận sự kiện) qua ROOM_JOIN. */
+    private final Set<Long> rooms = ConcurrentHashMap.newKeySet();
+
+    private long seq;
+    private Outbound out;
+    private long detachedAtNanos;
+    private volatile long tokenExpiryMs;
+    private boolean closed;
+
+    public Session(String id, long userId, String resumeToken, String traceparent, long tokenExpiryMs,
+                   int ringCapacity, RateLimiter limiter, Clock clock) {
+        this.id = id;
+        this.userId = userId;
+        this.resumeTokenText = resumeToken;
+        this.resumeToken = resumeToken.getBytes(StandardCharsets.UTF_8);
+        this.traceparent = traceparent;
+        this.tokenExpiryMs = tokenExpiryMs;
+        this.ring = new EventRing(ringCapacity);
+        this.limiter = limiter;
+        this.clock = clock;
+    }
+
+    public String resumeTokenText() {
+        return resumeTokenText;
+    }
+
+    public Set<Long> rooms() {
+        return rooms;
+    }
+
+    public long tokenExpiryMs() {
+        return tokenExpiryMs;
+    }
+
+    public void refreshTokenExpiry(long expiryMs) {
+        this.tokenExpiryMs = expiryMs;
+    }
+
+    /**
+     * Gắn kết nối đầu tiên của phiên mới; khung phản hồi AUTH được gửi trước mọi sự kiện. Sự kiện chỉ bắt đầu tới
+     * sau khi gateway đăng ký subscription (xem Gateway), nên không có sự kiện nào bị lỡ ở khe này.
+     */
+    public synchronized void attach(Outbound o, byte[] firstFrame) {
+        o.send(firstFrame);
+        this.out = o;
+        this.detachedAtNanos = 0;
+    }
+
+    public synchronized Outbound outbound() {
+        return out;
+    }
+
+    /** Nhận một sự kiện (khung chưa có seq): cấp seq, lưu bộ đệm, gửi nếu đang có kết nối. */
+    public synchronized void emit(byte[] baseEvent) {
+        if (closed) {
+            return;
+        }
+        byte[] frame = Frames.withSeq(baseEvent, ++seq);
+        ring.add(frame);
+        if (out != null) {
+            out.send(frame);
+        }
+    }
+
+    /**
+     * Resume trên kết nối mới. Thành công khi token đúng, JWT của phiên chưa hết hạn và bộ đệm còn đủ sự kiện
+     * sau {@code lastSeq}: gửi phản hồi rồi phát lại phần thiếu, sau đó mới nhận kết nối mới (kết nối cũ, nếu còn,
+     * bị đóng). Thất bại không đổi gì.
+     */
+    public synchronized boolean resume(Outbound newOut, String token, long lastSeq, LongFunction<byte[]> response) {
+        if (closed || !MessageDigest.isEqual(resumeToken, token.getBytes(StandardCharsets.UTF_8))) {
+            return false;
+        }
+        if (clock.millis() > tokenExpiryMs || lastSeq > seq || (lastSeq < seq && !ring.covers(lastSeq + 1))) {
+            return false;
+        }
+        newOut.send(response.apply(seq + 1));
+        if (lastSeq < seq) {
+            ring.replayFrom(lastSeq + 1, newOut::send);
+        }
+        Outbound old = out;
+        out = newOut;
+        detachedAtNanos = 0;
+        if (old != null && old != newOut) {
+            old.close();
+        }
+        return true;
+    }
+
+    /** Kết nối rớt: giữ phiên để resume. Bỏ qua nếu kết nối đã bị thay (resume sang kết nối khác). */
+    public synchronized void detach(Outbound o) {
+        if (out == o) {
+            out = null;
+            detachedAtNanos = clock.nanos();
+        }
+    }
+
+    public synchronized boolean isAttached() {
+        return out != null;
+    }
+
+    public synchronized boolean detachedLongerThan(long nowNanos, long retentionMs) {
+        return out == null && detachedAtNanos != 0 && nowNanos - detachedAtNanos > retentionMs * 1_000_000L;
+    }
+
+    /** Đóng phiên (hết hạn lưu hoặc bị đá); sự kiện đến sau đó bị bỏ. */
+    public synchronized Outbound close() {
+        closed = true;
+        Outbound o = out;
+        out = null;
+        return o;
+    }
+
+    public synchronized long lastSeq() {
+        return seq;
+    }
+}
