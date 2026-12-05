@@ -273,13 +273,7 @@ class WalletServiceTest {
         UUID tx = IDS.next();
         WalletRequest.Hold h = new WalletRequest.Hold(tx, u, VND, GAME, 100, Clock.system().millis() + 50);
         assertResult(await(svc.submit(h)), WalletStatus.OK, TxState.PENDING);
-        waitUntil(() -> {
-            try {
-                return db.state(tx) == TxState.EXPIRED;
-            } catch (SQLException e) {
-                throw new IllegalStateException(e);
-            }
-        }, 5_000);
+        awaitExpiry(tx);
         assertBalance(u, 1_000, 0);
         WalletResult late = await(svc.submit(new WalletRequest.Settle(tx, u, 250)));
         assertResult(late, WalletStatus.NOT_PENDING, TxState.EXPIRED);
@@ -288,6 +282,59 @@ class WalletServiceTest {
         assertResult(await(svc.submit(comp)), WalletStatus.OK, TxState.COMMITTED);
         assertResult(await(svc.submit(comp)), WalletStatus.DUPLICATE, TxState.COMMITTED);
         assertBalance(u, 1_150, 0); // như khi chốt đúng hạn
+    }
+
+    @Test
+    void expiryProbeDoesNotWaitForEpochLockWithoutAnExpiredHold() throws Exception {
+        long user = newPlayer(1_000);
+        int partition = AccountIds.partition(user);
+        svc.close();
+        svc = service("expiry-single", 1, partition).start();
+        UUID tx = IDS.next();
+        assertResult(await(svc.submit(hold(tx, user, 100))), WalletStatus.OK, TxState.PENDING);
+
+        try (Connection locker = db.connect(); var ps = locker.prepareStatement(
+                "SELECT owner_epoch FROM partition_head WHERE partition_id = ? FOR UPDATE")) {
+            locker.setAutoCommit(false);
+            ps.setInt(1, partition);
+            ps.executeQuery().close();
+            long probes = svc.metrics().expiryProbes.sum();
+            long lockedBatches = svc.metrics().expiryLockBatches.sum();
+            waitUntil(() -> svc.metrics().expiryProbes.sum() >= probes + 2, 5_000);
+            assertThat(svc.metrics().expiryLockBatches.sum()).isEqualTo(lockedBatches);
+            assertThat(db.state(tx)).isEqualTo(TxState.PENDING);
+            locker.rollback();
+        }
+    }
+
+    @Test
+    void expiryRechecksOwnershipIfFencedBetweenProbeAndWrite() throws Exception {
+        long user = newPlayer(1_000);
+        int partition = AccountIds.partition(user);
+        svc.close();
+        svc = service("expiry-old", 1, partition).start();
+        UUID tx = IDS.next();
+        assertResult(await(svc.submit(hold(tx, user, 100))), WalletStatus.OK, TxState.PENDING);
+
+        try (Connection fence = db.connect(); var update = fence.prepareStatement(
+                "UPDATE partition_head SET owner_epoch = owner_epoch + 1, owner_node = 'expiry-new' "
+                        + "WHERE partition_id = ?")) {
+            fence.setAutoCommit(false);
+            update.setInt(1, partition);
+            assertThat(update.executeUpdate()).isEqualTo(1); // chưa công bố epoch mới, nhưng đang giữ khoá ghi
+            long before = svc.metrics().expiryLockBatches.sum();
+            try (Connection c = db.connect(); var due = c.prepareStatement(
+                    "UPDATE tx_registry SET expires_at = statement_timestamp() - interval '1 second' WHERE tx_id = ?")) {
+                due.setObject(1, tx);
+                assertThat(due.executeUpdate()).isEqualTo(1); // khoản tới hạn thấy được trước khi công bố rào
+            }
+            waitUntil(() -> svc.metrics().expiryLockBatches.sum() > before, 5_000);
+            fence.commit();
+        }
+        waitUntil(() -> svc.ownedPartitions().length == 0, 5_000);
+        assertThat(db.state(tx)).isEqualTo(TxState.PENDING);
+        assertBalance(user, 900, 100);
+        assertThat(svc.metrics().expired()).isZero();
     }
 
     @Test
@@ -304,42 +351,60 @@ class WalletServiceTest {
             settleAfter[i] = rnd.nextInt(40);
             payout[i] = rnd.nextBoolean() ? 0 : 100 + rnd.nextInt(300);
         }
-        int[] expired = new int[1];
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<Boolean>> runs = new ArrayList<>();
+            List<Future<Void>> runs = new ArrayList<>();
             for (int i = 0; i < n; i++) {
                 int k = i;
                 runs.add(pool.submit(() -> {
                     long u = first + k;
                     UUID tx = IDS.next();
+                    // Hai ca kiểm soát bắt buộc: chốt trước hạn và chờ hết hạn rồi mới chốt.
+                    // Với 198 ca còn lại, thứ tự có thể nghiêng hết về một phía nếu máy bận.
+                    long expiryDelay = k == 0 ? 60_000 : k == 1 ? 0 : expiryIn[k];
                     WalletRequest.Hold h = new WalletRequest.Hold(tx, u, VND, GAME, 100,
-                            Clock.system().millis() + expiryIn[k]);
-                    assertThat(svc.submit(h).get().status()).isEqualTo(WalletStatus.OK);
-                    Thread.sleep(settleAfter[k]);
-                    WalletResult s = svc.submit(new WalletRequest.Settle(tx, u, payout[k])).get();
+                            Clock.system().millis() + expiryDelay);
+                    assertResult(await(svc.submit(h)), WalletStatus.OK, TxState.PENDING);
+                    if (k == 1) {
+                        awaitExpiry(tx);
+                    } else if (k >= 2) {
+                        Thread.sleep(settleAfter[k]);
+                    }
+                    WalletResult s = await(svc.submit(new WalletRequest.Settle(tx, u, payout[k])));
+                    if (k == 0) {
+                        assertResult(s, WalletStatus.OK, TxState.POSTED);
+                    } else if (k == 1) {
+                        assertResult(s, WalletStatus.NOT_PENDING, TxState.EXPIRED);
+                    }
                     if (s.status() == WalletStatus.OK) {
+                        assertResult(s, WalletStatus.OK, TxState.POSTED);
                         assertThat(db.balance(u, VND)).containsExactly(900 + payout[k], 0L);
-                        return false;
+                    } else {
+                        assertResult(s, WalletStatus.NOT_PENDING, TxState.EXPIRED);
+                        long net = payout[k] - 100;
+                        if (net > 0) {
+                            WalletRequest.Credit comp = new WalletRequest.Credit(Uuid7.derive(tx, "expiry-comp"), u, VND,
+                                    HOUSE, net);
+                            assertThat(await(svc.submit(comp)).status()).isEqualTo(WalletStatus.OK);
+                        }
+                        assertThat(db.balance(u, VND)).containsExactly(1_000 + Math.max(0, net), 0L);
                     }
-                    assertResult(s, WalletStatus.NOT_PENDING, TxState.EXPIRED);
-                    long net = payout[k] - 100;
-                    if (net > 0) {
-                        WalletRequest.Credit comp = new WalletRequest.Credit(Uuid7.derive(tx, "expiry-comp"), u, VND,
-                                HOUSE, net);
-                        assertThat(svc.submit(comp).get().status()).isEqualTo(WalletStatus.OK);
-                    }
-                    assertThat(db.balance(u, VND)).containsExactly(1_000 + Math.max(0, net), 0L);
-                    return true;
+                    return null;
                 }));
             }
-            for (Future<Boolean> r : runs) {
-                if (r.get(30, TimeUnit.SECONDS)) {
-                    expired[0]++;
-                }
+            for (Future<Void> r : runs) {
+                r.get(30, TimeUnit.SECONDS);
             }
         }
-        // Cả hai nhánh phải xảy ra thì phép thử mới có nghĩa.
-        assertThat(expired[0]).isBetween(1, n - 1);
+    }
+
+    private static void awaitExpiry(UUID tx) throws InterruptedException {
+        waitUntil(() -> {
+            try {
+                return db.state(tx) == TxState.EXPIRED;
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        }, 5_000);
     }
 
     // T-S3-4: hai lần đóng góp hũ commit đảo thứ tự; bộ áp dụng chạy giữa hai lần commit; mỗi bút toán được cộng đúng

@@ -340,15 +340,27 @@ final class Lane implements Runnable {
             if (owned.isEmpty()) {
                 return;
             }
-            Map<Integer, Long> epochs = lockEpochs(owned);
+            TreeSet<Integer> candidates = expiryCandidates(owned);
+            service.metrics().expiryProbes.increment();
+            if (candidates.isEmpty()) {
+                conn().commit(); // kiểm chỉ đọc: không ghi WAL khoá dòng hay chờ xác nhận bản sao
+                return;
+            }
+            // Probe không giữ quyền ghi. Rào có thể đã đổi sau probe, nên khoá và kiểm lại trước khi sửa tiền.
+            service.metrics().expiryLockBatches.increment();
+            Map<Integer, Long> epochs = lockEpochs(candidates);
             List<Integer> mine = new ArrayList<>();
-            for (int p : owned) {
+            for (int p : candidates) {
                 Long e = epochs.get(p);
                 if (e != null && e == service.epoch(p)) {
                     mine.add(p);
                 } else {
                     service.lost(p);
                 }
+            }
+            if (mine.isEmpty()) {
+                conn().rollback();
+                return;
             }
             PreparedStatement p = ps("SELECT bzn_wallet_expire(?, ?)");
             p.setArray(1, conn().createArrayOf("int4", mine.toArray()));
@@ -363,6 +375,38 @@ final class Lane implements Runnable {
         } catch (SQLException e) {
             resetAfter(e);
             LOG.log(Level.FINE, "expire", e);
+        }
+    }
+
+    /** Chỉ đọc: vừa nhận ra chủ mất quyền, vừa tìm phân vùng có khoản thật sự tới hạn. */
+    private TreeSet<Integer> expiryCandidates(TreeSet<Integer> owned) throws SQLException {
+        PreparedStatement p = ps("""
+                SELECT h.partition_id, h.owner_epoch, d.partition_id IS NOT NULL
+                FROM partition_head h
+                LEFT JOIN (
+                    SELECT DISTINCT partition_id FROM tx_registry
+                    WHERE state = 1 AND expires_at <= statement_timestamp() AND partition_id = ANY(?)
+                ) d ON d.partition_id = h.partition_id
+                WHERE h.partition_id = ANY(?)
+                """);
+        Array parts = conn().createArrayOf("int4", owned.toArray());
+        try {
+            p.setArray(1, parts);
+            p.setArray(2, parts);
+            TreeSet<Integer> due = new TreeSet<>();
+            try (ResultSet rs = p.executeQuery()) {
+                while (rs.next()) {
+                    int partition = rs.getInt(1);
+                    if (rs.getLong(2) != service.epoch(partition)) {
+                        service.lost(partition);
+                    } else if (rs.getBoolean(3)) {
+                        due.add(partition);
+                    }
+                }
+            }
+            return due;
+        } finally {
+            parts.free();
         }
     }
 
