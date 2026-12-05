@@ -1,0 +1,133 @@
+#!/bin/bash
+# Đo ví trên một PostgreSQL chính + hai bản sao, chỉ trong mạng Docker nội bộ. Không phải cụm chuyển dự phòng.
+#   ./bench.sh image expiry-base               Dựng ảnh ví từ mã nguồn hiện tại (chạy trước khi sửa ứng viên).
+#   ./bench.sh up                              Dựng cụm Q1 mới, không mở cổng host.
+#   ./bench.sh run expiry-base 128 60           Mỗi lượt dùng một DB mới, lưu log trong local/wallet-replication.
+#   ./bench.sh psql perf_... 'SELECT ...'        Đọc số đo hoặc kế hoạch truy vấn trên DB thử.
+#   ./bench.sh down                            Dừng và xoá dữ liệu của bộ đo này, giữ log.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+STATE="$ROOT/local/wallet-replication"
+LABEL=io.bzn.wallet-replication
+NET=bzn-wallet-perf-net
+PRIMARY=bzn-wallet-perf-primary
+PG='postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328'
+DRILL_DIR="$ROOT/deploy/cell-local"
+# shellcheck source=../../../../deploy/cell-local/versions.env
+source "$DRILL_DIR/versions.env"
+
+log() { printf '[wallet-perf %s] %s\n' "$(date -u +%T)" "$*" >&2; }
+die() { log "LỖI: $*"; exit 1; }
+psql_in() { docker exec "$PRIMARY" psql -U bzn -d "$1" -XAtq -v ON_ERROR_STOP=1 -c "$2"; }
+
+tag_ok() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,24}$ ]] || die "tên ảnh không hợp lệ"; }
+
+image() (
+  local tag=${1:?tên ảnh} ctx
+  tag_ok "$tag"
+  cd "$ROOT"
+  ./gradlew -q :server:services:wallet:drillDist
+  ctx=$(mktemp -d)
+  trap 'rm -rf "$ctx"' EXIT
+  cp -r server/services/wallet/build/drill/lib "$ctx/lib"
+  docker build --build-arg "JRE_IMAGE=$JRE_IMAGE" -t "bzn/cell-drill:$tag" -f "$DRILL_DIR/drill/Dockerfile" "$ctx"
+)
+
+safe_net() {
+  [ "$(docker network inspect -f '{{.Internal}} {{ index .Labels "io.bzn.wallet-replication" }}' "$NET")" = 'true true' ] ||
+    die "mạng hiện tại không phải mạng nội bộ của bộ đo"
+}
+
+ready() {
+  local want=${1:-} end=$((SECONDS + 100)) found
+  while :; do
+    found=$(psql_in bzn "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming' $want" 2>/dev/null) || found=''
+    [ "$found" != '2' ] || return 0
+    [ "$SECONDS" -lt "$end" ] || die "không đủ hai bản sao streaming; đọc log container của bộ đo"
+    sleep 1
+  done
+}
+
+up() {
+  local pwd subnet name i
+  umask 077
+  mkdir -p "$STATE/runs"
+  docker network inspect "$NET" >/dev/null 2>&1 && die "mạng bộ đo đã tồn tại; không ghi đè"
+  pwd=$(openssl rand -hex 16)
+  printf '%s\n' "$pwd" > "$STATE/password"
+  docker network create --internal --label "$LABEL=true" "$NET" >/dev/null
+  subnet=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$NET")
+  log 'dựng bản chính (không mở cổng host)'
+  docker run --pull=never -d --rm --name "$PRIMARY" --network "$NET" --label "$LABEL=true" --memory 768m \
+    --shm-size 256m -e POSTGRES_USER=bzn -e POSTGRES_DB=bzn -e "POSTGRES_PASSWORD=$pwd" "$PG" \
+    -c shared_buffers=128MB -c max_connections=120 -c wal_log_hints=on \
+    -c fsync=on -c synchronous_commit=on >/dev/null
+  local end=$((SECONDS + 60))
+  until docker exec "$PRIMARY" pg_isready -h 127.0.0.1 -U bzn -d bzn >/dev/null 2>&1; do
+    [ "$SECONDS" -lt "$end" ] || die 'bản chính chưa nghe TCP'
+    sleep 1
+  done
+  docker exec "$PRIMARY" sh -c 'printf "host replication bzn %s scram-sha-256\n" "$1" >> "$PGDATA/pg_hba.conf"' sh "$subnet"
+  psql_in bzn 'SELECT pg_reload_conf()' >/dev/null
+  for i in 1 2; do
+    name=bzn-wallet-perf-r$i
+    log "tạo bản sao $i"
+    docker run --pull=never -d --rm --name "$name" --network "$NET" --label "$LABEL=true" --memory 768m \
+      --shm-size 256m -e "PGPASSWORD=$pwd" -e "BZN_PRIMARY=$PRIMARY" -e "BZN_REPLICA=r$i" --entrypoint bash "$PG" -ceu '
+      install -d -m 0700 -o postgres -g postgres "$PGDATA"
+      gosu postgres pg_basebackup -d "host=$BZN_PRIMARY user=bzn application_name=$BZN_REPLICA" -D "$PGDATA" -X stream -R
+      exec gosu postgres postgres -D "$PGDATA" -c shared_buffers=128MB -c max_connections=120 -c fsync=on
+    ' >/dev/null
+  done
+  ready ''
+  psql_in bzn "ALTER SYSTEM SET synchronous_standby_names TO 'ANY 1 (r1,r2)'"
+  psql_in bzn 'SELECT pg_reload_conf()' >/dev/null
+  ready "AND sync_state = 'quorum'"
+  log 'cụm có hai bản sao; Q1 đã bật'
+}
+
+run() {
+  local tag=${1:?ảnh đo} clients=${2:?số máy khách} seconds=${3:-60} db pwd config
+  tag_ok "$tag"
+  [[ "$clients" =~ ^[1-9][0-9]{0,2}$ && "$seconds" =~ ^[1-9][0-9]{0,2}$ ]] || die 'số máy khách/thời gian không hợp lệ'
+  safe_net
+  ready "AND sync_state = 'quorum'"
+  config=$(psql_in bzn "SELECT current_setting('fsync')||'/'||current_setting('synchronous_commit')||'/'||current_setting('synchronous_standby_names')")
+  [ "$config" = 'on/on/ANY 1 (r1,r2)' ] || die "cấu hình không phải Q1 ghi bền: $config"
+  read -r pwd < "$STATE/password"
+  db=perf_${tag//-/_}_${clients}_$(date +%s%N)
+  psql_in bzn "CREATE DATABASE $db OWNER bzn"
+  local -a job=(docker run --rm --pull=never --network "$NET" --label "$LABEL=true" --memory 1g
+    -e "BZN_JDBC_URL=jdbc:postgresql://$PRIMARY:5432/$db?user=bzn&password=$pwd" "bzn/cell-drill:$tag")
+  log "$tag: dựng dữ liệu $db"
+  "${job[@]}" setup --players 20000 > "$STATE/runs/$db.setup.log" 2>&1 || { tail -20 "$STATE/runs/$db.setup.log" >&2; exit 1; }
+  log "$tag: đo $clients máy khách trong $seconds giây, 8 luồng xử lý ví"
+  "${job[@]}" run --seconds "$seconds" --clients "$clients" --lanes 8 --verify-timeout-s 120 > "$STATE/runs/$db.log" 2>&1 ||
+    { tail -20 "$STATE/runs/$db.log" >&2; exit 1; }
+  grep -E '^DRILL_(RESULT|METRICS) ' "$STATE/runs/$db.log"
+  python3 - "$STATE/runs/$db.log" <<'PY'
+import json, sys
+with open(sys.argv[1]) as lines:
+    r = json.loads(next(line.removeprefix('DRILL_RESULT ') for line in lines if line.startswith('DRILL_RESULT ')))
+fields = ('errors', 'missingAckedTx', 'balanceMismatches', 'unresolvedAccounts', 'invariantViolations')
+bad = {field: r[field] for field in fields if r[field]}
+if bad or r['okOps'] == 0:
+    sys.exit(f'Lượt đo không hợp lệ: {bad}, okOps={r["okOps"]}')
+PY
+  log "$db kết thúc"
+}
+
+case "${1:-}" in
+  image) shift; image "$@" ;;
+  up) up ;;
+  run) shift; run "$@" ;;
+  psql) [[ "${2:-}" =~ ^perf_[a-z0-9_]{1,50}$ ]] || die 'chỉ đọc DB perf_...'; safe_net; psql_in "$2" "${3:?SQL}" ;;
+  down)
+    safe_net
+    mapfile -t containers < <(docker ps -q --filter "network=$NET" --filter "label=$LABEL=true")
+    if [ "${#containers[@]}" -gt 0 ]; then docker stop "${containers[@]}" >/dev/null; fi
+    docker network rm "$NET" >/dev/null
+    rm -f "$STATE/password"
+    ;;
+  *) sed -n '2,8p' "$0" >&2; exit 2 ;;
+esac
