@@ -1,0 +1,24 @@
+{
+  "name": "@bzn/web-check",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Bằng chứng chạy trên trình duyệt thật (Playwright: Chromium, Firefox, WebKit) và JavaScriptCore (Bun) cho @bzn/net + @bzn/state, với gateway Java thật. Không có test mặc định: chạy riêng bằng test:browser / test:jsc.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "pnpm --dir ../protocol generate && tsc -p tsconfig.json",
+    "test:browser": "pnpm --dir ../protocol generate && playwright test",
+    "test:jsc": "pnpm --dir ../protocol generate && bun run jsc/run.ts"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@bzn/net": "workspace:*",
+    "@bzn/protocol": "workspace:*",
+    "@bzn/state": "workspace:*"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

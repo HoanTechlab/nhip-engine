@@ -28,7 +28,7 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 
 | ID | Việc | Tiêu chí chấp nhận | Trạng thái |
 | --- | --- | --- | --- |
-| S4 | `@bzn/net` + `@bzn/state` trên Cocos 3.8.8 | T-S4-1, T-S4-2 | Lõi không phụ thuộc engine xong trên nhánh `feat/p0.3-s4-client-core` ([báo cáo](../sprints/P0.3-S4.md)): T-S4-1 và T-S4-2 đạt trên gateway giả và trên gateway Java thật; bundle lõi 31 KB gzip; ADR-0015 (int64 = bigint, đề xuất). **Phần Cocos (project 3.8.8, thử Android/iOS, Playwright) chờ D-V2-3** |
+| S4 | `@bzn/net` + `@bzn/state` trên Cocos 3.8.8 | T-S4-1, T-S4-2 | Lõi không phụ thuộc engine xong trên nhánh `feat/p0.3-s4-client-core` ([báo cáo](../sprints/P0.3-S4.md)): T-S4-1 và T-S4-2 đạt trên gateway giả và trên gateway Java thật; bundle lõi 31 KB gzip; đã chạy T-S4-1/T-S4-2 trên Chromium, Firefox, WebKit (Playwright) và JavaScriptCore (Bun) với gateway thật, nhánh `feat/p0.3-s4-web`; ADR-0015 (int64 = bigint, đề xuất). **Phần Cocos (project 3.8.8, thử Android/iOS, Playwright) chờ D-V2-3** |
 | S5 | Một ô Kubernetes 1.36 + CloudNativePG 1.30 + PostgreSQL 18.7 | T-S5-1..6 | Chặn: cần D-V2-2 (tài khoản cloud) |
 | P0-09 | Tổng hợp, chốt D-V2-2/4/11/12/13 | Biên bản cổng P0 | Chưa bắt đầu |
 | P0-10 | Backlog P1.1–P1.2 đủ điều kiện bắt đầu | Mỗi việc đạt Definition of Ready | Chưa bắt đầu |
