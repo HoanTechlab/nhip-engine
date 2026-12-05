@@ -4,7 +4,6 @@ import bzn.wallet.WalletSchema;
 import bzn.wallet.api.AccountIds;
 import bzn.wallet.api.TxState;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -24,14 +23,21 @@ final class WalletDb {
     static final long POT = 1;
     static final long GATEWAY = 1;
 
-    private final PostgreSQLContainer pg;
     final PGSimpleDataSource ds = new PGSimpleDataSource();
 
     WalletDb(PostgreSQLContainer pg) {
-        this.pg = pg;
-        ds.setUrl(pg.getJdbcUrl());
-        ds.setUser(pg.getUsername());
-        ds.setPassword(pg.getPassword());
+        this(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+    }
+
+    /** CSDL ngoài Testcontainers (ô thử S5); {@code user}/{@code password} có thể null nếu đã nằm trong URL. */
+    WalletDb(String url, String user, String password) {
+        ds.setUrl(url);
+        if (user != null) {
+            ds.setUser(user);
+        }
+        if (password != null) {
+            ds.setPassword(password);
+        }
     }
 
     /** Migration, phân vùng từ tháng 11/2026 (T-S3-5), tài khoản nhà cái/hũ/bên ngoài cho cả hai loại tiền. */
@@ -47,7 +53,7 @@ final class WalletDb {
     }
 
     Connection connect() throws SQLException {
-        return DriverManager.getConnection(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+        return ds.getConnection();
     }
 
     void exec(String sql) throws SQLException {

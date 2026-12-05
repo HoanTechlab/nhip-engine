@@ -34,3 +34,15 @@ tasks.register<Test>("loadTest") {
         jvmArgs("-Xlog:gc:file=" + layout.buildDirectory.file("reports/wallet-load/gc.log").get().asFile.path)
     }
 }
+
+// S5: đóng CellDrill (lớp test + thư viện) thành thư mục lib để dựng image chạy trong ô thử (deploy/cell-local).
+val drillJar = tasks.register<Jar>("drillJar") {
+    archiveClassifier = "drill"
+    from(sourceSets.test.get().output)
+}
+tasks.register<Sync>("drillDist") {
+    description = "Thư viện cho image diễn tập S5 (CellDrill)"
+    from(tasks.jar, drillJar)
+    from(sourceSets.test.get().runtimeClasspath.filter { it.isFile && it.name.endsWith(".jar") })
+    into(layout.buildDirectory.dir("drill/lib"))
+}

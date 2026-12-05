@@ -76,6 +76,17 @@ class WalletServiceTest {
         assertThat(db.violations()).isEmpty();
     }
 
+    @Test
+    void cellDrillConnectionUsesDataSourceTimeout() throws SQLException {
+        String url = PG.getJdbcUrl();
+        url += (url.contains("?") ? "&" : "?") + "user=" + PG.getUsername() + "&password=" + PG.getPassword();
+        WalletDb cell = new WalletDb(url, null, null);
+        cell.ds.setSocketTimeout(15);
+        try (Connection c = cell.connect()) {
+            assertThat(c.getNetworkTimeout()).isEqualTo(15_000);
+        }
+    }
+
     private PgWalletService service(String node, int lanes, int... partitions) {
         return new PgWalletService(db.ds, PgWalletService.Config.defaults(node).withLanes(lanes)
                 .withPartitions(partitions).withTiming(20, 20, 10), Clock.system(), publisher);
