@@ -81,14 +81,22 @@ final class Applier implements Runnable {
 
     private void applyOne(Connection c, Target t) throws SQLException {
         long started = service.clock().millis();
+        long expected = service.epoch(t.partition());
+        if (expected == 0) {
+            return;
+        }
         try {
             try (PreparedStatement ps = c.prepareStatement(
-                    "SELECT owner_epoch FROM partition_head WHERE partition_id = ? FOR SHARE")) {
+                    "SELECT h.owner_epoch FROM " + service.ownershipRows() + " WHERE h.partition_id = ? FOR SHARE OF h")) {
                 ps.setInt(1, t.partition());
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next() || rs.getLong(1) != service.epoch(t.partition())) {
+                    if (!rs.next() || rs.getLong(1) != expected) {
                         c.rollback();
-                        service.lost(t.partition());
+                        service.lost(t.partition(), expected);
+                        return;
+                    }
+                    if (service.epoch(t.partition()) != expected) {
+                        c.rollback();
                         return;
                     }
                 }

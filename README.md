@@ -21,6 +21,7 @@ Engine game nhiều cụm và thư viện client mới. Thiết kế: kế hoạ
 | `client/packages/protocol` | `@bzn/protocol`: mã TypeScript sinh bằng protobuf-es |
 | `deploy/dev` | Môi trường dev (PostgreSQL 18.7, NATS 2.15.3, Valkey 9.2.1), mặc định không mở port |
 | `deploy/identity-local` | Identity thử nghiệm với PostgreSQL và hộp thư OTP riêng trên loopback |
+| `deploy/multi-cell` | Hai cụm Kubernetes trên VM KVM để thử mở rộng ngang và chuyển quyền |
 | `tools/bench/wallet-db` | Bộ đo giao dịch ví trên PostgreSQL/MySQL |
 | `docs/agile` | ADR, backlog, báo cáo sprint |
 
@@ -49,3 +50,5 @@ deploy/identity-local/identity.sh up    # Identity thử trên loopback (18081, 
 
 Luồng đăng nhập, đổi khoá, phục hồi phòng và phép đo cập nhật số dư có hướng dẫn chạy lại trong [biên bản P1.1–P1.2](docs/agile/sprints/P1.1-IDENTITY-ROOM.md).
 Để chạy hai tiến trình ví và kiểm chuyển quyền cùng mã giao dịch, xem [biên bản P1.2](docs/agile/sprints/P1.2-WALLET-PROCESS.md).
+
+Để dựng hai Kubernetes trên một máy và diễn tập mất ô đang giữ phòng, xem [biên bản hai ô](docs/agile/sprints/P1-MULTI-CELL.md).

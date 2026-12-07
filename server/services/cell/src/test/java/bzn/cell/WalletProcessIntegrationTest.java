@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,20 @@ class WalletProcessIntegrationTest {
 
     @Test
     void twoOwnersServeInParallelAndReplacementReplaysCommittedHold(@TempDir Path scratch) throws Exception {
+        withWallets(scratch, WalletProcessIntegrationTest::runScenario);
+    }
+
+    @Test
+    void automaticPlacementBalancesJoinsAndRecoversDeadWorker(@TempDir Path scratch) throws Exception {
+        withWallets(scratch, WalletProcessIntegrationTest::runAutomaticScenario);
+    }
+
+    @FunctionalInterface
+    private interface Scenario {
+        void run(PGSimpleDataSource db, Connection nats, Workers workers) throws Exception;
+    }
+
+    private static void withWallets(Path scratch, Scenario scenario) throws Exception {
         try (var pg = BznContainers.postgres().withCommand("postgres", "-c", "fsync=on", "-c", "synchronous_commit=on");
              var broker = BznContainers.nats()) {
             pg.start();
@@ -75,7 +90,7 @@ class WalletProcessIntegrationTest {
                 try {
                     nats.jetStreamManagement().addStream(StreamConfiguration.builder().name(STREAM)
                             .subjects("user.*.out").storageType(StorageType.File).build());
-                    runScenario(ds, nats, workers);
+                    scenario.run(ds, nats, workers);
                 } finally {
                     nats.close();
                 }
@@ -153,6 +168,73 @@ class WalletProcessIntegrationTest {
         System.out.println("P1.2 wallet writers=2 concurrent_partition_start=rejected owner_epoch=1->2 route=reloaded replay=duplicate");
     }
 
+    private static void runAutomaticScenario(PGSimpleDataSource ds, Connection nats, Workers workers) throws Exception {
+        workers.startAuto(FIRST_NODE);
+        await("một chủ giữ mọi phân vùng", () -> ownerCount(ds, FIRST_NODE) == AccountIds.PARTITIONS);
+        Process b = workers.startAuto(SECOND_NODE);
+        await("hai chủ chia đều", () -> ownerCount(ds, FIRST_NODE) + ownerCount(ds, SECOND_NODE) == AccountIds.PARTITIONS
+                && ownerCount(ds, SECOND_NODE) > 300 && ownerCount(ds, SECOND_NODE) < 724);
+
+        var mixed = workers.launch("mixed", assignment("mixed", AccountIds.partition(ALICE)));
+        assertThat(mixed.waitFor(8, TimeUnit.SECONDS)).isTrue();
+        assertThat(mixed.exitValue()).isNotZero();
+        assertThat(workers.log("mixed")).contains("Các tiến trình ví phải dùng cùng chế độ phân công");
+
+        int part;
+        try (var conn = ds.getConnection();
+             var stmt = conn.prepareStatement("SELECT min(partition_id) FROM partition_head WHERE owner_node LIKE ?")) {
+            stmt.setString(1, SECOND_NODE + "-%");
+            try (var rs = stmt.executeQuery()) {
+                assertThat(rs.next()).isTrue();
+                part = rs.getInt(1);
+                assertThat(rs.wasNull()).isFalse();
+            }
+        }
+        long user = part == 0 ? AccountIds.PARTITIONS : part;
+        seedPlayer(ds, user);
+        long oldEpoch = ownerEpoch(ds, part);
+        var hold = new WalletRequest.Hold(Uuid7Generator.system().next(), user, VIN, GAME, 120, CLOCK.millis() + 60_000);
+        var client = new WalletCommandClient(nats, REGION, TIMEOUT);
+        assertThat(client.submit(hold).get(5, TimeUnit.SECONDS).status()).isEqualTo(WalletStatus.OK);
+
+        b.destroyForcibly();
+        assertThat(b.waitFor(5, TimeUnit.SECONDS)).isTrue();
+        await("nhận lại phân vùng khi hết hạn", () -> ownerCount(ds, FIRST_NODE) == AccountIds.PARTITIONS);
+        assertThat(ownerEpoch(ds, part)).isEqualTo(oldEpoch + 1);
+        // Lần gọi đầu có thể còn cache tuyến cũ, sau khi gặp lỗi client sẽ hỏi lại chủ.
+        await("gửi lại đúng giao dịch", () -> client.submit(hold).get(5, TimeUnit.SECONDS).status() == WalletStatus.DUPLICATE);
+        assertThat(balance(nats, user).getAmount()).isEqualTo(880);
+
+        Process c = workers.startAuto(NEW_NODE);
+        await("phân vùng sang tiến trình mới", () -> ownerCount(ds, NEW_NODE) > 300);
+        c.destroy();
+        assertThat(c.waitFor(8, TimeUnit.SECONDS)).isTrue();
+        await("rút êm và nhận lại phân vùng", () -> ownerCount(ds, FIRST_NODE) == AccountIds.PARTITIONS);
+        System.out.println("P1.3 wallet auto join=ok kill=ok drain=ok held_once=120");
+    }
+
+    private static void await(String condition, Callable<Boolean> ready) throws Exception {
+        long deadline = CLOCK.nanos() + Duration.ofSeconds(12).toNanos();
+        do {
+            if (ready.call()) {
+                return;
+            }
+            Thread.sleep(50);
+        } while (CLOCK.nanos() < deadline);
+        throw new AssertionError("Hết thời gian chờ " + condition);
+    }
+
+    private static int ownerCount(PGSimpleDataSource ds, String node) throws Exception {
+        try (var conn = ds.getConnection();
+             var stmt = conn.prepareStatement("SELECT count(*) FROM partition_head WHERE owner_node LIKE ?")) {
+            stmt.setString(1, node + "-%");
+            try (var rows = stmt.executeQuery()) {
+                assertThat(rows.next()).isTrue();
+                return rows.getInt(1);
+            }
+        }
+    }
+
     private static Balance balance(Connection nats, long user) throws Exception {
         String inbox = nats.createInbox();
         var sub = nats.subscribe(inbox);
@@ -186,22 +268,27 @@ class WalletProcessIntegrationTest {
 
     private static void seed(PGSimpleDataSource ds) throws Exception {
         try (var conn = ds.getConnection();
-             var account = conn.prepareStatement("SELECT bzn_wallet_open_aggregate(?, ?, ?, true)");
-             var player = conn.prepareStatement("SELECT bzn_wallet_open_players(?, ?, ?, ?, ?)")) {
+             var account = conn.prepareStatement("SELECT bzn_wallet_open_aggregate(?, ?, ?, true)")) {
             account.setLong(2, GAME);
             account.setInt(3, VIN);
             account.setInt(1, AccountIds.EXTERNAL);
             account.execute();
             account.setInt(1, AccountIds.HOUSE);
             account.execute();
-            for (long user : new long[]{ALICE, BOB}) {
-                player.setLong(1, user);
-                player.setLong(2, user);
-                player.setInt(3, VIN);
-                player.setLong(4, 1000);
-                player.setObject(5, AccountIds.external(GAME, VIN));
-                player.execute();
-            }
+        }
+        seedPlayer(ds, ALICE);
+        seedPlayer(ds, BOB);
+    }
+
+    private static void seedPlayer(PGSimpleDataSource ds, long user) throws Exception {
+        try (var conn = ds.getConnection();
+             var player = conn.prepareStatement("SELECT bzn_wallet_open_players(?, ?, ?, ?, ?)")) {
+            player.setLong(1, user);
+            player.setLong(2, user);
+            player.setInt(3, VIN);
+            player.setLong(4, 1000);
+            player.setObject(5, AccountIds.external(GAME, VIN));
+            player.execute();
         }
     }
 
@@ -216,7 +303,15 @@ class WalletProcessIntegrationTest {
         }
 
         Process start(String node, int partition) throws Exception {
-            var process = launch(node, assignment(node, partition));
+            return start(node, assignment(node, partition));
+        }
+
+        Process startAuto(String node) throws Exception {
+            return start(node, Map.of("BZN_WALLET_NODE", node, "BZN_WALLET_PARTITIONS", "auto"));
+        }
+
+        private Process start(String node, Map<String, String> config) throws Exception {
+            var process = launch(node, config);
             long deadline = CLOCK.nanos() + Duration.ofSeconds(10).toNanos();
             while (process.isAlive() && CLOCK.nanos() < deadline) {
                 if (log(node).contains("WALLET_READY node=" + node)) {

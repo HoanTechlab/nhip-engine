@@ -1,0 +1,256 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cell-settings
+data:
+  JAVA_TOOL_OPTIONS: "-Xms32m -Xmx192m -XX:ActiveProcessorCount=2"
+  BZN_WALLET_REGION: regional
+  BZN_WALLET_DB_URL: jdbc:postgresql://__DB_IP__:5432/ledger
+  BZN_WALLET_DB_USER: bzn
+  BZN_WALLET_DB_PASSWORD_FILE: /run/pg/password
+  BZN_WALLET_NATS_URLS: nats://__BUS_IP__:4222
+  BZN_WALLET_BALANCES_STREAM: BALANCE_EVENTS
+  BZN_WALLET_PARTITIONS: auto
+  BZN_WALLET_LANES: "2"
+  BZN_ROOM_DB_URL: jdbc:postgresql://__DB_IP__:5432/journal
+  BZN_ROOM_DB_USER: bzn
+  BZN_ROOM_DB_PASSWORD_FILE: /run/pg/password
+  BZN_ROOM_NATS_URLS: nats://nats:4222
+  BZN_ROOM_WALLET_REGION: regional
+  BZN_ROOM_PLACEMENT_GROUP: regional-round
+  BZN_ROOM_GAME: "1"
+  BZN_ROOM_IDS: "1"
+  BZN_GW_NATS_URL: nats://nats:4222
+  BZN_GW_JWKS_FILE: /run/jwks/jwks.json
+  BZN_GW_PORT: "18082"
+  BZN_GW_IO_THREADS: "2"
+  BZN_GW_REQUEST_TIMEOUT_MS: "1200"
+  BZN_GW_TRANSPORT: NIO
+  BZN_ID_DB_URL: jdbc:postgresql://__DB_IP__:5432/identity
+  BZN_ID_DB_USER: bzn
+  BZN_ID_DB_PASSWORD_FILE: /run/pg/password
+  BZN_ID_OTP_KEY_FILE: /run/identity/otp-key
+  BZN_ID_KEYS_FILE: /run/identity/keys.json
+  BZN_ID_OTP_INBOX: /otp/inbox
+  BZN_ID_ACTIVE_KID: multi-cell-local
+  BZN_ID_LOCAL_HTTP_COOKIE: "true"
+  BZN_ID_ORIGIN: http://127.0.0.1:18081
+  BZN_ID_PORT: "18081"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nats-leaf
+data:
+  nats.conf: |
+    port: 4222
+    server_name: cell-__CELL__
+    leafnodes {
+      remotes: [{ urls: ["nats-leaf://__BUS_IP__:7422"] }]
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats
+spec:
+  selector:
+    app: nats
+  ports:
+    - name: client
+      port: 4222
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nats
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nats
+  template:
+    metadata:
+      labels:
+        app: nats
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: nats
+          image: __NATS_IMAGE__
+          imagePullPolicy: Never
+          args: ["-c", "/etc/bzn/nats.conf"]
+          readinessProbe:
+            tcpSocket:
+              port: 4222
+            periodSeconds: 2
+          volumeMounts:
+            - name: config
+              mountPath: /etc/bzn
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: nats-leaf
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wallet
+spec:
+  selector:
+    matchLabels:
+      app: wallet
+  template:
+    metadata:
+      labels:
+        app: wallet
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 25
+      containers:
+        - name: wallet
+          image: __APP_IMAGE__
+          imagePullPolicy: Never
+          command: ["/opt/bzn/cell/bin/cell"]
+          envFrom: [{ configMapRef: { name: cell-settings } }]
+          env:
+            - name: POD_UID
+              valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+            - name: BZN_WALLET_NODE
+              value: "wallet-__CELL__-$(POD_UID)"
+          volumeMounts:
+            - name: postgres
+              mountPath: /run/pg
+              readOnly: true
+      volumes:
+        - name: postgres
+          secret:
+            secretName: postgres
+            defaultMode: 256
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: room
+spec:
+  selector:
+    matchLabels:
+      app: room
+  template:
+    metadata:
+      labels:
+        app: room
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: room
+          image: __APP_IMAGE__
+          imagePullPolicy: Never
+          command: ["/opt/bzn/cell/bin/cell", "room"]
+          envFrom: [{ configMapRef: { name: cell-settings } }]
+          env:
+            - name: POD_UID
+              valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+            - name: BZN_ROOM_NODE
+              value: "room-__CELL__-$(POD_UID)"
+          volumeMounts:
+            - name: postgres
+              mountPath: /run/pg
+              readOnly: true
+      volumes:
+        - name: postgres
+          secret:
+            secretName: postgres
+            defaultMode: 256
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: gateway
+          image: __APP_IMAGE__
+          imagePullPolicy: Never
+          command: ["/opt/bzn/gateway/bin/gateway"]
+          envFrom: [{ configMapRef: { name: cell-settings } }]
+          env:
+            - name: POD_UID
+              valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+            - name: BZN_GW_GATEWAY_ID
+              value: "gw-__CELL__-$(POD_UID)"
+          readinessProbe:
+            exec:
+              command: ["bash", "-ec", ": </dev/tcp/127.0.0.1/18082"]
+            periodSeconds: 2
+          volumeMounts:
+            - name: jwks
+              mountPath: /run/jwks
+              readOnly: true
+      volumes:
+        - name: jwks
+          configMap:
+            name: gateway-jwks
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity
+spec:
+  selector:
+    matchLabels:
+      app: identity
+  template:
+    metadata:
+      labels:
+        app: identity
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: identity
+          image: __APP_IMAGE__
+          imagePullPolicy: Never
+          command: ["bash", "-ec", "install -d -m 700 /otp/inbox && exec /opt/bzn/identity/bin/identity"]
+          envFrom: [{ configMapRef: { name: cell-settings } }]
+          readinessProbe:
+            exec:
+              command:
+                - bash
+                - -ec
+                - |
+                  exec 3<>/dev/tcp/127.0.0.1/18081
+                  printf 'GET /identity/health HTTP/1.0\r\n\r\n' >&3
+                  read -r status <&3
+                  [[ "$status" == "HTTP/1.1 200 "* ]]
+            periodSeconds: 3
+          volumeMounts:
+            - name: postgres
+              mountPath: /run/pg
+              readOnly: true
+            - name: identity
+              mountPath: /run/identity
+              readOnly: true
+            - name: otp-inbox
+              mountPath: /otp
+      volumes:
+        - name: postgres
+          secret:
+            secretName: postgres
+            defaultMode: 256
+        - name: identity
+          secret:
+            secretName: identity
+            defaultMode: 256
+        - name: otp-inbox
+          emptyDir:
+            medium: Memory

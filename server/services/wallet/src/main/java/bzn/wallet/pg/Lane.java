@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -209,8 +210,10 @@ final class Lane implements Runnable {
         BalanceEvents events = new BalanceEvents(batch.size());
         for (Op op : batch) {
             Long e = epochs.get(op.partition());
-            if (e == null || e != service.epoch(op.partition())) {
-                service.lost(op.partition());
+            if (e == null || e != op.epoch() || e != service.epoch(op.partition())) {
+                if (e == null || e != op.epoch()) {
+                    service.lost(op.partition(), op.epoch());
+                }
                 service.metrics().notOwner.increment();
                 out.add(WalletResult.of(WalletStatus.NOT_OWNER));
                 continue;
@@ -239,15 +242,19 @@ final class Lane implements Runnable {
 
     /** Khoá chia sẻ các dòng partition_head tới hết transaction: lệnh rào (UPDATE) phải chờ lô này commit. */
     private Map<Integer, Long> lockEpochs(TreeSet<Integer> parts) throws SQLException {
-        PreparedStatement p = ps("SELECT partition_id, owner_epoch FROM partition_head WHERE partition_id = ANY(?) "
-                + "FOR SHARE");
+        PreparedStatement p = ps("SELECT h.partition_id, h.owner_epoch FROM " + service.ownershipRows()
+                + " WHERE h.partition_id = ANY(?) ORDER BY h.partition_id FOR SHARE OF h");
         Array arr = conn().createArrayOf("int4", parts.toArray());
-        p.setArray(1, arr);
         Map<Integer, Long> out = new HashMap<>();
-        try (ResultSet rs = p.executeQuery()) {
-            while (rs.next()) {
-                out.put(rs.getInt(1), rs.getLong(2));
+        try {
+            p.setArray(1, arr);
+            try (ResultSet rs = p.executeQuery()) {
+                while (rs.next()) {
+                    out.put(rs.getInt(1), rs.getLong(2));
+                }
             }
+        } finally {
+            arr.free();
         }
         return out;
     }
@@ -331,10 +338,11 @@ final class Lane implements Runnable {
             return;
         }
         try {
-            TreeSet<Integer> owned = new TreeSet<>();
+            Map<Integer, Long> owned = new TreeMap<>();
             for (int p : partitions) {
-                if (service.epoch(p) > 0) {
-                    owned.add(p);
+                long epoch = service.epoch(p);
+                if (epoch > 0) {
+                    owned.put(p, epoch);
                 }
             }
             if (owned.isEmpty()) {
@@ -352,10 +360,11 @@ final class Lane implements Runnable {
             List<Integer> mine = new ArrayList<>();
             for (int p : candidates) {
                 Long e = epochs.get(p);
-                if (e != null && e == service.epoch(p)) {
+                long expected = owned.get(p);
+                if (e == null || e != expected) {
+                    service.lost(p, expected);
+                } else if (e == service.epoch(p)) {
                     mine.add(p);
-                } else {
-                    service.lost(p);
                 }
             }
             if (mine.isEmpty()) {
@@ -379,7 +388,7 @@ final class Lane implements Runnable {
     }
 
     /** Chỉ đọc: vừa nhận ra chủ mất quyền, vừa tìm phân vùng có khoản thật sự tới hạn. */
-    private TreeSet<Integer> expiryCandidates(TreeSet<Integer> owned) throws SQLException {
+    private TreeSet<Integer> expiryCandidates(Map<Integer, Long> owned) throws SQLException {
         PreparedStatement p = ps("""
                 SELECT h.partition_id, h.owner_epoch, d.partition_id IS NOT NULL
                 FROM partition_head h
@@ -389,7 +398,7 @@ final class Lane implements Runnable {
                 ) d ON d.partition_id = h.partition_id
                 WHERE h.partition_id = ANY(?)
                 """);
-        Array parts = conn().createArrayOf("int4", owned.toArray());
+        Array parts = conn().createArrayOf("int4", owned.keySet().toArray());
         try {
             p.setArray(1, parts);
             p.setArray(2, parts);
@@ -397,8 +406,9 @@ final class Lane implements Runnable {
             try (ResultSet rs = p.executeQuery()) {
                 while (rs.next()) {
                     int partition = rs.getInt(1);
-                    if (rs.getLong(2) != service.epoch(partition)) {
-                        service.lost(partition);
+                    long expected = owned.get(partition);
+                    if (rs.getLong(2) != expected) {
+                        service.lost(partition, expected);
                     } else if (rs.getBoolean(3)) {
                         due.add(partition);
                     }

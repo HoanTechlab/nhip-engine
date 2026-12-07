@@ -15,12 +15,18 @@ public final class WalletOwnerRoutes implements AutoCloseable {
 
     private final Connection nats;
     private final DataSource database;
+    private final boolean managed;
     private final Dispatcher dispatcher;
 
     public WalletOwnerRoutes(Connection nats, String region, DataSource database) {
+        this(nats, region, database, false);
+    }
+
+    WalletOwnerRoutes(Connection nats, String region, DataSource database, boolean managed) {
         String subject = subject(region);
         this.nats = nats;
         this.database = database;
+        this.managed = managed;
         this.dispatcher = nats.createDispatcher(this::reply);
         dispatcher.subscribe(subject, "wallet-directory");
     }
@@ -51,8 +57,14 @@ public final class WalletOwnerRoutes implements AutoCloseable {
     }
 
     private WalletOwnerResponse find(int partition) throws SQLException {
-        try (var conn = database.getConnection();
-             var statement = conn.prepareStatement("SELECT owner_node, owner_epoch FROM partition_head WHERE partition_id = ?")) {
+        String sql = managed
+                ? """
+                SELECT w.node_id, h.owner_epoch FROM partition_head h
+                LEFT JOIN wallet_worker w ON w.node_id = h.owner_node AND w.expires_at > statement_timestamp()
+                WHERE h.partition_id = ?
+                """
+                : "SELECT owner_node, owner_epoch FROM partition_head WHERE partition_id = ?";
+        try (var conn = database.getConnection(); var statement = conn.prepareStatement(sql)) {
             statement.setInt(1, partition);
             statement.setQueryTimeout(2);
             try (var rows = statement.executeQuery()) {

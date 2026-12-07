@@ -82,6 +82,8 @@ public final class PgWalletService implements WalletService {
     private Lane[] lanes = new Lane[0];
     private final List<Future<?>> laneTasks = new ArrayList<>();
     private volatile boolean running;
+    private boolean managed;
+    private volatile long leaseUntilNanos;
     private volatile UUID oldestOnline = new UUID(0, 0);
     private volatile Fault fault;
 
@@ -105,9 +107,30 @@ public final class PgWalletService implements WalletService {
                 }
             }
         }
+        return startLanes(parts);
+    }
+
+    /** Chuẩn bị các làn cho chế độ phân công qua PostgreSQL. Lệnh cần một quyền sở hữu đã được nạp. */
+    public PgWalletService startManaged() throws SQLException {
+        managed = true;
+        return startLanes(allPartitions());
+    }
+
+    /** Cập nhật từ một lần đọc đã commit. Hạn cục bộ giá trị theo đồng hồ đơn điệu của tiến trình. */
+    public void updatePlacement(long[] assigned, long deadlineNanos) {
+        if (!managed || assigned.length != AccountIds.PARTITIONS) {
+            throw new IllegalArgumentException("Bảng phân công ví không hợp lệ");
+        }
+        for (int partition = 0; partition < assigned.length; partition++) {
+            epochs.set(partition, assigned[partition]);
+        }
+        leaseUntilNanos = deadlineNanos;
+    }
+
+    private PgWalletService startLanes(int[] parts) throws SQLException {
         refreshOldestOnline();
-        running = true;
         lanes = new Lane[config.lanes()];
+        running = true;
         for (int i = 0; i < lanes.length; i++) {
             List<Integer> mine = new ArrayList<>();
             for (int p : parts) {
@@ -165,12 +188,24 @@ public final class PgWalletService implements WalletService {
     }
 
     long epoch(int partition) {
-        return epochs.get(partition);
+        return leaseValid() ? epochs.get(partition) : 0;
+    }
+
+    private boolean leaseValid() {
+        long deadline = leaseUntilNanos;
+        return !managed || deadline != 0 && deadline - clock.nanos() > 0;
+    }
+
+    /** Cùng một điều kiện cho ghi lệnh, hết hạn và bộ áp dụng bút toán. */
+    String ownershipRows() {
+        return managed
+                ? "partition_head h JOIN wallet_worker w ON w.node_id = h.owner_node AND w.expires_at > clock_timestamp()"
+                : "partition_head h";
     }
 
     /** Phân vùng đã bị node khác rào: từ giờ trả NOT_OWNER ngay. */
-    void lost(int partition) {
-        epochs.set(partition, 0);
+    void lost(int partition, long expectedEpoch) {
+        epochs.compareAndSet(partition, expectedEpoch, 0);
     }
 
     boolean running() {
@@ -187,6 +222,9 @@ public final class PgWalletService implements WalletService {
 
     /** Phân vùng node này đang giữ. */
     public int[] ownedPartitions() {
+        if (!leaseValid()) {
+            return new int[0];
+        }
         List<Integer> out = new ArrayList<>();
         for (int p = 0; p < AccountIds.PARTITIONS; p++) {
             if (epochs.get(p) > 0) {
@@ -203,12 +241,13 @@ public final class PgWalletService implements WalletService {
             return CompletableFuture.completedFuture(WalletResult.of(invalid));
         }
         int p = AccountIds.partition(r.userId());
-        if (!running || epochs.get(p) == 0) {
+        long epoch = epoch(p);
+        if (!running || epoch == 0) {
             metrics.notOwner.increment();
             return CompletableFuture.completedFuture(WalletResult.of(WalletStatus.NOT_OWNER));
         }
         CompletableFuture<WalletResult> f = new CompletableFuture<>();
-        Op op = new Op(r, p, RequestHash.of(r), f);
+        Op op = new Op(r, p, epoch, RequestHash.of(r), f);
         Lane lane = lanes[p % lanes.length];
         lane.queue.add(op);
         if (!running && lane.queue.remove(op)) {
