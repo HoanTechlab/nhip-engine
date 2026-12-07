@@ -6,7 +6,7 @@
 #                                bản sao nhanh trở lại thì nâng nó, không mất giao dịch nào
 #   ./drills.sh t-s5-2-control   đối chứng có mất dữ liệu; yêu cầu BZN_CELL_DB trỏ tới một cụm thử PostgreSQL riêng
 #   ./drills.sh t-s5-3           mất một zone dưới tải: bản sao Q1, bản chính Q1, bản sao Q2, NATS R3
-#   ./drills.sh t-s5-3b | t-s5-3c | nats   chạy riêng một bước của T-S5-3
+#   ./drills.sh t-s5-3a | t-s5-3b | t-s5-3c | nats   chạy riêng một bước của T-S5-3
 #   ./drills.sh t-s5-5           thông lượng và p99 của Wallet Service theo chế độ đồng bộ (async, Q1, Q2) và số client
 #                                (BZN_T55_MODES, BZN_T55_CLIENTS, BZN_T55_SECONDS, BZN_T55_RATE)
 #                                BZN_T55_REQUIRE_SLO=1 chấm nghiệm thu với Q1 và tải theo lịch từ 10000 lượt/giây.
@@ -18,15 +18,13 @@
 #                       mới không được trả lời, kết nối cũ im lặng; tiến trình trong zone vẫn chạy (giống zone bị cắt mạng).
 #   freeze              đóng băng node (`docker pause`): tiến trình dừng nhưng nhân Linux vẫn bắt tay TCP và ACK dữ liệu
 #                       (lỗi "xám", giống máy treo hoặc tiến trình kẹt I/O). Trả lại bằng `docker unpause` (IP không đổi).
-# BZN_WALRCV_GUARD=1 bật bộ canh walreceiver: tiến trình nhận WAL của bản sao kẹt ở bước kết nối quá
-# BZN_WALRCV_GUARD_AFTER giây (mặc định 10) thì gửi SIGTERM để nó kết nối lại qua dịch vụ -rw. PostgreSQL 18 không áp
-# connect_timeout cho walreceiver (vòng chờ trong libpq-be-fe-helpers.h không có hạn giờ), nên khi bản chính cũ bị
-# "freeze", bản sao có thể kẹt mãi ở bước bắt tay SSL và bản chính mới không có bản sao đồng bộ nào.
+# BZN_WALRCV_GUARD=1 chạy replication.sh retry-receiver định kỳ trong diễn tập để giải kẹt sau khi đã nâng bản chính.
 # Bản sao "chậm" = giới hạn băng thông và thêm độ trễ trên đường từ node của bản chính tới pod của bản sao đó (tc netem
 # lọc theo IP đích), nên bản sao thực sự thiếu WAL.
 set -euo pipefail
 D=$(cd "$(dirname "$0")" && pwd)
 CELL="$D/cell.sh"
+REPLICATION="$D/replication.sh"
 NS=bzn
 CLUSTER=${BZN_CELL_CLUSTER:-bzn-cell}
 [[ "$CLUSTER" =~ ^[a-z][a-z0-9-]{0,23}[a-z0-9]$ ]] || { echo "BZN_CELL_CLUSTER: cần tên dài 2–25 ký tự" >&2; exit 2; }
@@ -37,7 +35,6 @@ SLOW_DELAY=${BZN_SLOW_DELAY:-200ms}
 RUN_CLIENTS=${BZN_DRILL_CLIENTS:-32}
 FAULT=${BZN_FAULT:-isolate}
 GUARD=${BZN_WALRCV_GUARD:-0}
-GUARD_AFTER=${BZN_WALRCV_GUARD_AFTER:-10}
 case "$FAULT" in isolate|freeze) ;; *) echo "BZN_FAULT phải là isolate hoặc freeze" >&2; exit 2 ;; esac
 
 k() { "$CELL" kubectl "$@"; }
@@ -93,51 +90,34 @@ zone_up() { # node
   log "trả lại zone: $1"
 }
 
-# Bộ canh walreceiver (BZN_WALRCV_GUARD=1), chạy nền tới khi file cờ bị xoá. Mỗi lần gửi SIGTERM ghi một dòng vào file cờ.
-# "Kẹt" = có tiến trình walreceiver sống quá ngưỡng mà pg_stat_wal_receiver chưa có dòng nào (dòng chỉ hiện sau khi kết nối
-# xong). Không dựa vào tên wait event.
-GUARD_SQL="SELECT pid || ':' || coalesce(wait_event, '-') FROM pg_stat_activity WHERE backend_type = 'walreceiver'
-  AND backend_start < now() - interval '$GUARD_AFTER seconds' AND NOT EXISTS (SELECT 1 FROM pg_stat_wal_receiver)"
-
-# Pod trên node bị đóng băng làm `kubectl exec` treo: `timeout -k` diệt thẳng kubectl (cell.sh kubectl dùng exec).
-guard_pod() { # pod, file cờ
-  local row pid
-  for row in $(timeout -k 1 4 "$CELL" kubectl -n "$NS" exec "$1" -c postgres -- psql -U postgres -XAtc "$GUARD_SQL" \
-      2>/dev/null); do
-    pid=${row%%:*}
-    if timeout -k 1 4 "$CELL" kubectl -n "$NS" exec "$1" -c postgres -- pg_ctl kill TERM "$pid" >/dev/null 2>&1; then
-      log "canh walreceiver: $1 chưa kết nối được quá ${GUARD_AFTER}s (pid $pid, chờ ${row#*:}), gửi SIGTERM"
-      echo "$1 $pid" >>"$2"
-    fi
-  done
-}
-
-guard_loop() { # file cờ
-  local pod
-  while [ -f "$1" ]; do
-    for pod in $(k -n "$NS" get pods -l "cnpg.io/cluster=$DB" -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
-      guard_pod "$pod" "$1" &
-    done
-    wait
+guard_loop() {
+  while [ -f "$1/running" ]; do
+    "$REPLICATION" retry-receiver 2>/dev/null | tee -a "$1/retries" >&2 || true
     sleep 2
   done
 }
 
-GUARD_FLAG=""
+GUARD_DIR=""
+GUARD_PID=""
 guard_start() {
   [ "$GUARD" = 1 ] || return 0
-  GUARD_FLAG=$(mktemp)
-  guard_loop "$GUARD_FLAG" &
-  log "bật bộ canh walreceiver (ngưỡng ${GUARD_AFTER}s)"
+  GUARD_DIR=$(mktemp -d)
+  : >"$GUARD_DIR/running"
+  : >"$GUARD_DIR/retries"
+  guard_loop "$GUARD_DIR" &
+  GUARD_PID=$!
+  log 'bật bộ canh tiến trình nhận WAL'
 }
 
 guard_stop() { # in số lần can thiệp
-  [ -n "$GUARD_FLAG" ] || return 0
+  [ -n "$GUARD_DIR" ] || return 0
   local n
-  n=$(wc -l <"$GUARD_FLAG")
-  rm -f "$GUARD_FLAG"
-  GUARD_FLAG=""
-  wait 2>/dev/null || true
+  rm -f "$GUARD_DIR/running"
+  wait "$GUARD_PID" || true
+  n=$(wc -l <"$GUARD_DIR/retries")
+  rm "$GUARD_DIR/retries"
+  rmdir "$GUARD_DIR"
+  GUARD_DIR=""
   echo "  bộ canh walreceiver: $n lần gửi SIGTERM"
 }
 
@@ -215,12 +195,16 @@ wait_promotion() {
 
 result_of() { "$CELL" drill-wait "$1" | grep '^DRILL_RESULT' | sed 's/^DRILL_RESULT //'; }
 
-check_no_loss() { # json
-  python3 - "$1" <<'PY'
+check_no_loss() { # json, [recovered]
+  python3 - "$1" "${2:-}" <<'PY'
 import json, sys
 r = json.loads(sys.argv[1])
 keys = ("missingAckedTx", "ackStateMismatches", "balanceMismatches", "invariantViolations")
-bad = {k: r.get(k, 0) for k in keys if r.get(k, 0) != 0}
+if sys.argv[2] == "recovered":
+    keys += ("errors", "rejected", "unresolvedAccounts")
+bad = {k: r[k] for k in keys if r[k] != 0}
+if r["ackedTx"] <= 0:
+    sys.exit("Lượt diễn tập chưa có giao dịch đã xác nhận để đối soát")
 print(f"  đã báo thành công: {r['ackedTx']} giao dịch; thiếu trên DB chính: {r['missingAckedTx']}; "
       f"sai trạng thái: {r.get('ackStateMismatches', 0)}; "
       f"số dư lệch: {r['balanceMismatches']}; vi phạm bất biến: {r['invariantViolations']}; "
@@ -229,6 +213,34 @@ print(f"  {r['okPerSec']} thao tác/giây; p50 {r['latencyMs']['p50']} ms, p99 {
       f"lâu nhất không ghi được: {r['maxStallMs']} ms (từ giây {r['stallStartMs'] / 1000:.1f})")
 sys.exit(1 if bad else 0)
 PY
+}
+
+# Dùng cửa sổ một giây nằm trọn trong sự cố để kiểm tiến độ, tránh đếm xác nhận nằm ngoài hai biên.
+check_fault_writes() { # job, lúc bắt đầu, lúc kết thúc (ms), writing|paused
+  k -n "$NS" logs --timestamps "job/$1" | python3 -c '
+from datetime import datetime
+import re, sys
+
+start, end = map(int, sys.argv[1:3])
+mode = sys.argv[3]
+ticks = []
+for line in sys.stdin:
+    match = re.match(r"(\S+) DRILL_TICK t=(\d+) ok/s=(\d+) ", line)
+    if match:
+        stamp = datetime.fromisoformat(match[1].replace("Z", "+00:00"))
+        if int(match[2]) != len(ticks) + 1:
+            sys.exit("Nhật ký tải thiếu mẫu hoặc sai thứ tự")
+        ticks.append((int(stamp.timestamp() * 1000), int(match[3])))
+
+inside = [acks for (previous, _), (stamp, acks) in zip(ticks, ticks[1:])
+          if start <= previous < stamp <= end]
+if not inside or (mode == "paused" and not (ticks[0][0] <= start < end <= ticks[-1][0])):
+    sys.exit("Thiếu nhật ký tải bao phủ cửa sổ cần kiểm tra")
+total = sum(inside)
+print(f"  {len(inside)} mẫu trong cửa sổ, {total} lệnh ví được xác nhận")
+if (total > 0) != (mode == "writing"):
+    sys.exit("Tiến độ ghi ví trong cửa sổ sự cố sai kỳ vọng")
+' "$2" "$3" "$4"
 }
 
 start_run() { # tên, giây
@@ -281,35 +293,48 @@ t_s5_1() (
 )
 
 t_s5_2() ( # quorum: true (nghiệm thu) | false (đối chứng)
-  local quorum=$1 name p fast slow pnode fnode t0 newp r early="" pdown="" fdown=""
+  local quorum=$1 name p fast slow pnode fnode t0 newp r pause_start pause_end end lag early="" pdown="" fdown=""
+  local duration=240
   trap 'if [ -n "$pdown" ]; then zone_up "$pdown"; fi; if [ -n "$fdown" ]; then zone_up "$fdown"; fi; unslow_all; guard_stop; set_quorum true' EXIT
   name=t-s5-2-$([ "$quorum" = true ] && echo quorum || echo control)-$FAULT
   "$CELL" mode q1 >/dev/null
   set_quorum "$quorum"
   cmd_heal
+  if [ "$quorum" = true ]; then
+    assert_sync_storage 1
+    # Chừa thời gian quan sát sau 150 giây cô lập và thời gian nâng bản sao khi mạng trở lại.
+    duration=330
+  fi
   p=$(primary)
   read -r fast slow <<<"$(replicas)"
   pnode=$(node_of "$p")
   fnode=$(node_of "$fast")
   log "failoverQuorum=$quorum; bản chính $p ($pnode); bản sao nhanh $fast ($fnode); bản sao chậm $slow"
   slow "$pnode" "$(ip_of "$slow")"
-  start_run "$name" 240
+  start_run "$name" "$duration"
   guard_start
   sleep 45
-  cmd_lag >&2
-  t0=$(now_ms)
+  lag=$(cmd_lag)
+  printf '%s\n' "$lag" >&2
+  awk -F'|' -v fast="$fast" -v slow="$slow" '
+    $1 == fast && $2 == "streaming" && $3 == "quorum" { a = $5 }
+    $1 == slow && $2 == "streaming" && $3 == "quorum" { b = $5 }
+    END { exit !(a != "" && b != "" && b + 0 > a + 0) }
+  ' <<<"$lag" || die 'chưa chứng minh bản sao chậm đang thiếu WAL'
   pdown=$pnode
   zone_down "$pnode"
   fdown=$fnode
   zone_down "$fnode"
+  pause_start=$(now_ms)
   early=$(wait_promotion "$p" 150)
   newp=$early
   if [ -n "$early" ]; then
-    log "đã nâng $early sau $(( $(now_ms) - t0 )) ms khi chỉ còn bản sao chậm"
+    log "đã nâng $early sau $(( $(now_ms) - pause_start )) ms khi chỉ còn bản sao chậm"
   else
     log "150 giây không nâng bản nào (chỉ còn bản sao chậm $slow)"
     k -n "$NS" get cluster "$DB" -o jsonpath='{.status.phase}{" | "}{.status.phaseReason}{"\n"}' >&2 || true
     k -n "$NS" get events --sort-by=.lastTimestamp 2>/dev/null | grep -i -E "quorum|failover" | tail -5 >&2 || true
+    pause_end=$(now_ms)
     zone_up "$fnode"
     fdown=""
     t0=$(now_ms)
@@ -317,6 +342,7 @@ t_s5_2() ( # quorum: true (nghiệm thu) | false (đối chứng)
     log "bản sao nhanh trở lại; nâng ${newp:-không ai} sau $(( $(now_ms) - t0 )) ms"
   fi
   r=$(result_of "$name")
+  end=$(now_ms)
   zone_up "$pnode"
   pdown=""
   if [ -n "$fdown" ]; then
@@ -325,14 +351,12 @@ t_s5_2() ( # quorum: true (nghiệm thu) | false (đối chứng)
   fi
   echo "T-S5-2 (failoverQuorum=$quorum, $FAULT): bản chính $p và bản sao nhanh $fast mất; bản chính mới: ${newp:-không có}"
   if [ "$quorum" = true ]; then
-    check_no_loss "$r"
     [ -z "$early" ] && [ "$newp" = "$fast" ] || die "không chờ đúng bản sao nhanh trở lại"
-    python3 - "$r" <<'PY'
-import json, sys
-r = json.loads(sys.argv[1])
-if r["maxStallMs"] < 145000 or r["unresolvedAccounts"]:
-    sys.exit("T-S5-2: chưa chứng minh dừng ghi trong sự cố và phục hồi sau đó")
-PY
+    check_no_loss "$r" recovered
+    log 'khi mất hai bản'
+    check_fault_writes "$name" "$pause_start" "$pause_end" paused
+    log 'sau khi trả bản sao nhanh, bản chính cũ còn bị cô lập'
+    check_fault_writes "$name" "$t0" "$end" writing
     echo "T-S5-2: ĐẠT"
   else
     check_no_loss "$r" || true # in số giao dịch thiếu; chủ ý gây mất dữ liệu thử
@@ -374,14 +398,14 @@ set_sync() { # async | q1 | q2 (q1/q2: ANY n, dataDurability required, failover 
   die "synchronous_standby_names chưa đổi sang chế độ $1 (hiện: '$s')"
 }
 
-assert_q1_storage() {
-  local ready
+assert_sync_storage() {
+  local required=$1 ready
   ready=$("$CELL" psql "SELECT current_setting('fsync') = 'on'
     AND current_setting('synchronous_commit') = 'on'
-    AND current_setting('synchronous_standby_names') LIKE 'ANY 1 (%'
+    AND current_setting('synchronous_standby_names') LIKE 'ANY $required (%'
     AND count(*) FILTER (WHERE state = 'streaming' AND sync_state = 'quorum' AND flush_lsn IS NOT NULL) = 2
     FROM pg_stat_replication")
-  [ "$ready" = t ] || die 'nghiệm thu cần ghi bền Q1 và hai bản sao đang truyền WAL'
+  [ "$ready" = t ] || die "nghiệm thu cần ghi bền Q$required và hai bản sao đang truyền WAL"
 }
 
 # T-S5-5: thông lượng và độ trễ của Wallet Service (lane + lô) trên ô, theo chế độ đồng bộ và số client.
@@ -406,10 +430,10 @@ t_s5_5() (
       else
         load=(--clients "$c")
       fi
-      if [ "$require_slo" = 1 ]; then assert_q1_storage; fi
+      if [ "$require_slo" = 1 ]; then assert_sync_storage 1; fi
       r=$("$CELL" drill "t-s5-5-$m-$c" run --seconds "$secs" "${load[@]}" --lanes 8 --verify-timeout-s 300 |
         grep '^DRILL_RESULT' | sed 's/^DRILL_RESULT //')
-      if [ "$require_slo" = 1 ]; then assert_q1_storage; fi
+      if [ "$require_slo" = 1 ]; then assert_sync_storage 1; fi
       python3 - "$m" "$c" "$r" "$rate" "$require_slo" <<'PY'
 import json, sys
 m, c, r = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
@@ -446,37 +470,49 @@ nats_js() { # lệnh nats-box
 }
 
 t_s5_3() {
-  set_quorum true
-  "$CELL" mode q1 >/dev/null
-  cmd_heal
-  local rep rnode r
-  # (a) Q1: mất zone của một bản sao dưới tải: vẫn ghi được.
-  rep=$(replicas | awk '{print $1}')
-  rnode=$(node_of "$rep")
-  start_run "t-s5-3a-$FAULT" 120
-  sleep 30
-  zone_down "$rnode"
-  sleep 60
-  zone_up "$rnode"
-  r=$(result_of "t-s5-3a-$FAULT")
-  echo "T-S5-3a (Q1, mất zone của bản sao $rep):"
-  check_no_loss "$r" || return 1
+  t_s5_3a
   t_s5_3b
   t_s5_3c
-  # (d) NATS JetStream R3: mất một zone, luồng vẫn nhận và giữ đủ tin.
   t_nats
 }
 
-# Q1: mất zone của bản chính dưới tải, ví phải ghi lại trước khi trả zone cũ.
-t_s5_3b() (
-  local p pnode="" target r newp t0
+# Q1: ví phải xác nhận giao dịch khi một bản sao vẫn đang bị cô lập.
+t_s5_3a() (
   set_quorum true
   "$CELL" mode q1 >/dev/null
   cmd_heal
+  assert_sync_storage 1
+  local rep rnode="" target r start end name=t-s5-3a-$FAULT
+  trap 'if [ -n "$rnode" ]; then zone_up "$rnode"; fi' EXIT
+  rep=$(replicas | awk '{print $1}')
+  target=$(node_of "$rep")
+  start_run "$name" 120
+  sleep 30
+  rnode=$target
+  zone_down "$rnode"
+  start=$(now_ms)
+  sleep 60
+  end=$(now_ms)
+  zone_up "$rnode"
+  rnode=""
+  r=$(result_of "$name")
+  echo "T-S5-3a (Q1, mất zone của bản sao $rep):"
+  check_no_loss "$r" recovered
+  check_fault_writes "$name" "$start" "$end" writing
+  echo 'T-S5-3a: ĐẠT'
+)
+
+# Q1: mất zone của bản chính dưới tải, ví phải ghi lại trước khi trả zone cũ.
+t_s5_3b() (
+  local p pnode="" target r newp t0 promoted end name=t-s5-3b-$FAULT
+  set_quorum true
+  "$CELL" mode q1 >/dev/null
+  cmd_heal
+  assert_sync_storage 1
   p=$(primary)
   target=$(node_of "$p")
   trap 'if [ -n "$pnode" ]; then zone_up "$pnode"; fi; guard_stop' EXIT
-  start_run "t-s5-3b-$FAULT" 150
+  start_run "$name" 150
   guard_start
   sleep 30
   t0=$(now_ms)
@@ -484,44 +520,43 @@ t_s5_3b() (
   zone_down "$pnode"
   newp=$(wait_promotion "$p" 300)
   [ -n "$newp" ] || die "không nâng bản nào"
-  log "nâng $newp sau $(( $(now_ms) - t0 )) ms"
-  r=$(result_of "t-s5-3b-$FAULT")
+  promoted=$(now_ms)
+  log "nâng $newp sau $((promoted - t0)) ms"
+  r=$(result_of "$name")
+  end=$(now_ms)
   zone_up "$pnode"
   pnode=""
   guard_stop
   echo "T-S5-3b (Q1, mất zone của bản chính $p, nâng $newp):"
-  check_no_loss "$r"
-  python3 - "$r" <<'PY'
-import json, sys
-r = json.loads(sys.argv[1])
-if r["unresolvedAccounts"]:
-    sys.exit("T-S5-3b: chưa phục hồi ghi trong cửa sổ đo")
-PY
+  check_no_loss "$r" recovered
+  check_fault_writes "$name" "$promoted" "$end" writing
+  echo 'T-S5-3b: ĐẠT'
 )
 
 # Q2: mất zone của một bản sao, dừng ghi tới khi zone trở lại.
 t_s5_3c() (
-  local rep rnode="" r name="t-s5-3c-$FAULT"
+  local rep rnode="" r start restored end name="t-s5-3c-$FAULT"
   cmd_heal
   trap 'if [ -n "$rnode" ]; then zone_up "$rnode"; fi; "$CELL" mode q1 >/dev/null' EXIT
   "$CELL" mode q2 >/dev/null
+  assert_sync_storage 2
   rep=$(replicas | awk '{print $1}')
   start_run "$name" 120
   sleep 30
   rnode=$(node_of "$rep")
   zone_down "$rnode"
+  start=$(now_ms)
   sleep 45
+  restored=$(now_ms)
   zone_up "$rnode"
   rnode=""
   r=$(result_of "$name")
+  end=$(now_ms)
   echo "T-S5-3c (Q2, mất zone của bản sao $rep trong 45 giây):"
-  check_no_loss "$r"
-  python3 - "$r" <<'PY'
-import json, sys
-r = json.loads(sys.argv[1])
-if r["maxStallMs"] < 40000 or r["unresolvedAccounts"]:
-    sys.exit("T-S5-3c: chưa chứng minh dừng ghi trong sự cố và phục hồi sau đó")
-PY
+  check_no_loss "$r" recovered
+  check_fault_writes "$name" "$start" "$restored" paused
+  check_fault_writes "$name" "$restored" "$end" writing
+  echo 'T-S5-3c: ĐẠT'
 )
 
 t_nats() (
@@ -561,6 +596,7 @@ case "${1:-}" in
     [ "$DB" != wallet-db ] || die "lượt đối chứng làm mất dữ liệu thử; hãy đặt BZN_CELL_DB thành tên cụm thử độc lập"
     t_s5_2 false ;;
   t-s5-3) t_s5_3 ;;
+  t-s5-3a) t_s5_3a ;;
   t-s5-3b) t_s5_3b ;;
   t-s5-3c) t_s5_3c ;;
   t-s5-5) t_s5_5 ;;
