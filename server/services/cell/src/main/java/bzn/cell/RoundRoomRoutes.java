@@ -45,12 +45,23 @@ public final class RoundRoomRoutes implements AutoCloseable {
     private final Dispatcher dispatcher;
 
     public RoundRoomRoutes(Connection nats, JournalStore journal, long roomId, Map<String, RuntimeNode> nodes) {
+        this(nats, journal, roomId, nodes, Subjects.roomIn(roomId));
+    }
+
+    /** Nhận lệnh ở tiến trình game node riêng, qua {@link RoundRoomRouter}. */
+    public static RoundRoomRoutes forNode(Connection nats, JournalStore journal, long roomId, RuntimeNode node) {
+        return new RoundRoomRoutes(nats, journal, roomId, Map.of(node.node(), node),
+                RoundRoomRouter.nodeSubject(roomId, node.node()));
+    }
+
+    private RoundRoomRoutes(Connection nats, JournalStore journal, long roomId, Map<String, RuntimeNode> nodes,
+                            String subject) {
         this.nats = nats;
         this.journal = journal;
         this.roomId = roomId;
         this.nodes = Map.copyOf(nodes);
         dispatcher = nats.createDispatcher(this::onRequest);
-        dispatcher.subscribe(Subjects.roomIn(roomId));
+        dispatcher.subscribe(subject);
     }
 
     private void onRequest(Message message) {

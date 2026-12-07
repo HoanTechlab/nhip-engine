@@ -11,5 +11,15 @@ export {
 } from "./connection.js";
 export * from "./errors.js";
 export { type PendingAction, PendingActionStore } from "./pending-actions.js";
+export {
+  type AppConfig,
+  AppConfigError,
+  type CatalogGame,
+  type ConfigPublicKey,
+  type ConfigTrust,
+  loadAppConfig,
+  verifyAppConfig,
+} from "./signed-config.js";
 export { defaultSocketFactory, defaultTimers, type SocketFactory, type SocketLike, type Timers } from "./socket.js";
 export { type KeyValueStorage, MemoryStorage } from "./storage.js";
+export { type IdentityChallenge, IdentityError, WebIdentity } from "./web-identity.js";

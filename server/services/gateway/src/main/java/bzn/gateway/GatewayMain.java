@@ -1,15 +1,16 @@
 package bzn.gateway;
 
 import bzn.core.time.Clock;
-import com.nimbusds.jose.jwk.JWKSet;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Chạy gateway độc lập (dùng cho đo tải). Cấu hình qua thuộc tính JVM {@code bzn.gw.*} hoặc biến môi trường
  * {@code BZN_GW_*}: NATS_URL, JWKS_FILE (bắt buộc), PORT (mặc định 0 = cổng ngẫu nhiên), ISSUER, AUDIENCE,
- * GATEWAY_ID, TRANSPORT, IO_THREADS, RATE_BURST, RATE_PER_SECOND, IDLE_TIMEOUT_MS, STATS_FILE.
+ * GATEWAY_ID, TRANSPORT, IO_THREADS, RATE_BURST, RATE_PER_SECOND, IDLE_TIMEOUT_MS, STATS_FILE, JWKS_RELOAD_MS.
  * Luôn bind 127.0.0.1. In một dòng {@code GATEWAY_READY port=N transport=T} khi sẵn sàng.
  */
 public final class GatewayMain {
@@ -32,7 +33,8 @@ public final class GatewayMain {
             System.err.println("thiếu NATS_URL hoặc JWKS_FILE");
             System.exit(2);
         }
-        GatewayConfig.Builder b = GatewayConfig.builder(natsUrl, JWKSet.parse(Files.readString(Path.of(jwksFile))));
+        var jwks = new JwksFile(Path.of(jwksFile));
+        GatewayConfig.Builder b = GatewayConfig.builder(natsUrl, jwks.initial());
         b.port = Integer.parseInt(get("PORT", "0"));
         b.issuer = get("ISSUER", b.issuer);
         b.audience = get("AUDIENCE", b.audience);
@@ -44,10 +46,16 @@ public final class GatewayMain {
         b.idleTimeoutMs = Integer.parseInt(get("IDLE_TIMEOUT_MS", String.valueOf(b.idleTimeoutMs)));
         b.requestTimeoutMs = Integer.parseInt(get("REQUEST_TIMEOUT_MS", String.valueOf(b.requestTimeoutMs)));
         String statsFile = get("STATS_FILE", null);
+        int reloadMs = Integer.parseInt(get("JWKS_RELOAD_MS", "1000"));
 
         Gateway gw = Gateway.start(b.build(), Clock.system());
+        var reloader = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("jwks-reload").factory());
+        if (reloadMs > 0) {
+            reloader.scheduleWithFixedDelay(() -> jwks.reload(gw), reloadMs, reloadMs, TimeUnit.MILLISECONDS);
+        }
         CountDownLatch stop = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            reloader.shutdownNow();
             // Ghi số đo trước khi rút êm để không lẫn với việc đóng hàng loạt.
             if (statsFile != null) {
                 try {
@@ -57,7 +65,7 @@ public final class GatewayMain {
                     System.err.println("không ghi được stats: " + e);
                 }
             }
-            gw.abort();
+            gw.close();
             stop.countDown();
         }));
         System.out.println("GATEWAY_READY port=" + gw.port() + " transport=" + gw.transportName());

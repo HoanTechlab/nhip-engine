@@ -4,6 +4,7 @@ import bzn.core.time.Clock;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSVerifier;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
+import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
@@ -14,7 +15,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Kiểm JWT ngắn hạn tại chỗ bằng tập khoá công khai cấu hình tĩnh (kiểu JWKS). Chỉ nhận ES256 và khoá có {@code kid};
+ * Kiểm JWT ngắn hạn tại chỗ bằng tập khoá công khai (JWKS). Chỉ nhận ES256 và khoá có {@code kid};
  * từ chối mọi thuật toán khác (kể cả "none" và HS*) để không bị đánh lừa đổi thuật toán.
  *
  * <p>EdDSA (ADR-0002 cho phép) chưa bật: nimbus cần thêm thư viện Tink cho Ed25519; xem báo cáo S2.
@@ -25,29 +26,38 @@ public final class JwtVerifier {
     public record Verified(long userId, long expiryMs) {
     }
 
-    private final Map<String, JWSVerifier> verifiers = new HashMap<>();
+    private volatile Map<String, JWSVerifier> verifiers;
     private final String issuer;
     private final String audience;
     private final long skewMs;
     private final Clock clock;
 
     public JwtVerifier(JWKSet jwks, String issuer, String audience, long skewMs, Clock clock) {
-        for (JWK k : jwks.getKeys()) {
-            if (k instanceof ECKey ec && k.getKeyID() != null) {
-                try {
-                    verifiers.put(k.getKeyID(), new ECDSAVerifier(ec.toPublicJWK()));
-                } catch (com.nimbusds.jose.JOSEException e) {
-                    throw new IllegalArgumentException("khoá JWKS không dùng được: " + k.getKeyID(), e);
-                }
-            }
-        }
-        if (verifiers.isEmpty()) {
-            throw new IllegalArgumentException("JWKS không có khoá EC (ES256) nào có kid");
-        }
         this.issuer = issuer;
         this.audience = audience;
         this.skewMs = skewMs;
         this.clock = clock;
+        replaceKeys(jwks);
+    }
+
+    /** Dựng đầy đủ bảng mới trước khi thay bảng đang dùng trên các luồng nhận WebSocket. */
+    public void replaceKeys(JWKSet jwks) {
+        Map<String, JWSVerifier> replacement = new HashMap<>();
+        for (JWK k : jwks.getKeys()) {
+            if (!(k instanceof ECKey ec) || !Curve.P_256.equals(ec.getCurve()) || k.getKeyID() == null
+                    || k.getKeyID().isBlank() || ec.isPrivate() || replacement.containsKey(k.getKeyID())) {
+                throw new IllegalArgumentException("JWKS cần các khoá P-256 công khai có kid riêng");
+            }
+            try {
+                replacement.put(k.getKeyID(), new ECDSAVerifier(ec));
+            } catch (com.nimbusds.jose.JOSEException e) {
+                throw new IllegalArgumentException("Khoá JWKS không dùng được", e);
+            }
+        }
+        if (replacement.isEmpty()) {
+            throw new IllegalArgumentException("JWKS không có khoá EC (ES256) nào có kid");
+        }
+        verifiers = Map.copyOf(replacement);
     }
 
     public Verified verify(String token) throws AuthException {
@@ -63,7 +73,7 @@ public final class JwtVerifier {
         String kid = jwt.getHeader().getKeyID();
         JWSVerifier verifier = kid == null ? null : verifiers.get(kid);
         if (verifier == null) {
-            throw new AuthException("kid không có trong JWKS: " + kid);
+            throw new AuthException("kid không có trong JWKS");
         }
         try {
             if (!jwt.verify(verifier)) {

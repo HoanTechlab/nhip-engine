@@ -37,3 +37,17 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | T-S5-2 | Từ chối nâng bản sao thiếu dữ liệu | Ví dừng ghi khi mất bản chính và bản sao nhanh, rồi ghi lại khi bản sao nhanh trở lại | Đạt trên một máy. 0 lệnh được xác nhận trong cửa sổ chỉ còn bản sao chậm, đối soát 116.499 mã. [Biên bản chuyển dự phòng](../sprints/P0.3-S5-RECOVERY.md) |
 | T-S5-3 | Mất một zone dưới tải | Xác nhận tiến độ ghi theo Q1/Q2, đối soát tiền và tin JetStream | T-S5-3a/b/c/d đạt trên một máy, gồm ca node cũ bị đóng băng và đổi nút dẫn đầu JetStream. Có lệnh kiểm tra và nối lại sao chép. [Biên bản chuyển dự phòng](../sprints/P0.3-S5-RECOVERY.md) |
 | T-S5-5 | Đo ví PostgreSQL Q1 theo lịch gửi cố định | Báo tải gửi, số hoàn tất, p99, số lượt bỏ và đối soát tiền trong cùng lượt | Chưa đạt SLO. Lượt thử trên Kubernetes tốt nhất về thông lượng đạt 8.036 giao dịch/giây với p99 182,30 ms. Cụm nghiệm thu giữ ảnh đối chứng và ghi bền Q1. Đã thêm bộ chấm theo tải cố định. [Biên bản tối ưu](../sprints/P0.3-WALLET-SLO.md) |
+
+## P1 — Kết quả trên môi trường cục bộ
+
+| ID | Trạng thái |
+| --- | --- |
+| P1.1-01 | Đạt luồng đăng nhập thử, JWT qua WebSocket, khôi phục phiên sau khi khởi động lại và thu hồi mã làm mới. |
+| P1.1-02 | Đạt đổi khoá, rút gateway, phát lại hoặc đồng bộ ảnh chụp trên một máy. Đo 100.000 kết nối và 5.000 lệnh/giây. |
+| P1.1-03 | Đạt phục hồi phòng dưới 10 giây khi tiến trình chủ bị tắt cưỡng bức sau lúc ví ghi giữ tiền. |
+| P1.2-01 | Có phép thử phát lại outbox sau xác nhận JetStream. Nghiệm thu Wallet Service v1 vẫn phụ thuộc T-S5-5 và các quyết định ví tại cổng P0. |
+| P1.2-02 | Hai phiên qua hai gateway đã nhận số dư VIN và XU của ví thật. Kiểm mất sự kiện và đồng bộ lại trong phòng mẫu. |
+| P1.2-03 | Lõi web kiểm chữ ký cấu hình, đọc danh mục phiên bản và sử dụng phiên Identity. Khung ứng dụng Cocos còn mở. |
+| P1.2-04 | Chưa dựng bộ giao diện Cocos. |
+
+Hợp đồng, số đo và lệnh chạy lại nằm trong [biên bản P1.1–P1.2](../sprints/P1.1-IDENTITY-ROOM.md).

@@ -11,6 +11,7 @@ import bzn.gateway.session.SessionRegistry;
 import bzn.gateway.wire.Frames;
 import bzn.protocol.client.v1alpha1.SystemOp;
 import bzn.protocol.common.v1alpha1.ErrorCode;
+import com.nimbusds.jose.jwk.JWKSet;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelInitializer;
@@ -128,6 +129,10 @@ public final class Gateway implements AutoCloseable {
 
     JwtVerifier verifier() {
         return verifier;
+    }
+
+    public void reloadKeys(JWKSet publicKeys) {
+        verifier.replaceKeys(publicKeys);
     }
 
     NatsBus bus() {
