@@ -56,7 +56,8 @@ Tài liệu tham chiếu [nhóm đăng ký và request/reply của NATS](https:/
    suy ra từ cấu hình tin cậy, để client chỉ chọn điểm vào.
 2. Phòng tách vị trí journal khỏi ô đang phục vụ. Bảng định tuyến phòng lưu vị trí journal, ô phục vụ và thế hệ
    phân công. Node quét và nhận phòng theo ô được giao. SQL kiểm thế hệ phân công và thế hệ chủ tại nơi giành
-   quyền. Việc phân công khác ô dùng một giao dịch điều phối ở DB có quyền ghi.
+   quyền. Khi cần cân lại tải, giao dịch ở PostgreSQL kiểm thế hệ phân công và rào chủ hiện tại trước khi
+   ô đích nhận phòng. Thao tác áp dụng trong cùng nhóm journal.
 3. Lúc quay vòng replica, gateway rút êm, game node bàn giao ở ranh giới ván, worker ví ngừng nhận phần phân vùng sắp
    giao. Sau xác nhận dừng, worker đích lấy thế hệ mới và công bố tuyến. Khi mất tiến trình, chủ đích lấy quyền sau
    điều kiện hết hạn hoặc rào cũ. Yêu cầu chưa rõ kết quả được gửi lại cùng mã qua tuyến mới.
@@ -67,7 +68,8 @@ Tài liệu tham chiếu [nhóm đăng ký và request/reply của NATS](https:/
    với quy trình và người duyệt. [Cấu hình cụm bản sao CloudNativePG](https://cloudnative-pg.io/docs/1.30/replica_cluster/)
 5. Luồng số dư có hai mức phục hồi. Mất tin hoặc chuyển gateway thì SDK đọc ảnh chụp hiện tại. Khi mất toàn stream
    JetStream, điều phối chạy đồng bộ lại số dư từ PostgreSQL và phát lại lịch sử từ nguồn lưu bền có checkpoint
-   (mốc đã xử lý). Outbox hiện xoá dòng sau xác nhận, vì vậy nguồn phát lại lịch sử cần được triển khai và kiểm ở P2.
+   (mốc đã xử lý). Lab bật lưu dòng outbox trên mọi worker và dùng mốc phát lại trong PostgreSQL. Thế hệ phát
+   bảo vệ lần phát lại trước ACK muộn, và mã sự kiện vẫn giữ nguyên.
 
 ## Triển khai và tải
 
@@ -100,6 +102,12 @@ giữ phòng, ô sống nhận lại phân vùng ví và phòng. SDK vào lại 
 phép đo theo [ADR-0018](decisions/0018-dynamic-wallet-and-two-cell-lab.md) và
 [biên bản nghiệm thu](../sprints/P1-MULTI-CELL.md).
 
+Đợt kế tiếp đã diễn tập cắt liên kết của từng ô khi các VM còn chạy, chuyển PostgreSQL chính dưới Q1,
+khởi tạo lại bản cũ ở chế độ bản sao, và phát lại sự kiện sau khi tái tạo stream. Hai ô cũng đã chạy chuyển
+phòng có điều phối, cập nhật gateway cuốn chiếu và kiểm cổng theo độ trễ bản sao bất đồng bộ. Quyết định và số đo ở
+[ADR-0019](decisions/0019-regional-placement-and-recovery.md) và
+[biên bản vùng](../sprints/P2-REGIONAL-RECOVERY.md).
+
 ## Trình tự lên hạ tầng nhiều máy
 
 1. Hoàn tất MC-02 trên hai game P1. Chốt ngân sách kết nối PostgreSQL theo số worker tối đa, tăng giảm số
@@ -112,3 +120,15 @@ phép đo theo [ADR-0018](decisions/0018-dynamic-wallet-and-two-cell-lab.md) và
    cái sau khi bản chính cũ quay lại.
 4. Triển khai nguồn phát lại stream và chỉ số giám sát theo MC-04. Chạy T-P2-L1..L4 để chốt giới hạn tăng
    replica và tài nguyên, rồi diễn tập chuyển vùng với các cam kết đã duyệt.
+
+## Ngưỡng độ trễ dự phòng giữa vùng
+
+Dùng bản ghi nhịp sống có timestamp theo đồng hồ của PostgreSQL chính. Cập nhật ngay cả lúc không có lệnh
+tiền. Bản sao vùng dự phòng đọc lại mốc đã áp dụng và báo kèm timeline. Tính tuổi mốc theo đồng hồ nguồn.
+Số đo không đọc được, hết hạn hoặc đến từ timeline khác đóng cổng nhận lệnh tiền mới. Khi có số đo hợp lệ,
+quá 5 giây hạ ngân sách nhận lệnh mới và quá 30 giây dừng nhận. Vé đã ghi journal và lệnh chốt hoặc huỷ vẫn
+đi theo mã đã lưu. Mở cổng lại từ cấu hình vận hành đã duyệt sau khi nhận các mẫu mới ổn định.
+
+Đã kiểm trên lab khi rảnh, khi dừng áp WAL trên bản sao và khi mất số đo. Cổng dùng chung ngân sách giữa
+hai ô. Bản sao dự phòng đứng ngoài tập xác nhận Q1 nội vùng. Khi đưa vào hạ tầng đích, kiểm lại tuyến
+sao chép khác vùng và chốt ngân sách theo tải thực tế.

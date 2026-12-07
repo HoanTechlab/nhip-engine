@@ -112,7 +112,7 @@ final class Players extends SimNode {
                     });
                 }
             }
-            case MISMATCH, INVALID -> throw new InvariantViolation("unexpected reply " + r);
+            case MISMATCH, INVALID, UNAVAILABLE, RATE_LIMITED -> throw new InvariantViolation("unexpected reply " + r);
             case HELD, REJECTED, EXCLUDED, CLOSED -> {
                 guess.put(msg.roomId(), m.from());
                 BetReply before = finals.get(r.actionId());

@@ -16,6 +16,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -38,6 +39,7 @@ public final class RuntimeNode implements AutoCloseable {
     private final BiConsumer<Object, RoomHost.Reply> replies;
     private final StopListener stops;
     private final Consumer<Throwable> errors;
+    private final BooleanSupplier canRenew;
     private final ExecutorService blocking = Executors.newVirtualThreadPerTaskExecutor();
     private final ScheduledExecutorService timer =
             Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("bzn-timer").factory());
@@ -47,6 +49,12 @@ public final class RuntimeNode implements AutoCloseable {
 
     public RuntimeNode(NodeAgent.Config config, String cell, JournalStore store, WalletPort wallet,
                        BiConsumer<Object, RoomHost.Reply> replies, StopListener stops, Consumer<Throwable> errors) {
+        this(config, cell, store, wallet, replies, stops, errors, () -> true);
+    }
+
+    public RuntimeNode(NodeAgent.Config config, String cell, JournalStore store, WalletPort wallet,
+                       BiConsumer<Object, RoomHost.Reply> replies, StopListener stops, Consumer<Throwable> errors,
+                       BooleanSupplier canRenew) {
         this.node = config.node();
         this.cell = cell;
         this.config = config;
@@ -55,6 +63,7 @@ public final class RuntimeNode implements AutoCloseable {
         this.replies = replies;
         this.stops = stops;
         this.errors = errors;
+        this.canRenew = canRenew;
         this.agentBox = new Mailbox(blocking, errors);
         this.agent = new NodeAgent(config, Clock.system(), new Io());
     }
@@ -97,10 +106,11 @@ public final class RuntimeNode implements AutoCloseable {
         @Override
         public void renew(long sentAtMillis) {
             blocking.execute(() -> {
-                boolean ok;
+                boolean ok = canRenew.getAsBoolean();
                 try {
-                    store.renewNode(node, cell, (int) config.leaseTtlMillis());
-                    ok = true;
+                    if (ok) {
+                        store.renewNode(node, cell, (int) config.leaseTtlMillis());
+                    }
                 } catch (JournalUnavailableException e) {
                     ok = false;
                 }

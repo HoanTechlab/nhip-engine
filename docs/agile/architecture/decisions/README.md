@@ -23,3 +23,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0016 | Môi trường nghiệm thu P0 trên một máy | Chấp nhận cho P0 | [0016-p0-single-host-acceptance.md](0016-p0-single-host-acceptance.md) |
 | 0017 | Tạm chấp nhận kết quả P0 để triển khai P1 trên một máy | Chấp nhận cho P1 | [0017-p0-conditional-acceptance.md](0017-p0-conditional-acceptance.md) |
 | 0018 | Phân công ví tự động và môi trường thử hai ô | Áp dụng cho MC-02 và lab MC-03 | [0018-dynamic-wallet-and-two-cell-lab.md](0018-dynamic-wallet-and-two-cell-lab.md) |
+| 0019 | Phân công phòng theo ô và phục hồi lớp dữ liệu vùng | Áp dụng trong lab MC-03 và MC-04 | [0019-regional-placement-and-recovery.md](0019-regional-placement-and-recovery.md) |

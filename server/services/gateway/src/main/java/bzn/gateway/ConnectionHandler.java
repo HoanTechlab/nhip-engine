@@ -106,6 +106,12 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
     @Override
     public void userEventTriggered(ChannelHandlerContext ctx, Object evt) throws Exception {
         if (evt instanceof WebSocketServerProtocolHandler.HandshakeComplete hc) {
+            if (!gw.regionAvailable()) {
+                send(Frames.error(SystemOp.SYSTEM_OP_SERVER_DRAINING_VALUE, 0, 0,
+                        ErrorCode.ERROR_CODE_SERVER_DRAINING, "regional link unavailable", 1000));
+                conn.closeWith(1013, "regional link unavailable");
+                return;
+            }
             String tp = hc.requestHeaders().get(NatsHeaders.TRACEPARENT);
             if (tp != null && TRACEPARENT.matcher(tp).matches()) {
                 traceparent = tp;

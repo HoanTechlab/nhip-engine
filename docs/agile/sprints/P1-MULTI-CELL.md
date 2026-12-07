@@ -57,11 +57,9 @@ vé đang chờ bị từ chối. Gateway mới trả `UNAVAILABLE` cho trườn
 cả hai mã và hoàn tất vào lại phòng trước khi phát lại vé. Khi bật lại một ô, script đối chiếu mã lần khởi động
 của node và kiểm cổng của tiến trình thật trước khi mở lại kết nối.
 
-## Phần nghiệm thu còn mở
+## Nghiệm thu kế tiếp
 
-- MC-02 kiểm cập nhật cuốn chiếu giữa hai bản phát hành trong tải P1 và đo p95 cập nhật số dư cho hai game P1.
-- MC-03 kiểm journal có bản sao ngoài ô, chuyển DB chính có rào, sự cố đứt liên kết giữa các ô và nghiệm thu trên
-  miền lỗi hạ tầng độc lập.
-- MC-04 kiểm khôi phục toàn stream, giới hạn tải và các cổng tải P2 với cam kết mất dữ liệu và thời gian phục hồi.
-
-Chi tiết điều kiện vào từng mốc ở [kế hoạch nhiều tiến trình và nhiều cụm](../architecture/MULTI-INSTANCE-MULTI-CLUSTER.md).
+Đợt tiếp theo đã kiểm cập nhật gateway cuốn chiếu, cắt riêng kết nối NATS, điều phối chuyển phòng, chuyển
+PostgreSQL chính, tái tạo stream, giới hạn nhận vé và tải mẫu trên hai ô. Xem [biên bản phục hồi
+vùng](P2-REGIONAL-RECOVERY.md) để đối chiếu số đo và các mốc còn mở theo
+[kế hoạch nhiều tiến trình và nhiều cụm](../architecture/MULTI-INSTANCE-MULTI-CLUSTER.md).

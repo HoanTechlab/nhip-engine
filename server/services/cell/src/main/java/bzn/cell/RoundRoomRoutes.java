@@ -167,6 +167,8 @@ public final class RoundRoomRoutes implements AutoCloseable {
             case MOVED -> error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);
             case MISMATCH -> error(inbox, ErrorCode.ERROR_CODE_DUPLICATE_ACTION_MISMATCH);
             case INVALID -> error(inbox, ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
+            case UNAVAILABLE -> error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
+            case RATE_LIMITED -> error(inbox, ErrorCode.ERROR_CODE_RATE_LIMITED);
         }
     }
 

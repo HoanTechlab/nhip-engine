@@ -22,6 +22,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.postgresql.ds.PGSimpleDataSource;
 
 /** Ví PostgreSQL chạy ở tiến trình riêng, hỗ trợ phân công tự động và cấu hình tĩnh. */
@@ -85,6 +86,11 @@ public final class WalletMain {
     private static void serve(java.sql.Connection placement, HikariDataSource pool, Connection nats, String region,
                               String nodeId, int[] parts, int lanes, String stream, boolean managed) throws Exception {
         var settings = PgWalletService.Config.defaults(nodeId).withPartitions(parts).withLanes(lanes);
+        long outboxPoll = Long.parseLong(setting("OUTBOX_POLL_MS", Long.toString(settings.outboxEveryMillis())));
+        if (outboxPoll <= 0) {
+            throw new IllegalArgumentException("Chu kỳ phát outbox phải dương");
+        }
+        settings = settings.withTiming(settings.expiryEveryMillis(), settings.applierEveryMillis(), outboxPoll);
         // Hook SIGTERM chờ bộ nhận và làn ghi đóng trước khi JVM thoát.
         var stop = new CountDownLatch(1);
         var closed = new CountDownLatch(1);
@@ -99,7 +105,8 @@ public final class WalletMain {
         Runtime.getRuntime().addShutdownHook(shutdown);
         var membership = managed ? new WalletPlacement(placement, nodeId) : null;
         try (var wallet = new PgWalletService(pool, settings, Clock.system(),
-                WalletBalanceRoutes.publisher(nats.jetStream(), stream))) {
+                WalletBalanceRoutes.publisher(nats.jetStream(), stream),
+                Boolean.parseBoolean(setting("RETAIN_BALANCE_EVENTS", "false")))) {
             if (managed) {
                 wallet.startManaged();
             } else {
@@ -134,7 +141,12 @@ public final class WalletMain {
                 throw new IllegalStateException("Mất kết nối giữ phân vùng, cần khởi động lại tiến trình ví");
             }
             if (membership != null && nats.getStatus() == Connection.Status.CONNECTED) {
-                membership.tick(wallet);
+                try {
+                    nats.flush(Duration.ofMillis(400));
+                    membership.tick(wallet);
+                } catch (TimeoutException e) {
+                    // Hết hạn lease nếu không còn đường đến NATS vùng.
+                }
             }
         }
     }
@@ -160,7 +172,7 @@ public final class WalletMain {
         }
         db.setPassword(Files.readString(secret).strip());
         db.setTargetServerType("primary");
-        db.setConnectTimeout(3);
+        db.setConnectTimeout(Integer.parseInt(System.getenv().getOrDefault(prefix + "DB_CONNECT_TIMEOUT_SECONDS", "3")));
         db.setSocketTimeout(8);
         return db;
     }
