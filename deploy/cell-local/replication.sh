@@ -2,6 +2,7 @@
 # Kiểm tra sao chép và giúp bản sao nối lại sau lỗi xám của bản chính cũ.
 #   ./replication.sh status          đọc trạng thái ghi đồng bộ qua dịch vụ -rw
 #   ./replication.sh retry-receiver  thử nối lại tiến trình nhận WAL đang kẹt, một lượt hữu hạn
+#   ./replication.sh watch           cảnh báo cục bộ khi đường ghi thiếu bản sao đồng bộ
 set -euo pipefail
 D=$(cd "$(dirname "$0")" && pwd)
 CELL="$D/cell.sh"
@@ -59,12 +60,40 @@ POD
   [ -z "$result" ] || printf 'Đã yêu cầu %s nối lại tiến trình nhận WAL (pid %s)\n' "$1" "$result"
 }
 
+status() {
+  read_primary
+  printf 'Bản chính %s có %s bản sao đồng bộ đang truyền WAL, cần %s để xác nhận ghi\n' "$PRIMARY" "$STREAMING" "$REQUIRED"
+  [ "$STREAMING" -ge "$REQUIRED" ]
+}
+
+watch_status() {
+  local interval=${BZN_REPLICATION_POLL_SECONDS:-10} threshold=${BZN_REPLICATION_ALERT_SECONDS:-30}
+  local message first_failure=-1 last=starting
+  [[ "$interval" =~ ^[1-9][0-9]{0,5}$ && "$threshold" =~ ^(0|[1-9][0-9]{0,5})$ ]] ||
+    die 'chu kỳ cần số giây nguyên dương, ngưỡng cảnh báo cần số giây nguyên không âm'
+  while :; do
+    if message=$(status 2>&1); then
+      case "$last" in
+        starting) printf 'Đang theo dõi %s. %s\n' "$DB" "$message" ;;
+        alert) printf 'Đã phục hồi %s sau %s giây từ lần lỗi đầu. %s\n' "$DB" "$((SECONDS - first_failure))" "$message" ;;
+      esac
+      last=healthy
+      first_failure=-1
+    else
+      if [ "$first_failure" -lt 0 ]; then first_failure=$SECONDS; fi
+      if [ "$last" != alert ] && [ "$((SECONDS - first_failure))" -ge "$threshold" ]; then
+        printf '<4>Cảnh báo %s, thiếu điều kiện ghi hoặc mất số đo ít nhất %s giây. %s\n' \
+          "$DB" "$((SECONDS - first_failure))" "$message" >&2
+        last=alert
+      fi
+    fi
+    sleep "$interval"
+  done
+}
+
 case "${1:-}" in
-  status)
-    read_primary
-    printf 'Bản chính %s có %s bản sao đồng bộ đang truyền WAL, cần %s để xác nhận ghi\n' "$PRIMARY" "$STREAMING" "$REQUIRED"
-    [ "$STREAMING" -ge "$REQUIRED" ]
-    ;;
+  status) status ;;
+  watch) watch_status ;;
   retry-receiver)
     [[ "$AFTER" =~ ^[1-9][0-9]{0,8}$ ]] || die 'BZN_WALRCV_GUARD_AFTER cần số giây nguyên dương'
     read_primary
@@ -78,5 +107,5 @@ case "${1:-}" in
     done
     [ "$checked" -gt 0 ] || die 'không đọc được bản sao nào'
     ;;
-  *) sed -n '2,4p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,5p' "$0" >&2; exit 2 ;;
 esac
