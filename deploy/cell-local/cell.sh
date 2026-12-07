@@ -16,6 +16,8 @@
 # BZN_CELL_CLUSTER chọn cụm kind. Mỗi cụm có kubeconfig riêng trong local/. API chỉ nghe 127.0.0.1, cổng ngẫu nhiên.
 # Không mở NodePort/port host nào khác. BZN_CELL_DB chọn tên cụm PostgreSQL (mặc định wallet-db).
 # BZN_DRILL_DATABASE chọn database của Job trong cụm PostgreSQL đã chọn (mặc định bzn).
+# BZN_DRILL_TAG chọn ảnh bzn/cell-drill riêng cho lượt so sánh.
+# BZN_DRILL_JAVA_OPTS đặt tuỳ chọn JVM riêng cho Job, ví dụ giới hạn số bộ xử lý Java thấy.
 set -euo pipefail
 D=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$D/../.." && pwd)
@@ -24,11 +26,13 @@ source "$D/versions.env"
 CLUSTER=${BZN_CELL_CLUSTER:-bzn-cell}
 [[ "$CLUSTER" =~ ^[a-z][a-z0-9-]{0,23}[a-z0-9]$ ]] || { echo "BZN_CELL_CLUSTER: cần tên dài 2–25 ký tự" >&2; exit 2; }
 STATE="$ROOT/local/cell"
-DRILL_IMAGE=bzn/cell-drill:dev
+DRILL_TAG=${BZN_DRILL_TAG:-dev}
 if [ "$CLUSTER" != bzn-cell ]; then
   STATE="$ROOT/local/cell-$CLUSTER"
-  DRILL_IMAGE="bzn/cell-drill:$CLUSTER"
+  DRILL_TAG=${BZN_DRILL_TAG:-$CLUSTER}
 fi
+[[ "$DRILL_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "BZN_DRILL_TAG không hợp lệ" >&2; exit 2; }
+DRILL_IMAGE="bzn/cell-drill:$DRILL_TAG"
 TOOLS="${BZN_TOOLS_BIN:-$ROOT/local/tools/bin}"
 KIND="$TOOLS/kind"
 KUBECTL="$TOOLS/kubectl"
@@ -181,7 +185,12 @@ cmd_drill_image() {
 # Job chạy trên node control-plane (không bị diễn tập "mất zone" làm chết), đọc URL JDBC từ secret của CloudNativePG cho DB đã chọn.
 cmd_drill() {
   local name=${1:?tên job} args="" a database=${BZN_DRILL_DATABASE:-bzn}
+  local jvm_env="" jvm_value
   [[ "$database" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || die "BZN_DRILL_DATABASE không hợp lệ"
+  if [ -n "${BZN_DRILL_JAVA_OPTS:-}" ]; then
+    jvm_value=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$BZN_DRILL_JAVA_OPTS")
+    jvm_env=$'            - name: JAVA_TOOL_OPTIONS\n              value: '"$jvm_value"
+  fi
   shift
   for a in "$@"; do args+="\"$a\", "; done
   k -n "$NS" delete job "$name" --ignore-not-found >/dev/null
@@ -212,6 +221,7 @@ spec:
           imagePullPolicy: Never
           args: [${args%, }]
           env:
+$jvm_env
             - name: BZN_JDBC_DATABASE
               value: "$database"
             - name: BZN_JDBC_URL
