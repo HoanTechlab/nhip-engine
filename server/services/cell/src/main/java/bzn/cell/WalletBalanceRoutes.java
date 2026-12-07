@@ -28,7 +28,7 @@ public final class WalletBalanceRoutes implements AutoCloseable {
         this.nats = nats;
         this.wallet = wallet;
         dispatcher = nats.createDispatcher(this::onRequest);
-        dispatcher.subscribe(Subjects.WALLET_BALANCES);
+        dispatcher.subscribe(Subjects.WALLET_BALANCES, "wallet-balance-readers");
     }
 
     public static OutboxPublisher publisher(JetStream jetStream, String stream) {

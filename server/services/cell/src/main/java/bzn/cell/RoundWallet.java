@@ -12,18 +12,18 @@ import bzn.wallet.api.AccountIds;
 import bzn.wallet.api.TxState;
 import bzn.wallet.api.WalletRequest;
 import bzn.wallet.api.WalletResult;
-import bzn.wallet.api.WalletService;
+import bzn.wallet.api.WalletCommands;
 import bzn.wallet.api.WalletStatus;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongUnaryOperator;
 import java.util.function.ToLongFunction;
 
 /** Nối quyết định đã ghi của phòng với ví trong một ô. Hạn giữ phải ổn định theo cùng ý định khi đổi chủ phòng. */
-public record RoundWallet(WalletService wallet, long gameId, ToLongFunction<BetIntent> holdExpiresAt)
+public record RoundWallet(WalletCommands wallet, long gameId, ToLongFunction<BetIntent> holdExpiresAt)
         implements WalletPort {
 
     /** Hạn chốt của mỗi ván lấy từ trạng thái bền. Khoản giữ hết hạn sau mốc đó 24 giờ. */
-    public static RoundWallet withSettlementDeadlines(WalletService wallet, long gameId, LongUnaryOperator deadline) {
+    public static RoundWallet withSettlementDeadlines(WalletCommands wallet, long gameId, LongUnaryOperator deadline) {
         return new RoundWallet(wallet, gameId,
                 bet -> Math.addExact(deadline.applyAsLong(bet.round()), TimeUnit.HOURS.toMillis(24)));
     }

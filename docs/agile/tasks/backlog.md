@@ -7,7 +7,7 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | ID | Việc | Tiêu chí chấp nhận | Trạng thái |
 | --- | --- | --- | --- |
 | P0-01 | Monorepo: Gradle 9.9 + toolchain Java 25, pnpm workspace, Buf, khung `docs/agile` | Clone sạch: `./gradlew build` và `pnpm test` xanh | Xong ([báo cáo](../sprints/P0.1.md)) |
-| P0-02 | CI: build, test, `buf lint`/`buf breaking`, ArchUnit, quét phụ thuộc, Renovate | PR phá schema bị chặn; báo cáo phụ thuộc chạy | Xong phần cấu hình; chạy thật khi repo có remote |
+| P0-02 | CI: build, test, `buf lint`/`buf breaking`, ArchUnit, quét phụ thuộc, Renovate | PR phá schema bị chặn; báo cáo phụ thuộc chạy | Xong phần cấu hình. Dùng Git cục bộ, hoãn xác nhận quy tắc và chạy CI trên remote. |
 | P0-03 | ADR 0001–0014 | Mỗi ADR có bối cảnh, quyết định, hệ quả, cách kiểm | Xong |
 | P0-04 | Môi trường dev: PostgreSQL 18.7, NATS 2.15, Valkey 9.2; Testcontainers; không mở port ra ngoài | Một lệnh dựng được; test tích hợp mẫu xanh | Xong |
 | P0-05 | Khung DST (S6) | Lỗi cài cố ý bị DST tìm ra, tái hiện bằng seed | Xong |
@@ -30,8 +30,8 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | --- | --- | --- | --- |
 | S4 | `@bzn/net` + `@bzn/state` trên Cocos 3.8.8 | T-S4-1, T-S4-2 | Lõi không phụ thuộc engine xong, đã gộp vào trunk `integration/p0.2` ([báo cáo](../sprints/P0.3-S4.md)): T-S4-1 và T-S4-2 đạt trên gateway giả và trên gateway Java thật; bundle lõi 31 KB gzip; đã chạy T-S4-1/T-S4-2 trên Chromium, Firefox, WebKit (Playwright) và JavaScriptCore (Bun) với gateway thật; ADR-0015 (int64 = bigint, đề xuất). **Phần Cocos hoãn** (quyết định 05/12/2026): không build Cocos trên máy dev; project Cocos 3.8.8 và thử native Android/iOS làm sau trên máy Windows/macOS |
 | S5 | Một ô Kubernetes 1.36 + CloudNativePG 1.30 + PostgreSQL 18.7 | T-S5-1..6 | [Đã triển khai máy đích P0](../sprints/P0.3-SINGLE-HOST.md). [Đợt diễn tập đầu](../sprints/P0.3-S5.md) ghi kết quả T-S5-1/2/3 và phạm vi T-S5-4. T-S5-5 chưa đạt mục tiêu; T-S5-6 chờ môi trường có vùng dự phòng. |
-| P0-09 | Tổng hợp, chốt D-V2-2/4/11/12/13 và lớp cụm | Biên bản cổng P0 | Đã chốt D-V2-2. [Hồ sơ đánh giá](../sprints/P0.3-GATE.md) ghi nhận **chưa qua cổng P0** vì thông lượng và độ trễ ví chưa đạt ngưỡng nghiệm thu. |
-| P0-10 | Backlog P1.1–P1.2 đủ điều kiện bắt đầu | Mỗi việc đạt Definition of Ready | Đã soạn kết quả, phạm vi, phụ thuộc và phép kiểm. Chờ các quyết định còn mở ở P0-09 để chốt lịch triển khai. [Danh sách P1.1–P1.2](P1.1-P1.2.md) |
+| P0-09 | Tổng hợp, chốt D-V2-2/4/11/12/13 và lớp cụm | Biên bản cổng P0 | Tạm chấp nhận để triển khai P1 trên một máy với ví PostgreSQL Q1. Mục tiêu T-S5-5 thuộc đợt đo khi tăng tải. [ADR-0017](../architecture/decisions/0017-p0-conditional-acceptance.md) |
+| P0-10 | Backlog P1.1–P1.2 đủ điều kiện bắt đầu | Mỗi việc đạt Definition of Ready | Đã có kết quả, phạm vi, phụ thuộc và phép kiểm. P1.1 đã nghiệm thu cục bộ và P1.2 đang triển khai. [Danh sách P1.1–P1.2](P1.1-P1.2.md) |
 | P0-11 | Nối SDK, gateway, phòng cược mẫu và ví PostgreSQL | Đăng nhập, vào phòng, giữ tiền, mất phản hồi, đổi chủ và gateway, lấy lại số dư, gửi lại cùng vé, đối soát journal và ví | Xong trên một ô cục bộ. [Kịch bản và cách chạy](../sprints/P0.3-ROUND-SLICE.md) |
 | T-S3-3 | Chốt cược đua với hết hạn | Một trạng thái cuối của khoản giữ. Phòng ghi sự cố và trả đúng phần thắng ròng khi hết hạn | Đạt ở ví và phòng mẫu trên PostgreSQL. Đã kiểm thắng, hoà, thua, mất phản hồi sau khi bù, đổi chủ và phục hồi ảnh chụp. [Kết quả](../sprints/P0.3-ROUND-SETTLEMENT.md) |
 | T-S5-2 | Từ chối nâng bản sao thiếu dữ liệu | Ví dừng ghi khi mất bản chính và bản sao nhanh, rồi ghi lại khi bản sao nhanh trở lại | Đạt trên một máy. 0 lệnh được xác nhận trong cửa sổ chỉ còn bản sao chậm, đối soát 116.499 mã. [Biên bản chuyển dự phòng](../sprints/P0.3-S5-RECOVERY.md) |
@@ -45,9 +45,19 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | P1.1-01 | Đạt luồng đăng nhập thử, JWT qua WebSocket, khôi phục phiên sau khi khởi động lại và thu hồi mã làm mới. |
 | P1.1-02 | Đạt đổi khoá, rút gateway, phát lại hoặc đồng bộ ảnh chụp trên một máy. Đo 100.000 kết nối và 5.000 lệnh/giây. |
 | P1.1-03 | Đạt phục hồi phòng dưới 10 giây khi tiến trình chủ bị tắt cưỡng bức sau lúc ví ghi giữ tiền. |
-| P1.2-01 | Có phép thử phát lại outbox sau xác nhận JetStream. Nghiệm thu Wallet Service v1 vẫn phụ thuộc T-S5-5 và các quyết định ví tại cổng P0. |
+| P1.2-01 | Ví đã chạy độc lập qua NATS. Hai tiến trình trên cùng PostgreSQL phục vụ hai phân vùng, đổi chủ và gửi lại lệnh qua mạng. Đã kiểm outbox, giữ, huỷ và chốt. Triển khai ví v1 trong một ô theo MC-02. [Biên bản tiến trình ví](../sprints/P1.2-WALLET-PROCESS.md) |
 | P1.2-02 | Hai phiên qua hai gateway đã nhận số dư VIN và XU của ví thật. Kiểm mất sự kiện và đồng bộ lại trong phòng mẫu. |
 | P1.2-03 | Lõi web kiểm chữ ký cấu hình, đọc danh mục phiên bản và sử dụng phiên Identity. Khung ứng dụng Cocos còn mở. |
 | P1.2-04 | Chưa dựng bộ giao diện Cocos. |
 
 Hợp đồng, số đo và lệnh chạy lại nằm trong [biên bản P1.1–P1.2](../sprints/P1.1-IDENTITY-ROOM.md).
+
+## Mở rộng ngang
+
+| ID | Trạng thái |
+| --- | --- |
+| MC-01 | Đạt luồng nhiều tiến trình ví trên một máy, client tra lại chủ từ PostgreSQL và đối soát sau mất phản hồi. |
+| MC-02 | Tiếp theo trong P1. Điều phối phân công động, triển khai nhiều replica trong ô và đo cập nhật cuốn chiếu với tải P1. |
+| MC-03–04 | Kế hoạch P2. Định tuyến qua hai ô, bản sao ngoài ô, phục hồi khi mất cả ô, chuyển vùng và tải P2. |
+
+Phạm vi, phụ thuộc và điều kiện nghiệm thu trong [kế hoạch nhiều tiến trình và nhiều cụm](../architecture/MULTI-INSTANCE-MULTI-CLUSTER.md).
