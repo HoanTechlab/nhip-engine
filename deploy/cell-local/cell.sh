@@ -13,15 +13,22 @@
 #   ./cell.sh drill <tên> <setup|run> [--k v ...]   chạy CellDrill thành Job trên node control-plane, in kết quả
 #                              (DRILL_DETACH=1: tạo Job rồi trả về; `./cell.sh drill-wait <tên>` để lấy kết quả)
 #
-# Kubeconfig nằm ở local/cell/kubeconfig (không đụng ~/.kube). API server chỉ nghe 127.0.0.1, cổng ngẫu nhiên.
+# BZN_CELL_CLUSTER chọn cụm kind. Mỗi cụm có kubeconfig riêng trong local/. API chỉ nghe 127.0.0.1, cổng ngẫu nhiên.
 # Không mở NodePort/port host nào khác. BZN_CELL_DB chọn tên cụm PostgreSQL (mặc định wallet-db).
+# BZN_DRILL_DATABASE chọn database của Job trong cụm PostgreSQL đã chọn (mặc định bzn).
 set -euo pipefail
 D=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$D/../.." && pwd)
 # shellcheck source=versions.env
 source "$D/versions.env"
-CLUSTER=bzn-cell
+CLUSTER=${BZN_CELL_CLUSTER:-bzn-cell}
+[[ "$CLUSTER" =~ ^[a-z][a-z0-9-]{0,23}[a-z0-9]$ ]] || { echo "BZN_CELL_CLUSTER: cần tên dài 2–25 ký tự" >&2; exit 2; }
 STATE="$ROOT/local/cell"
+DRILL_IMAGE=bzn/cell-drill:dev
+if [ "$CLUSTER" != bzn-cell ]; then
+  STATE="$ROOT/local/cell-$CLUSTER"
+  DRILL_IMAGE="bzn/cell-drill:$CLUSTER"
+fi
 TOOLS="${BZN_TOOLS_BIN:-$ROOT/local/tools/bin}"
 KIND="$TOOLS/kind"
 KUBECTL="$TOOLS/kubectl"
@@ -33,7 +40,7 @@ DB=${BZN_CELL_DB:-wallet-db}
 
 log() { echo "[cell] $*" >&2; }
 die() { echo "[cell] LỖI: $*" >&2; exit 1; }
-k() { "$KUBECTL" "$@"; }
+k() { "$KUBECTL" --context "kind-$CLUSTER" "$@"; }
 
 fetch_verified() { # url sha256 dest
   local url=$1 sum=$2 dest=$3 tmp
@@ -69,6 +76,29 @@ preflight() {
 
 render() { sed -e "s|__PG_IMAGE__|$PG_IMAGE|g" -e "s|__NATS_IMAGE__|$NATS_IMAGE|g" "$1"; }
 
+apply_wallet() {
+  local spec result attempt
+  spec=$(render "$D/manifests/wallet-db.yaml" | sed "s/^  name: wallet-db$/  name: $DB/")
+  for attempt in $(seq 1 15); do
+    if result=$(k --request-timeout=15s apply -f - <<<"$spec" 2>&1); then
+      printf '%s\n' "$result"
+      return
+    fi
+    # Lần dựng đầu, Service có thể chưa chuyển tiếp tới webhook dù Deployment đã Ready.
+    case "$result" in
+      *'failed calling webhook'*)
+        case "$result" in
+          *'connection refused'*|*'no endpoints available'*|*'context deadline exceeded'*) ;;
+          *) die "$result" ;;
+        esac ;;
+      *) die "$result" ;;
+    esac
+    [ "$attempt" -ne 1 ] || log "đợi webhook CloudNativePG sẵn sàng"
+    sleep 2
+  done
+  die "$result"
+}
+
 cmd_up() {
   preflight
   mkdir -p "$STATE"
@@ -88,7 +118,7 @@ cmd_up() {
   k -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout=300s
 
   k get namespace "$NS" >/dev/null 2>&1 || k create namespace "$NS"
-  render "$D/manifests/wallet-db.yaml" | sed "s/^  name: wallet-db$/  name: $DB/" | k apply -f -
+  apply_wallet
   render "$D/manifests/nats.yaml" | k apply -f -
   log "chờ DB ví (3 bản)"
   k -n "$NS" wait "cluster/$DB" --for=condition=Ready --timeout=900s
@@ -138,8 +168,6 @@ cmd_zone_node() {
   echo "$node"
 }
 
-DRILL_IMAGE=bzn/cell-drill:dev
-
 cmd_drill_image() {
   (cd "$ROOT" && ./gradlew -q :server:services:wallet:drillDist)
   local ctx
@@ -152,7 +180,8 @@ cmd_drill_image() {
 
 # Job chạy trên node control-plane (không bị diễn tập "mất zone" làm chết), đọc URL JDBC từ secret của CloudNativePG cho DB đã chọn.
 cmd_drill() {
-  local name=${1:?tên job} args="" a
+  local name=${1:?tên job} args="" a database=${BZN_DRILL_DATABASE:-bzn}
+  [[ "$database" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || die "BZN_DRILL_DATABASE không hợp lệ"
   shift
   for a in "$@"; do args+="\"$a\", "; done
   k -n "$NS" delete job "$name" --ignore-not-found >/dev/null
@@ -183,6 +212,8 @@ spec:
           imagePullPolicy: Never
           args: [${args%, }]
           env:
+            - name: BZN_JDBC_DATABASE
+              value: "$database"
             - name: BZN_JDBC_URL
               valueFrom:
                 secretKeyRef:
@@ -220,7 +251,7 @@ case "${1:-}" in
   down) if exists; then "$KIND" delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG"; fi ;;
   mode) shift; cmd_mode "$@" ;;
   status) cmd_status ;;
-  kubectl) shift; exec "$KUBECTL" "$@" ;;
+  kubectl) shift; exec "$KUBECTL" --context "kind-$CLUSTER" "$@" ;;
   psql) shift; cmd_psql "$@" ;;
   zone-node) shift; cmd_zone_node "$@" ;;
   *) sed -n '2,18p' "$0" >&2; exit 2 ;;

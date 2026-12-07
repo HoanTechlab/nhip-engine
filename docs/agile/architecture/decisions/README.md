@@ -20,3 +20,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0013 | Engine client Cocos Creator 3.8.8 LTS + lõi TypeScript không phụ thuộc engine | Đề xuất – chốt trước sprint P0.3 | [0013-client-engine-cocos.md](0013-client-engine-cocos.md) |
 | 0014 | Monorepo `bitzero-next` (Gradle 9.9 + pnpm workspace + Buf) | Chấp nhận | [0014-monorepo-structure.md](0014-monorepo-structure.md) |
 | 0015 | int64 ở client là `bigint`, chuẩn hoá ở biên, không literal BigInt trong mã app | Đề xuất – chốt cùng D-V2-3 | [0015-client-int64-representation.md](0015-client-int64-representation.md) |
+| 0016 | Môi trường nghiệm thu P0 trên một máy | Chấp nhận cho P0 | [0016-p0-single-host-acceptance.md](0016-p0-single-host-acceptance.md) |

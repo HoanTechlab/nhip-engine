@@ -53,8 +53,9 @@ import java.util.function.LongConsumer;
  * </pre>
  *
  * Kết nối: biến môi trường {@code BZN_JDBC_URL} (khoá {@code jdbc-uri} của secret {@code wallet-db-app} do
- * CloudNativePG tạo; URL đã chứa user/mật khẩu nên không in ra). Kết quả: một dòng {@code DRILL_RESULT {json}} và
- * dòng tiến độ {@code DRILL_TICK} mỗi giây (số lệnh xong, số lần gửi lại, mốc sự cố).
+ * CloudNativePG tạo; URL đã chứa user/mật khẩu nên không in ra). {@code BZN_JDBC_DATABASE} có thể chọn cơ sở dữ liệu
+ * khác trên cùng dịch vụ. Kết quả: một dòng {@code DRILL_RESULT {json}} và dòng tiến độ {@code DRILL_TICK} mỗi giây
+ * (số lệnh xong, số lần gửi lại, mốc sự cố).
  *
  * <p>Đối chiếu sau khi chạy:
  * <ul>
@@ -113,6 +114,13 @@ public final class CellDrill {
         }
         Map<String, String> opt = options(args);
         WalletDb db = new WalletDb(url, null, null);
+        String database = System.getenv("BZN_JDBC_DATABASE");
+        if (database != null) {
+            if (!database.matches("[a-z][a-z0-9_]{0,62}")) {
+                throw new IllegalArgumentException("BZN_JDBC_DATABASE không hợp lệ");
+            }
+            db.ds.setDatabaseName(database);
+        }
         // Không treo vô hạn trên kết nối tới bản chính đã chết (node dừng: không có RST).
         db.ds.setConnectTimeout(5);
         db.ds.setSocketTimeout(15);
