@@ -15,6 +15,7 @@ Engine game nhiều cụm và thư viện client mới. Thiết kế: kế hoạ
 | `server/engine/bzn-testkit` | Khung DST (mô phỏng tất định) và container test chỉ bind loopback |
 | `server/engine/bzn-journal` | Schema `room_head`/`room_journal`, rào ghi, phân vùng theo ngày |
 | `server/services/wallet` | Schema ví: sổ cái kép, sổ chống trùng phân vùng theo UUIDv7, `partition_head` |
+| `server/services/cell` | Nối gateway, phòng cược mẫu và ví trong một ô. Phát số dư qua JetStream |
 | `server/architecture-tests` | Quy tắc ArchUnit |
 | `client/packages/protocol` | `@bzn/protocol`: mã TypeScript sinh bằng protobuf-es |
 | `deploy/dev` | Môi trường dev (PostgreSQL 18.7, NATS 2.15.3, Valkey 9.2.1), mặc định không mở port |
@@ -38,6 +39,7 @@ corepack pnpm typecheck                  # TypeScript 7
 corepack pnpm test                       # Vitest
 corepack pnpm proto:lint                 # buf lint
 corepack pnpm proto:breaking             # buf breaking so với nhánh trunk (BZN_PROTO_BASE, mặc định integration/p0.2)
+corepack pnpm --filter @bzn/net test:integration round-slice  # phòng và ví PostgreSQL thật, Docker cục bộ
 deploy/dev/dev.sh up                     # môi trường dev, không mở port
 deploy/dev/dev.sh up --loopback          # mở port trên 127.0.0.1 (15432, 14222, 16379)
 ```

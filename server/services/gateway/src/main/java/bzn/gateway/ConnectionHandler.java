@@ -405,6 +405,10 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         h.add(NatsHeaders.USER, Long.toUnsignedString(session.userId));
         h.add(NatsHeaders.SESSION, session.id);
         h.add(NatsHeaders.GATEWAY, cfg.gatewayId());
+        long room = env.getRoom();
+        if (room != 0 && session.rooms().contains(room)) {
+            h.add(NatsHeaders.JOINED_ROOM, Long.toUnsignedString(room));
+        }
         if (session.traceparent != null) {
             h.add(NatsHeaders.TRACEPARENT, session.traceparent);
         }

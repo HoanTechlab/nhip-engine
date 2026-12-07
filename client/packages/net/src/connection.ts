@@ -810,15 +810,16 @@ export class Connection {
     if (gen !== this.gen) throw new ConnectionLostError("liên kết đã bị thay");
   }
 
-  /** Yêu cầu của bước đồng bộ lại: RATE_LIMITED/UNAVAILABLE thì chờ `retry_after_ms` rồi thử lại (tối đa 3 lần). */
+  /** Thử lại khi gateway giới hạn, dịch vụ tạm ngừng hoặc phòng đang đổi chủ (tối đa 3 lần). */
   private async sendForResync(gen: number, op: number, body: Uint8Array, room?: bigint): Promise<Envelope> {
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.send(gen, op, body, room);
       } catch (e) {
-        const limited =
-          e instanceof GatewayError && (e.code === ErrorCode.RATE_LIMITED || e.code === ErrorCode.UNAVAILABLE);
-        if (!limited || attempt >= RESYNC_RETRIES) throw e;
+        const retry =
+          e instanceof GatewayError &&
+          (e.code === ErrorCode.RATE_LIMITED || e.code === ErrorCode.UNAVAILABLE || e.code === ErrorCode.ROOM_MOVED);
+        if (!retry || attempt >= RESYNC_RETRIES) throw e;
         await this.pause(gen, Math.max(e.retryAfterMs, 100));
       }
     }

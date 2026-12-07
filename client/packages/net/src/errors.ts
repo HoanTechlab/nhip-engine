@@ -65,6 +65,8 @@ export function gatewayErrorFrom(
       return new VersionUnsupportedError(code, message, op, retryAfterMs, { retryable: false });
     case ErrorCode.RESUME_FAILED:
       return new ResumeFailedError(code, message, op, retryAfterMs, { retryable: false });
+    case ErrorCode.ROOM_MOVED:
+      return new GatewayError(code, message, op, retryAfterMs, { retryable: true });
     case ErrorCode.INSUFFICIENT_FUNDS:
       return new InsufficientFundsError(code, message, op, retryAfterMs, { retryable: false });
     case ErrorCode.PERMISSION_DENIED:

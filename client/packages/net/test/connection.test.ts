@@ -397,6 +397,26 @@ describe("resume", () => {
 });
 
 describe("rút êm và đổi gateway", () => {
+  it.each([SystemOp.ROOM_JOIN, SystemOp.ROOM_SNAPSHOT])("đổi gateway khi phòng đang đổi chủ ở op %s", async (op) => {
+    const r = makeRig();
+    const conn = r.make();
+    const syncs: ResyncedEvent[] = [];
+    conn.on("resynced", (e) => syncs.push(e));
+    conn.start();
+    await tick();
+    await conn.joinRoom(ROOM);
+    r.b.failNext(op, { kind: "error", code: ErrorCode.ROOM_MOVED });
+    r.a.abort();
+    await tick(1000);
+    expect(conn.currentUrl).toBe(GW_B);
+    expect(conn.state).toBe("ready");
+    expect(conn.joinedRooms).toEqual([ROOM]);
+    expect(syncs.at(-1)?.failedRooms).toEqual([]);
+    expect(syncs.at(-1)?.snapshots.map((snapshot) => snapshot.roomId)).toEqual([ROOM]);
+    expect(r.b.received.filter((request) => request.op === op)).toHaveLength(2);
+    conn.stop();
+  });
+
   it("SERVER_DRAINING: chuyển sang URL khác, đi thẳng AUTH + đồng bộ lại (không thử RESUME)", async () => {
     const r = makeRig();
     r.net.world.set(USER, Currency.VIN, 7);

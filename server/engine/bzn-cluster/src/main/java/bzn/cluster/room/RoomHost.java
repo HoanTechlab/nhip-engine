@@ -495,7 +495,8 @@ public final class RoomHost {
         if (b.status() != Status.EXCLUDING || !walletInFlight.add(transferId)) {
             return;
         }
-        io.cancel(Journaled.committed(new ExcludeDecision(transferId), roomId, b.decisionSeq(), b.decisionEpoch()));
+        ExcludeDecision decision = new ExcludeDecision(transferId, b.intent().userId());
+        io.cancel(Journaled.committed(decision, roomId, b.decisionSeq(), b.decisionEpoch()));
     }
 
     private void drainDeferred() {
