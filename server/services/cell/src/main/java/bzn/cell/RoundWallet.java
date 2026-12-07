@@ -4,23 +4,36 @@ import bzn.cluster.room.BetIntent;
 import bzn.cluster.room.ExcludeDecision;
 import bzn.cluster.room.HoldOutcome;
 import bzn.cluster.room.Journaled;
+import bzn.cluster.room.SettlementDecision;
+import bzn.cluster.room.SettlementOutcome;
+import bzn.core.id.Uuid7;
 import bzn.runtime.WalletPort;
+import bzn.wallet.api.AccountIds;
+import bzn.wallet.api.TxState;
 import bzn.wallet.api.WalletRequest;
+import bzn.wallet.api.WalletResult;
 import bzn.wallet.api.WalletService;
 import bzn.wallet.api.WalletStatus;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongUnaryOperator;
 import java.util.function.ToLongFunction;
 
 /** Nối quyết định đã ghi của phòng với ví trong một ô. Hạn giữ phải ổn định theo cùng ý định khi đổi chủ phòng. */
 public record RoundWallet(WalletService wallet, long gameId, ToLongFunction<BetIntent> holdExpiresAt)
         implements WalletPort {
 
+    /** Hạn chốt của mỗi ván lấy từ trạng thái bền. Khoản giữ hết hạn sau mốc đó 24 giờ. */
+    public static RoundWallet withSettlementDeadlines(WalletService wallet, long gameId, LongUnaryOperator deadline) {
+        return new RoundWallet(wallet, gameId,
+                bet -> Math.addExact(deadline.applyAsLong(bet.round()), TimeUnit.HOURS.toMillis(24)));
+    }
+
     @Override
     public HoldOutcome hold(Journaled<BetIntent> record) {
         BetIntent bet = record.value();
         var request = new WalletRequest.Hold(bet.transferId(), bet.userId(), bet.currency(), gameId,
                 bet.amount(), holdExpiresAt.applyAsLong(bet));
-        var result = wallet.submit(request).orTimeout(5, TimeUnit.SECONDS).join();
+        var result = submit(request);
         if (result.status() == WalletStatus.OK || result.status() == WalletStatus.DUPLICATE) {
             return switch (result.state()) {
                 case PENDING -> HoldOutcome.HELD;
@@ -36,13 +49,45 @@ public record RoundWallet(WalletService wallet, long gameId, ToLongFunction<BetI
     public boolean cancel(Journaled<ExcludeDecision> record) {
         ExcludeDecision decision = record.value();
         var request = new WalletRequest.Cancel(decision.transferId(), decision.userId());
-        var result = wallet.submit(request).orTimeout(5, TimeUnit.SECONDS).join();
+        var result = submit(request);
         if (result.status() != WalletStatus.OK && result.status() != WalletStatus.DUPLICATE) {
             return false;
         }
         return switch (result.state()) {
             case VOIDED, REJECTED, EXPIRED, CANCELLED -> true;
             case null, default -> false;
+        };
+    }
+
+    @Override
+    public SettlementOutcome settle(Journaled<SettlementDecision> record) {
+        SettlementDecision decision = record.value();
+        BetIntent bet = decision.bet();
+        if (decision.expired()) {
+            long netWin = decision.payout() - bet.amount();
+            if (netWin <= 0) {
+                return SettlementOutcome.FINISHED;
+            }
+            var credit = new WalletRequest.Credit(Uuid7.derive(bet.transferId(), "expiry-comp"), bet.userId(),
+                    bet.currency(), AccountIds.house(gameId, bet.currency()), netWin);
+            return settlementOutcome(submit(credit), TxState.COMMITTED);
+        }
+        var result = submit(new WalletRequest.Settle(bet.transferId(), bet.userId(), decision.payout()));
+        if (result.status() == WalletStatus.NOT_PENDING && result.state() == TxState.EXPIRED) {
+            return SettlementOutcome.EXPIRED;
+        }
+        return settlementOutcome(result, TxState.POSTED);
+    }
+
+    private WalletResult submit(WalletRequest request) {
+        return wallet.submit(request).orTimeout(5, TimeUnit.SECONDS).join();
+    }
+
+    private static SettlementOutcome settlementOutcome(WalletResult result, TxState expectedState) {
+        return switch (result.status()) {
+            case OK, DUPLICATE -> result.state() == expectedState ? SettlementOutcome.FINISHED : SettlementOutcome.REJECTED;
+            case OUTCOME_UNKNOWN, NOT_OWNER -> SettlementOutcome.UNKNOWN;
+            default -> SettlementOutcome.REJECTED;
         };
     }
 }

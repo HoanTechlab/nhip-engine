@@ -19,6 +19,8 @@ import java.util.UUID;
  */
 public final class BetLedger {
 
+    private static final byte SNAPSHOT_WITH_SETTLEMENTS = 2;
+
     public enum Status {
         INTENT, HELD, REJECTED, EXCLUDING, EXCLUDED;
 
@@ -36,9 +38,16 @@ public final class BetLedger {
         }
     }
 
+    public enum SettlementStage { POSTING, COMPENSATING, FINISHED }
+
+    public record Settlement(long payout, SettlementStage stage, long seq, long epoch) {
+    }
+
     private final Map<UUID, Bet> byTransfer = new LinkedHashMap<>();
     private final Map<UUID, UUID> byAction = new LinkedHashMap<>();
     private final Set<UUID> pending = new LinkedHashSet<>();
+    private final Map<UUID, Settlement> settlements = new LinkedHashMap<>();
+    private final Set<UUID> unsettled = new LinkedHashSet<>();
     private long round = 1;
     private boolean open = true;
 
@@ -62,6 +71,9 @@ public final class BetLedger {
             case BetRoomCodec.BETS_LOCKED -> lock(BetRoomCodec.readRound(p), e.seq(), e.epoch());
             case BetRoomCodec.ROUND_OPENED -> openRound(BetRoomCodec.readRound(p));
             case BetRoomCodec.HANDOFF_READY -> { }
+            case BetRoomCodec.SETTLEMENT -> startSettlement(BetRoomCodec.readPayout(p), e.seq(), e.epoch());
+            case BetRoomCodec.BET_EXPIRED -> moveSettlement(BetRoomCodec.readTransferId(p), e, SettlementStage.COMPENSATING);
+            case BetRoomCodec.BET_SETTLED -> moveSettlement(BetRoomCodec.readTransferId(p), e, SettlementStage.FINISHED);
             default -> throw new IllegalStateException("unknown journal kind " + e.kind());
         }
     }
@@ -108,9 +120,9 @@ public final class BetLedger {
     }
 
     private void openRound(long r) {
-        if (open || r != round + 1 || !pending.isEmpty()) {
+        if (open || r != round + 1 || hasUnresolved()) {
             throw new IllegalStateException("open round " + r + " while round " + round + (open ? " open" : " locked")
-                    + ", unresolved " + pending.size());
+                    + ", unresolved " + (pending.size() + unsettled.size()));
         }
         round = r;
         open = true;
@@ -136,11 +148,46 @@ public final class BetLedger {
     }
 
     public boolean hasUnresolved() {
-        return !pending.isEmpty();
+        return !pending.isEmpty() || !unsettled.isEmpty();
+    }
+
+    public Optional<Settlement> settlement(UUID transferId) {
+        return Optional.ofNullable(settlements.get(transferId));
+    }
+
+    Set<UUID> unsettled() {
+        return Collections.unmodifiableSet(unsettled);
+    }
+
+    boolean canSettle(UUID transferId) {
+        Bet bet = byTransfer.get(transferId);
+        return bet != null && bet.status() == Status.HELD && (bet.intent().round() < round || !open);
+    }
+
+    private void startSettlement(BetRoomCodec.Payout payout, long seq, long epoch) {
+        UUID transfer = payout.transferId();
+        if (payout.amount() < 0 || !canSettle(transfer) || settlements.containsKey(transfer)) {
+            throw new IllegalStateException("invalid settlement for " + transfer);
+        }
+        settlements.put(transfer, new Settlement(payout.amount(), SettlementStage.POSTING, seq, epoch));
+        unsettled.add(transfer);
+    }
+
+    private void moveSettlement(UUID transfer, JournalEntry entry, SettlementStage to) {
+        Settlement from = settlements.get(transfer);
+        if (from == null || from.stage() == SettlementStage.FINISHED
+                || (to == SettlementStage.COMPENSATING && from.stage() != SettlementStage.POSTING)) {
+            throw new IllegalStateException("invalid settlement outcome for " + transfer);
+        }
+        settlements.put(transfer, new Settlement(from.payout(), to, entry.seq(), entry.epoch()));
+        if (to == SettlementStage.FINISHED) {
+            unsettled.remove(transfer);
+        }
     }
 
     byte[] encode() {
-        return BetRoomCodec.write(out -> {
+        byte version = settlements.isEmpty() ? BetRoomCodec.VERSION : SNAPSHOT_WITH_SETTLEMENTS;
+        return BetRoomCodec.write(version, out -> {
             out.writeLong(round);
             out.writeBoolean(open);
             out.writeInt(byTransfer.size());
@@ -158,11 +205,23 @@ public final class BetLedger {
                 out.writeLong(b.decisionSeq());
                 out.writeLong(b.decisionEpoch());
             }
+            if (version == SNAPSHOT_WITH_SETTLEMENTS) {
+                out.writeInt(settlements.size());
+                for (var entry : settlements.entrySet()) {
+                    BetRoomCodec.uuid(out, entry.getKey());
+                    Settlement s = entry.getValue();
+                    out.writeLong(s.payout());
+                    out.writeByte(s.stage().ordinal());
+                    out.writeLong(s.seq());
+                    out.writeLong(s.epoch());
+                }
+            }
         });
     }
 
     static BetLedger decode(byte[] bytes) {
-        return BetRoomCodec.read(bytes, in -> {
+        boolean legacy = bytes.length > 0 && bytes[0] == BetRoomCodec.VERSION;
+        return BetRoomCodec.read(bytes, legacy ? BetRoomCodec.VERSION : SNAPSHOT_WITH_SETTLEMENTS, in -> {
             BetLedger l = new BetLedger();
             l.round = in.readLong();
             l.open = in.readBoolean();
@@ -178,6 +237,18 @@ public final class BetLedger {
                 l.byAction.put(i.actionId(), i.transferId());
                 if (!s.resolved()) {
                     l.pending.add(i.transferId());
+                }
+            }
+            if (!legacy) {
+                int count = in.readInt();
+                for (int k = 0; k < count; k++) {
+                    UUID transfer = BetRoomCodec.uuid(in);
+                    Settlement settlement = new Settlement(in.readLong(), SettlementStage.values()[in.readByte()],
+                            in.readLong(), in.readLong());
+                    l.settlements.put(transfer, settlement);
+                    if (settlement.stage() != SettlementStage.FINISHED) {
+                        l.unsettled.add(transfer);
+                    }
                 }
             }
             return l;

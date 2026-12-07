@@ -4,6 +4,8 @@ import bzn.cluster.room.BetIntent;
 import bzn.cluster.room.ExcludeDecision;
 import bzn.cluster.room.HoldOutcome;
 import bzn.cluster.room.Journaled;
+import bzn.cluster.room.SettlementDecision;
+import bzn.cluster.room.SettlementOutcome;
 
 /**
  * Cổng ví (lời gọi chặn, chạy trên luồng ảo). Chỉ nhận giá trị đã ghi journal. Ném ngoại lệ hoặc trả
@@ -15,4 +17,9 @@ public interface WalletPort {
 
     /** True khi ví xác nhận mã đã huỷ, hoặc đã có bia mộ, hoặc đã kết thúc không giữ tiền. */
     boolean cancel(Journaled<ExcludeDecision> decision);
+
+    /** Các cổng ví dành riêng cho diễn tập đặt cược có thể không hỗ trợ chốt. */
+    default SettlementOutcome settle(Journaled<SettlementDecision> decision) {
+        return SettlementOutcome.REJECTED;
+    }
 }

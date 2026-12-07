@@ -10,6 +10,8 @@ import bzn.cluster.room.Journaled;
 import bzn.cluster.room.Recovery;
 import bzn.cluster.room.RoomHost;
 import bzn.cluster.room.RoomIo;
+import bzn.cluster.room.SettlementDecision;
+import bzn.cluster.room.SettlementOutcome;
 import bzn.journal.JournalStore;
 import bzn.journal.JournalUnavailableException;
 import bzn.journal.Snapshot;
@@ -133,6 +135,21 @@ public final class JdbcRoomIo implements RoomIo {
             }
             boolean result = ok;
             post(h -> h.onCancelResult(t, result));
+        });
+    }
+
+    @Override
+    public void settle(Journaled<SettlementDecision> decision) {
+        UUID transferId = decision.value().bet().transferId();
+        blocking.execute(() -> {
+            SettlementOutcome outcome;
+            try {
+                outcome = wallet.settle(decision);
+            } catch (RuntimeException e) {
+                outcome = SettlementOutcome.UNKNOWN;
+            }
+            SettlementOutcome result = outcome;
+            post(h -> h.onSettlementResult(transferId, result));
         });
     }
 

@@ -4,6 +4,7 @@ import bzn.cluster.room.AppendOutcome.Committed;
 import bzn.cluster.room.AppendOutcome.Lost;
 import bzn.cluster.room.AppendOutcome.Unknown;
 import bzn.cluster.room.BetLedger.Bet;
+import bzn.cluster.room.BetLedger.SettlementStage;
 import bzn.cluster.room.BetLedger.Status;
 import bzn.core.id.Uuid7Generator;
 import bzn.journal.JournalEntry;
@@ -53,6 +54,14 @@ public final class RoomHost {
     public record RoundReply(boolean moved, long round, boolean open) implements Reply {
     }
 
+    public enum SettlementStatus { FINISHED, MOVED, INVALID, MISMATCH, REJECTED }
+
+    public record SettlementReply(UUID transferId, SettlementStatus status) implements Reply {
+    }
+
+    private record SettlementWaiters(long payout, List<Object> replies) {
+    }
+
     private record Deferred(PlaceBet cmd, Object replyTo) {
     }
 
@@ -69,6 +78,7 @@ public final class RoomHost {
     private JournalRecord inFlight;
     private final Map<UUID, PlaceBet> uncommittedActions = new LinkedHashMap<>();
     private final Map<UUID, List<Object>> waiters = new LinkedHashMap<>();
+    private final Map<UUID, SettlementWaiters> settlementWaiters = new LinkedHashMap<>();
     private final List<Deferred> deferred = new ArrayList<>();
     private final Set<UUID> walletInFlight = new HashSet<>();
     private final Set<UUID> outcomeQueued = new HashSet<>();
@@ -252,11 +262,40 @@ public final class RoomHost {
                 closing = true;
                 enqueue(BetRoomCodec.locked(ids.next(), ledger.round()));
             }
-        } else if (!opening && !ledger.hasUnresolved()) {
+        } else if (!opening && !ledger.hasUnresolved() && settlementWaiters.isEmpty()) {
             opening = true;
             enqueue(BetRoomCodec.opened(ids.next(), ledger.round() + 1));
         }
         io.reply(replyTo, new RoundReply(false, ledger.round(), ledger.open()));
+    }
+
+    /** Lệnh nội bộ của game sau khi chốt kết quả. Payout là tổng tiền trả, tính theo đơn vị tiền nhỏ nhất. */
+    public void settleBet(UUID transferId, long payout, Object replyTo) {
+        if (phase != Phase.SERVING) {
+            io.reply(replyTo, new SettlementReply(transferId, SettlementStatus.MOVED));
+            return;
+        }
+        var recorded = ledger.settlement(transferId).orElse(null);
+        var queued = settlementWaiters.get(transferId);
+        if ((recorded != null && recorded.payout() != payout) || (queued != null && queued.payout() != payout)) {
+            io.reply(replyTo, new SettlementReply(transferId, SettlementStatus.MISMATCH));
+            return;
+        }
+        if (recorded != null && recorded.stage() == SettlementStage.FINISHED) {
+            io.reply(replyTo, new SettlementReply(transferId, SettlementStatus.FINISHED));
+            return;
+        }
+        if (payout < 0 || !ledger.canSettle(transferId)) {
+            io.reply(replyTo, new SettlementReply(transferId, SettlementStatus.INVALID));
+            return;
+        }
+        settlementWaiters.computeIfAbsent(transferId, t -> new SettlementWaiters(payout, new ArrayList<>()))
+                .replies().add(replyTo);
+        if (recorded == null && queued == null) {
+            enqueue(BetRoomCodec.settlement(ids.next(), transferId, payout));
+        } else if (recorded != null && queued == null) {
+            issueSettlement(transferId);
+        }
     }
 
     public void onHoldResult(UUID transferId, HoldOutcome outcome) {
@@ -310,6 +349,32 @@ public final class RoomHost {
                     issueCancel(transferId);
                 }
             });
+        }
+    }
+
+    public void onSettlementResult(UUID transferId, SettlementOutcome outcome) {
+        if (!walletInFlight.remove(transferId) || phase != Phase.SERVING || outcomeQueued.contains(transferId)) {
+            return;
+        }
+        var settlement = ledger.settlement(transferId).orElseThrow();
+        switch (outcome) {
+            case FINISHED -> {
+                outcomeQueued.add(transferId);
+                enqueue(BetRoomCodec.settled(ids.next(), transferId));
+            }
+            case EXPIRED -> {
+                if (settlement.stage() != SettlementStage.POSTING) {
+                    throw new IllegalStateException("unexpected expiry while compensating " + transferId);
+                }
+                outcomeQueued.add(transferId);
+                enqueue(BetRoomCodec.expired(ids.next(), transferId));
+            }
+            case UNKNOWN -> io.later(RETRY_MS, () -> {
+                if (phase == Phase.SERVING) {
+                    issueSettlement(transferId);
+                }
+            });
+            case REJECTED -> answerSettlement(transferId, SettlementStatus.REJECTED);
         }
     }
 
@@ -467,11 +532,22 @@ public final class RoomHost {
                 drainDeferred();
             }
             case BetRoomCodec.HANDOFF_READY -> io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, ledger.encode()));
+            case BetRoomCodec.SETTLEMENT -> issueSettlement(BetRoomCodec.readPayout(rec.payload()).transferId());
+            case BetRoomCodec.BET_EXPIRED -> {
+                UUID transfer = BetRoomCodec.readTransferId(rec.payload());
+                outcomeQueued.remove(transfer);
+                issueSettlement(transfer);
+            }
+            case BetRoomCodec.BET_SETTLED -> {
+                UUID transfer = BetRoomCodec.readTransferId(rec.payload());
+                outcomeQueued.remove(transfer);
+                answerSettlement(transfer, SettlementStatus.FINISHED);
+            }
             default -> throw new IllegalStateException("unknown journal kind " + rec.kind());
         }
     }
 
-    /** Gọi ví cho mọi vé chưa có kết quả: INTENT → hold, EXCLUDING → cancel. Idempotent theo transferId. */
+    /** Gọi lại ví cho ý định, quyết định huỷ hoặc chốt còn dở, dùng cùng mã đã ghi. */
     private void resolvePending() {
         for (Bet b : ledger.unresolved()) {
             if (b.status() == Status.INTENT) {
@@ -480,6 +556,7 @@ public final class RoomHost {
                 issueCancel(b.intent().transferId());
             }
         }
+        ledger.unsettled().forEach(this::issueSettlement);
     }
 
     private void issueHold(UUID transferId) {
@@ -497,6 +574,26 @@ public final class RoomHost {
         }
         ExcludeDecision decision = new ExcludeDecision(transferId, b.intent().userId());
         io.cancel(Journaled.committed(decision, roomId, b.decisionSeq(), b.decisionEpoch()));
+    }
+
+    private void issueSettlement(UUID transferId) {
+        var settlement = ledger.settlement(transferId).orElseThrow();
+        if (settlement.stage() == SettlementStage.FINISHED || outcomeQueued.contains(transferId)
+                || !walletInFlight.add(transferId)) {
+            return;
+        }
+        BetIntent bet = ledger.byTransfer(transferId).orElseThrow().intent();
+        var decision = new SettlementDecision(bet, settlement.payout(),
+                settlement.stage() == SettlementStage.COMPENSATING);
+        io.settle(Journaled.committed(decision, roomId, settlement.seq(), settlement.epoch()));
+    }
+
+    private void answerSettlement(UUID transferId, SettlementStatus status) {
+        var waiting = settlementWaiters.remove(transferId);
+        if (waiting != null) {
+            var reply = new SettlementReply(transferId, status);
+            waiting.replies().forEach(target -> io.reply(target, reply));
+        }
     }
 
     private void drainDeferred() {
@@ -552,6 +649,7 @@ public final class RoomHost {
             e.getValue().forEach(w -> io.reply(w, r));
         }
         waiters.clear();
+        List.copyOf(settlementWaiters.keySet()).forEach(t -> answerSettlement(t, SettlementStatus.MOVED));
         deferred.forEach(d -> io.reply(d.replyTo(), moved(d.cmd())));
         deferred.clear();
         queue.clear();

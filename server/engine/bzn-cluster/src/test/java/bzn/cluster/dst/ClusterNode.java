@@ -237,6 +237,7 @@ final class ClusterNode extends SimNode {
             switch (reply) {
                 case BetReply b -> send(rt.to(), new BetReplyMsg(rt.roomId(), rt.reqId(), b));
                 case RoundReply r -> send(rt.to(), new RoundReplyMsg(rt.roomId(), r));
+                case RoomHost.SettlementReply ignored -> throw new IllegalStateException("settlement outside this scenario");
             }
         }
 

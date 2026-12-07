@@ -5,4 +5,6 @@ dependencies {
     api(project(":server:services:wallet"))
     api(libs.jnats)
     implementation(project(":server:services:gateway"))
+    testImplementation(project(":server:engine:bzn-testkit"))
+    testImplementation(libs.postgresql)
 }
