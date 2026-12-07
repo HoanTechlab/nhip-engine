@@ -8,7 +8,7 @@
 #   ./drills.sh t-s5-3           mất một zone dưới tải: bản sao Q1, bản chính Q1, bản sao Q2, NATS R3
 #   ./drills.sh t-s5-3b | t-s5-3c | nats   chạy riêng một bước của T-S5-3
 #   ./drills.sh t-s5-5           thông lượng và p99 của Wallet Service theo chế độ đồng bộ (async, Q1, Q2) và số client
-#                                (BZN_T55_MODES, BZN_T55_CLIENTS, BZN_T55_SECONDS)
+#                                (BZN_T55_MODES, BZN_T55_CLIENTS, BZN_T55_SECONDS, BZN_T55_RATE)
 #   ./drills.sh lag              độ trễ sao chép hiện tại (pg_stat_replication)
 #   ./drills.sh heal             gỡ mọi lỗi đã cài (nối lại mạng, bỏ đóng băng node, bỏ tc), chờ ô lành
 #
@@ -27,6 +27,8 @@ set -euo pipefail
 D=$(cd "$(dirname "$0")" && pwd)
 CELL="$D/cell.sh"
 NS=bzn
+CLUSTER=${BZN_CELL_CLUSTER:-bzn-cell}
+[[ "$CLUSTER" =~ ^[a-z][a-z0-9-]{0,23}[a-z0-9]$ ]] || { echo "BZN_CELL_CLUSTER: cần tên dài 2–25 ký tự" >&2; exit 2; }
 DB=${BZN_CELL_DB:-wallet-db}
 [[ "$DB" =~ ^[a-z][a-z0-9-]{0,23}[a-z0-9]$ ]] || { echo "BZN_CELL_DB: cần tên Kubernetes dài 2–25 ký tự" >&2; exit 2; }
 SLOW_RATE=${BZN_SLOW_RATE:-2mbit}
@@ -47,7 +49,12 @@ node_of() { k -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName}'; }
 ip_of() { k -n "$NS" get pod "$1" -o jsonpath='{.status.podIP}'; }
 replicas() { k -n "$NS" get pods -l "cnpg.io/cluster=$DB,cnpg.io/instanceRole=replica" -o jsonpath='{.items[*].metadata.name}'; }
 
-kind_nodes() { docker ps -a --filter label=io.x-k8s.kind.cluster=bzn-cell --format '{{.Names}}'; }
+kind_nodes() { docker ps -a --filter "label=io.x-k8s.kind.cluster=$CLUSTER" --format '{{.Names}}'; }
+
+require_kind_node() {
+  [ "$(docker inspect -f '{{index .Config.Labels "io.x-k8s.kind.cluster"}}' "$1" 2>/dev/null)" = "$CLUSTER" ] ||
+    die "node $1 không thuộc cụm $CLUSTER"
+}
 
 ISOLATE_RULES=("INPUT -i eth0 -j DROP" "OUTPUT -o eth0 -j DROP" "FORWARD -i eth0 -j DROP" "FORWARD -o eth0 -j DROP")
 
@@ -68,6 +75,7 @@ unisolate() {
 }
 
 zone_down() { # node
+  require_kind_node "$1"
   log "mất zone: $1 ($FAULT)"
   case "$FAULT" in
     isolate) isolate "$1" ;;
@@ -76,6 +84,7 @@ zone_down() { # node
 }
 
 zone_up() { # node
+  require_kind_node "$1"
   case "$FAULT" in
     isolate) unisolate "$1" ;;
     freeze) docker unpause "$1" >/dev/null 2>&1 || true ;;
@@ -132,6 +141,7 @@ guard_stop() { # in số lần can thiệp
 }
 
 slow() { # node nguồn, IP đích
+  require_kind_node "$1"
   log "làm chậm đường $1 → $2 ($SLOW_DELAY, $SLOW_RATE)"
   docker exec "$1" tc qdisc add dev eth0 root handle 1: prio
   docker exec "$1" tc qdisc add dev eth0 parent 1:3 handle 30: netem delay "$SLOW_DELAY" rate "$SLOW_RATE"
@@ -140,7 +150,7 @@ slow() { # node nguồn, IP đích
 
 unslow_all() {
   local n
-  for n in $(docker ps --filter label=io.x-k8s.kind.cluster=bzn-cell --format '{{.Names}}'); do
+  for n in $(kind_nodes); do
     docker exec "$n" tc qdisc del dev eth0 root 2>/dev/null || true
   done
 }
@@ -211,6 +221,7 @@ r = json.loads(sys.argv[1])
 keys = ("missingAckedTx", "ackStateMismatches", "balanceMismatches", "invariantViolations")
 bad = {k: r.get(k, 0) for k in keys if r.get(k, 0) != 0}
 print(f"  đã báo thành công: {r['ackedTx']} giao dịch; thiếu trên DB chính: {r['missingAckedTx']}; "
+      f"sai trạng thái: {r.get('ackStateMismatches', 0)}; "
       f"số dư lệch: {r['balanceMismatches']}; vi phạm bất biến: {r['invariantViolations']}; "
       f"tài khoản có lệnh chưa rõ: {r['unresolvedAccounts']}")
 print(f"  {r['okPerSec']} thao tác/giây; p50 {r['latencyMs']['p50']} ms, p99 {r['latencyMs']['p99']} ms; "
@@ -236,11 +247,12 @@ start_run() { # tên, giây
   die "job $1 chưa ghi được giao dịch nào trước khi cài lỗi"
 }
 
-t_s5_1() {
+t_s5_1() (
   "$CELL" mode q1 >/dev/null
   set_quorum true
   cmd_heal
-  local p fast slow pnode t0 newp
+  local p fast slow pnode t0 newp pdown=""
+  trap 'if [ -n "$pdown" ]; then zone_up "$pdown"; fi; unslow_all; guard_stop' EXIT
   p=$(primary)
   read -r fast slow <<<"$(replicas)"
   pnode=$(node_of "$p")
@@ -253,18 +265,19 @@ t_s5_1() {
   log "độ trễ sao chép trước sự cố:"
   cmd_lag >&2
   t0=$(now_ms)
+  pdown=$pnode
   zone_down "$pnode"
   newp=$(wait_promotion "$p" 300)
   [ -n "$newp" ] || die "không nâng bản nào trong 300 giây"
   log "nâng $newp sau $(( $(now_ms) - t0 )) ms (mong đợi: bản sao nhanh $fast)"
   r=$(result_of "$name")
   zone_up "$pnode"
-  unslow_all
+  pdown=""
   echo "T-S5-1 ($FAULT): bản chính $p mất; nâng $newp (bản sao chậm: $slow)"
   guard_stop
   check_no_loss "$r" && echo "T-S5-1 ($FAULT): ĐẠT" || { echo "T-S5-1 ($FAULT): KHÔNG ĐẠT"; return 1; }
   [ "$newp" = "$fast" ] || echo "  lưu ý: bản được nâng không phải bản sao nhanh"
-}
+)
 
 t_s5_2() ( # quorum: true (nghiệm thu) | false (đối chứng)
   local quorum=$1 name p fast slow pnode fnode t0 newp r early="" pdown="" fdown=""
