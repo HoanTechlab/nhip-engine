@@ -128,9 +128,10 @@ final class RoundFixture implements AutoCloseable {
         try (var c = walletDs.getConnection(); var read = c.prepareStatement(
                 "SELECT count(*), coalesce(sum(amount), 0), coalesce(json_agg(tx_id ORDER BY tx_id), '[]') "
                         + "FROM tx_registry WHERE kind = 1 AND state = ? "
-                        + "AND debit_account = ?")) {
+                        + "AND debit_account IN (?, ?)")) {
             read.setInt(1, TxState.PENDING.code());
             read.setObject(2, AccountIds.player(PLAYER, VIN));
+            read.setObject(3, AccountIds.player(PLAYER, XU));
             try (var rs = read.executeQuery()) {
                 rs.next();
                 var head = journal.head(room).orElseThrow();

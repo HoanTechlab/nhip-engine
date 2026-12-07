@@ -1,0 +1,217 @@
+package bzn.identity;
+
+import bzn.core.time.Clock;
+import com.nimbusds.jose.util.JSONObjectUtils;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/** API cùng origin, chỉ nghe loopback. Proxy TLS phục vụ HTTPS cùng ứng dụng web. */
+public final class IdentityHttpServer implements AutoCloseable {
+
+    static final String REFRESH_COOKIE = "bzn_refresh";
+    private static final int MAX_REQUEST_BYTES = 16 * 1024;
+    private static final String PREFIX = "/identity";
+    private static final System.Logger LOG = System.getLogger(IdentityHttpServer.class.getName());
+
+    private final IdentityService identity;
+    private final Clock clock;
+    private final String allowedOrigin;
+    private final boolean secureCookie;
+    private final HttpServer server;
+    private final ThreadPoolExecutor executor;
+
+    public IdentityHttpServer(IdentityService identity, Clock clock, int port, String allowedOrigin, boolean secureCookie)
+            throws IOException {
+        validateOrigin(allowedOrigin, secureCookie);
+        this.identity = identity;
+        this.clock = clock;
+        this.allowedOrigin = allowedOrigin;
+        this.secureCookie = secureCookie;
+        this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 64);
+        this.executor = new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32),
+                Thread.ofPlatform().name("identity-http-", 0).factory());
+        server.createContext(PREFIX, this::handle);
+        server.setExecutor(executor);
+        server.start();
+    }
+
+    private static void validateOrigin(String value, boolean secureCookie) {
+        URI origin = URI.create(value);
+        if (!value.equals(origin.getScheme() + "://" + origin.getRawAuthority()) || origin.getHost() == null
+                || origin.getUserInfo() != null) {
+            throw new IllegalArgumentException("Origin chỉ gồm scheme, host và port");
+        }
+        if (!"https".equals(origin.getScheme()) && (secureCookie || !"http".equals(origin.getScheme())
+                || !List.of("127.0.0.1", "localhost", "[::1]").contains(origin.getHost()))) {
+            throw new IllegalArgumentException("Origin HTTP chỉ dùng được ở loopback với cookie thử nghiệm");
+        }
+    }
+
+    public int port() {
+        return server.getAddress().getPort();
+    }
+
+    private void handle(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            try {
+                route(exchange);
+            } catch (IdentityService.Rejected e) {
+                int status = switch (e.reason()) {
+                    case INVALID_INPUT -> 400;
+                    case INVALID_CREDENTIALS, INVALID_OTP, INVALID_REFRESH -> 401;
+                    case ACCOUNT_EXISTS -> 409;
+                    case OTP_THROTTLED -> 429;
+                };
+                if (e.reason() == IdentityService.Error.INVALID_REFRESH) {
+                    setCookie(exchange, "", 0);
+                }
+                if (e.reason() == IdentityService.Error.OTP_THROTTLED) {
+                    exchange.getResponseHeaders().set("Retry-After", Long.toString(IdentityService.OTP_COOLDOWN / 1000));
+                }
+                json(exchange, status, Map.of("error", e.reason().name()));
+            } catch (ParseException | IllegalArgumentException e) {
+                json(exchange, 400, Map.of("error", "INVALID_INPUT"));
+            } catch (IllegalStateException e) {
+                // Không đưa tham số truy vấn, khoá, cookie hoặc thông tin DB vào log.
+                LOG.log(System.Logger.Level.WARNING, "Yêu cầu Identity gặp lỗi nội bộ");
+                json(exchange, 503, Map.of("error", "UNAVAILABLE"));
+            }
+        }
+    }
+
+    private void route(HttpExchange exchange) throws IOException, ParseException {
+        URI uri = exchange.getRequestURI();
+        String path = uri.getRawPath();
+        if (uri.getRawQuery() != null) {
+            json(exchange, 400, Map.of("error", "INVALID_INPUT"));
+            return;
+        }
+        switch (path) {
+            case PREFIX + "/health" -> {
+                if (allowMethod(exchange, "GET")) {
+                    boolean ready = identity.ready();
+                    json(exchange, ready ? 200 : 503, Map.of("ready", ready));
+                }
+            }
+            case PREFIX + "/jwks" -> {
+                if (allowMethod(exchange, "GET")) {
+                    json(exchange, 200, identity.publicKeys().toJSONObject());
+                }
+            }
+            case PREFIX + "/register", PREFIX + "/login", PREFIX + "/verify", PREFIX + "/refresh", PREFIX + "/logout" ->
+                    authenticate(exchange, path);
+            default -> json(exchange, 404, Map.of("error", "NOT_FOUND"));
+        }
+    }
+
+    private void authenticate(HttpExchange exchange, String path) throws IOException, ParseException {
+        if (!allowMethod(exchange, "POST")) {
+            return;
+        }
+        List<String> origins = exchange.getRequestHeaders().get("Origin");
+        if ((origins != null && !origins.equals(List.of(allowedOrigin)))
+                || "cross-site".equals(exchange.getRequestHeaders().getFirst("Sec-Fetch-Site"))) {
+            json(exchange, 403, Map.of("error", "ORIGIN_DENIED"));
+            return;
+        }
+        String type = exchange.getRequestHeaders().getFirst("Content-Type");
+        if (type == null || !"application/json".equalsIgnoreCase(type.split(";", 2)[0].strip())) {
+            json(exchange, 415, Map.of("error", "JSON_REQUIRED"));
+            return;
+        }
+        byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES + 1);
+        if (bytes.length > MAX_REQUEST_BYTES) {
+            json(exchange, 413, Map.of("error", "REQUEST_TOO_LARGE"));
+            return;
+        }
+        Map<String, Object> data = JSONObjectUtils.parse(new String(bytes, StandardCharsets.UTF_8));
+        switch (path) {
+            case PREFIX + "/register" -> challenge(exchange,
+                    identity.register(string(data, "username"), string(data, "password")));
+            case PREFIX + "/login" -> challenge(exchange,
+                    identity.login(string(data, "username"), string(data, "password")));
+            case PREFIX + "/verify" -> grant(exchange,
+                    identity.verify(UUID.fromString(string(data, "challengeId")), string(data, "code")));
+            case PREFIX + "/refresh" -> grant(exchange, identity.refresh(refreshCookie(exchange)));
+            case PREFIX + "/logout" -> {
+                identity.logout(refreshCookie(exchange));
+                setCookie(exchange, "", 0);
+                exchange.sendResponseHeaders(204, -1);
+            }
+            default -> throw new IllegalStateException("Đường dẫn Identity chưa được nối");
+        }
+    }
+
+    private static String string(Map<String, Object> body, String name) {
+        if (body.get(name) instanceof String value) {
+            return value;
+        }
+        throw new IllegalArgumentException("Thiếu trường " + name);
+    }
+
+    private static String refreshCookie(HttpExchange exchange) {
+        String token = null;
+        for (String header : exchange.getRequestHeaders().getOrDefault("Cookie", List.of())) {
+            for (String cookie : header.split(";")) {
+                String field = cookie.strip();
+                if (field.startsWith(REFRESH_COOKIE + "=")) {
+                    if (token != null) {
+                        throw new IllegalArgumentException("Nhiều cookie phiên");
+                    }
+                    token = field.substring(REFRESH_COOKIE.length() + 1);
+                }
+            }
+        }
+        return token;
+    }
+
+    private static void challenge(HttpExchange exchange, IdentityService.Attempt attempt) throws IOException {
+        json(exchange, 202, Map.of("challengeId", attempt.challengeId().toString(), "expiresIn", attempt.expiresInSeconds()));
+    }
+
+    private void grant(HttpExchange exchange, IdentityService.Grant grant) throws IOException {
+        setCookie(exchange, grant.refreshToken(), Math.max(0, (grant.refreshExpiresAtMs() - clock.millis()) / 1000));
+        json(exchange, 200, Map.of("accessToken", grant.accessToken(), "accessExpiresAtMs", grant.accessExpiresAtMs()));
+    }
+
+    private void setCookie(HttpExchange exchange, String value, long ageSeconds) {
+        exchange.getResponseHeaders().set("Set-Cookie", REFRESH_COOKIE + "=" + value + "; Path=" + PREFIX
+                + "; Max-Age=" + ageSeconds + "; HttpOnly; SameSite=Strict" + (secureCookie ? "; Secure" : ""));
+    }
+
+    private static boolean allowMethod(HttpExchange exchange, String method) throws IOException {
+        if (method.equals(exchange.getRequestMethod().toUpperCase(Locale.ROOT))) {
+            return true;
+        }
+        exchange.getResponseHeaders().set("Allow", method);
+        json(exchange, 405, Map.of("error", "METHOD_NOT_ALLOWED"));
+        return false;
+    }
+
+    private static void json(HttpExchange exchange, int status, Map<String, Object> data) throws IOException {
+        byte[] bytes = JSONObjectUtils.toJSONString(data).getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+    }
+
+    @Override
+    public void close() {
+        server.stop(1);
+        executor.shutdownNow();
+    }
+}

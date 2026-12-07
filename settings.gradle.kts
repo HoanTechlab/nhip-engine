@@ -20,6 +20,7 @@ include(
     ":server:engine:bzn-runtime",
     ":server:services:wallet",
     ":server:services:gateway",
+    ":server:services:identity",
     ":server:services:cell",
     ":server:services:wallet-tb",
     ":server:architecture-tests",

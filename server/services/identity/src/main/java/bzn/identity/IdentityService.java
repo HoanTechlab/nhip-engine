@@ -1,0 +1,245 @@
+package bzn.identity;
+
+import bzn.core.time.Clock;
+import com.nimbusds.jose.jwk.JWKSet;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import javax.sql.DataSource;
+
+/** Định danh với OTP thử nghiệm, phiên lưu trong PostgreSQL và JWT kiểm tại gateway. */
+public final class IdentityService {
+
+    public static final String ISSUER = "bzn-auth";
+    public static final String AUDIENCE = "bzn-gateway";
+    static final long ACCESS_TTL = Duration.ofMinutes(5).toMillis();
+    static final long OTP_TTL = Duration.ofMinutes(5).toMillis();
+    static final long SESSION_TTL = Duration.ofDays(7).toMillis();
+    static final long OTP_COOLDOWN = Duration.ofSeconds(30).toMillis();
+
+    private static final Pattern USERNAME = Pattern.compile("[a-z0-9][a-z0-9._-]{2,31}");
+    private static final Pattern OTP = Pattern.compile("[0-9]{6}");
+    private static final Pattern REFRESH = Pattern.compile("[a-zA-Z0-9_-]{43}");
+
+    @FunctionalInterface
+    public interface OtpSink {
+        void send(String username, UUID challengeId, String code);
+    }
+
+    public enum Error {
+        INVALID_INPUT, INVALID_CREDENTIALS, ACCOUNT_EXISTS, OTP_THROTTLED, INVALID_OTP, INVALID_REFRESH
+    }
+
+    public static final class Rejected extends RuntimeException {
+        private final Error reason;
+
+        private Rejected(Error reason) {
+            super(reason.name());
+            this.reason = reason;
+        }
+
+        public Error reason() {
+            return reason;
+        }
+    }
+
+    public record Attempt(UUID challengeId, long expiresInSeconds) { }
+
+    // toString rút gọn để token không lọt vào log khi chẩn đoán.
+    public record Grant(String accessToken, long accessExpiresAtMs, String refreshToken, long refreshExpiresAtMs) {
+        @Override
+        public String toString() {
+            return "Grant[accessExpiresAtMs=" + accessExpiresAtMs + ", refreshExpiresAtMs=" + refreshExpiresAtMs + "]";
+        }
+    }
+
+    private record Challenge(UUID id, String code) {
+        @Override
+        public String toString() {
+            return "Challenge[id=" + id + "]";
+        }
+    }
+
+    private final IdentityStore store;
+    private final Clock clock;
+    private final OtpSink otpSink;
+    private final SecretKeySpec otpKey;
+    private final SecureRandom random = new SecureRandom();
+    private final PasswordHashes passwords = new PasswordHashes(random);
+    private final String unknownUserHash = passwords.hash(UUID.randomUUID().toString());
+    private final IdentityTokens tokens;
+
+    public IdentityService(DataSource source, Clock clock, OtpSink otpSink, byte[] otpSecret, JWKSet keys,
+                           String activeKid, String issuer, String audience) {
+        if (otpSecret.length < 32) {
+            throw new IllegalArgumentException("Khoá HMAC của OTP phải dài ít nhất 32 byte");
+        }
+        this.clock = Objects.requireNonNull(clock);
+        this.otpSink = Objects.requireNonNull(otpSink);
+        this.otpKey = new SecretKeySpec(otpSecret, "HmacSHA256");
+        this.tokens = new IdentityTokens(keys, activeKid, issuer, audience);
+        this.store = new IdentityStore(source);
+        store.migrate();
+    }
+
+    public JWKSet publicKeys() {
+        return tokens.publicKeys();
+    }
+
+    boolean ready() {
+        return store.ready();
+    }
+
+    public Attempt register(String username, String password) {
+        String normalized = normalizedUsername(username, password);
+        String hash = passwords.hash(password);
+        Challenge challenge = store.inTransaction(conn -> {
+            long userId = store.insertAccount(conn, normalized, hash);
+            if (userId == 0) {
+                throw new Rejected(Error.ACCOUNT_EXISTS);
+            }
+            return issue(conn, userId);
+        });
+        return deliver(normalized, challenge);
+    }
+
+    public Attempt login(String username, String password) {
+        String normalized = normalizedUsername(username, password);
+        var account = store.inTransaction(conn -> store.findAccount(conn, normalized));
+        String hash = account == null ? unknownUserHash : account.passwordHash();
+        if (!passwords.matches(password, hash) || account == null) {
+            throw new Rejected(Error.INVALID_CREDENTIALS);
+        }
+        return deliver(normalized, store.inTransaction(conn -> issue(conn, account.userId())));
+    }
+
+    private Challenge issue(Connection conn, long userId) throws SQLException {
+        long now = clock.millis();
+        UUID id = UUID.randomUUID();
+        String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
+        if (!store.issueChallenge(conn, id, userId, otpDigest(id, code), now, now + OTP_TTL, OTP_COOLDOWN)) {
+            throw new Rejected(Error.OTP_THROTTLED);
+        }
+        return new Challenge(id, code);
+    }
+
+    private Attempt deliver(String username, Challenge challenge) {
+        otpSink.send(username, challenge.id(), challenge.code());
+        return new Attempt(challenge.id(), OTP_TTL / 1000);
+    }
+
+    public Grant verify(UUID challengeId, String code) {
+        if (challengeId == null || code == null || !OTP.matcher(code).matches()) {
+            throw new Rejected(Error.INVALID_INPUT);
+        }
+        Grant result = store.inTransaction(conn -> {
+            var challenge = store.lockChallenge(conn, challengeId);
+            long now = clock.millis();
+            if (challenge == null || challenge.expiresMs() <= now || challenge.attemptsLeft() == 0) {
+                return null;
+            }
+            if (!MessageDigest.isEqual(challenge.otpDigest(), otpDigest(challengeId, code))) {
+                store.setAttempts(conn, challengeId, challenge.attemptsLeft() - 1);
+                return null;
+            }
+            store.setAttempts(conn, challengeId, 0);
+            var session = new IdentityStore.Session(UUID.randomUUID(), challenge.userId(), now + SESSION_TTL, false);
+            store.insertSession(conn, session.sessionId(), session.userId(), session.expiresMs());
+            return grant(conn, session, now);
+        });
+        if (result == null) {
+            throw new Rejected(Error.INVALID_OTP);
+        }
+        return result;
+    }
+
+    public Grant refresh(String refreshToken) {
+        if (refreshToken == null || !REFRESH.matcher(refreshToken).matches()) {
+            throw new Rejected(Error.INVALID_REFRESH);
+        }
+        byte[] digest = tokenDigest(refreshToken);
+        Grant result = store.inTransaction(conn -> {
+            var session = store.lockSessionByToken(conn, digest);
+            long now = clock.millis();
+            if (session == null || session.revoked() || session.expiresMs() <= now) {
+                return null;
+            }
+            if (!store.spendRefresh(conn, digest)) {
+                store.revoke(conn, session.sessionId());
+                return null;
+            }
+            return grant(conn, session, now);
+        });
+        if (result == null) {
+            throw new Rejected(Error.INVALID_REFRESH);
+        }
+        return result;
+    }
+
+    public void logout(String refreshToken) {
+        if (refreshToken != null && REFRESH.matcher(refreshToken).matches()) {
+            store.inTransaction(conn -> {
+                var session = store.lockSessionByToken(conn, tokenDigest(refreshToken));
+                if (session != null && !session.revoked()) {
+                    store.revoke(conn, session.sessionId());
+                }
+                return null;
+            });
+        }
+    }
+
+    int purgeExpired() {
+        return store.inTransaction(conn -> store.purgeExpired(conn, clock.millis()));
+    }
+
+    private Grant grant(Connection conn, IdentityStore.Session session, long now) throws SQLException {
+        byte[] secret = new byte[32];
+        random.nextBytes(secret);
+        String refresh = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+        long accessExpiry = Math.min(now + ACCESS_TTL, session.expiresMs()) / 1000 * 1000;
+        String jwt = tokens.sign(session.userId(), session.sessionId(), now, accessExpiry);
+        store.insertRefresh(conn, session.sessionId(), tokenDigest(refresh));
+        return new Grant(jwt, accessExpiry, refresh, session.expiresMs());
+    }
+
+    private String normalizedUsername(String username, String password) {
+        if (username == null || password == null || password.length() < 12 || password.length() > 256
+                || username.length() > 32) {
+            throw new Rejected(Error.INVALID_INPUT);
+        }
+        String normalized = username.toLowerCase(Locale.ROOT);
+        if (!USERNAME.matcher(normalized).matches()) {
+            throw new Rejected(Error.INVALID_INPUT);
+        }
+        return normalized;
+    }
+
+    private byte[] otpDigest(UUID id, String code) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(otpKey);
+            return mac.doFinal((id + ":" + code).getBytes(StandardCharsets.US_ASCII));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static byte[] tokenDigest(String token) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

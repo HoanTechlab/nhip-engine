@@ -15,10 +15,12 @@ Engine game nhiều cụm và thư viện client mới. Thiết kế: kế hoạ
 | `server/engine/bzn-testkit` | Khung DST (mô phỏng tất định) và container test chỉ bind loopback |
 | `server/engine/bzn-journal` | Schema `room_head`/`room_journal`, rào ghi, phân vùng theo ngày |
 | `server/services/wallet` | Schema ví: sổ cái kép, sổ chống trùng phân vùng theo UUIDv7, `partition_head` |
+| `server/services/identity` | Đăng ký, đăng nhập OTP thử, JWT và phiên web trên PostgreSQL |
 | `server/services/cell` | Nối gateway, phòng cược mẫu và ví trong một ô. Phát số dư qua JetStream |
 | `server/architecture-tests` | Quy tắc ArchUnit |
 | `client/packages/protocol` | `@bzn/protocol`: mã TypeScript sinh bằng protobuf-es |
 | `deploy/dev` | Môi trường dev (PostgreSQL 18.7, NATS 2.15.3, Valkey 9.2.1), mặc định không mở port |
+| `deploy/identity-local` | Identity thử nghiệm với PostgreSQL và hộp thư OTP riêng trên loopback |
 | `tools/bench/wallet-db` | Bộ đo giao dịch ví trên PostgreSQL/MySQL |
 | `docs/agile` | ADR, backlog, báo cáo sprint |
 
@@ -42,4 +44,7 @@ corepack pnpm proto:breaking             # buf breaking so với nhánh trunk (B
 corepack pnpm --filter @bzn/net test:integration round-slice  # phòng và ví PostgreSQL thật, Docker cục bộ
 deploy/dev/dev.sh up                     # môi trường dev, không mở port
 deploy/dev/dev.sh up --loopback          # mở port trên 127.0.0.1 (15432, 14222, 16379)
+deploy/identity-local/identity.sh up    # Identity thử trên loopback (18081, PostgreSQL 15436)
 ```
+
+Luồng đăng nhập, đổi khoá, phục hồi phòng và phép đo cập nhật số dư có hướng dẫn chạy lại trong [biên bản P1.1–P1.2](docs/agile/sprints/P1.1-IDENTITY-ROOM.md).

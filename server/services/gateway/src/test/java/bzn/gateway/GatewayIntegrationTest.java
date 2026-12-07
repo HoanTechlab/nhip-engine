@@ -7,6 +7,8 @@ import bzn.gateway.support.FakeRoom;
 import bzn.gateway.support.FakeWallet;
 import bzn.gateway.support.TestClient;
 import bzn.gateway.support.TestKeys;
+import bzn.identity.IdentityHttpServer;
+import bzn.identity.IdentityService;
 import bzn.protocol.client.v1alpha1.AuthResponse;
 import bzn.protocol.client.v1alpha1.BalanceEvent;
 import bzn.protocol.client.v1alpha1.BalancesGetRequest;
@@ -20,16 +22,33 @@ import bzn.protocol.client.v1alpha1.WalletOp;
 import bzn.protocol.common.v1alpha1.ErrorCode;
 import bzn.testkit.containers.BznContainers;
 import com.google.protobuf.ByteString;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+import com.nimbusds.jose.util.JSONObjectUtils;
 import io.nats.client.Connection;
 import io.nats.client.Nats;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.postgresql.ds.PGSimpleDataSource;
 import org.testcontainers.containers.GenericContainer;
 
 /**
@@ -131,6 +150,118 @@ class GatewayIntegrationTest {
             b.bindHost = "0.0.0.0";
             b.build();
         });
+    }
+
+    @Test
+    void identityHttpKeyRotationAndDrainKeepPlayerInRooms(@TempDir Path dir) throws Exception {
+        try (var pg = BznContainers.postgres(); var http = HttpClient.newHttpClient()) {
+            pg.start();
+            var ds = new PGSimpleDataSource();
+            ds.setURL(pg.getJdbcUrl());
+            ds.setUser(pg.getUsername());
+            ds.setPassword(pg.getPassword());
+            var otp = new ConcurrentHashMap<UUID, String>();
+            byte[] otpKey = new byte[32];
+            new SecureRandom().nextBytes(otpKey);
+            var k1 = new ECKeyGenerator(Curve.P_256).keyID("identity-1").generate();
+            var k2 = new ECKeyGenerator(Curve.P_256).keyID("identity-2").generate();
+            Clock clock = Clock.system();
+            var first = new IdentityService(ds, clock, (user, id, code) -> otp.put(id, code),
+                    otpKey, new JWKSet(k1), k1.getKeyID(), TestKeys.ISSUER, TestKeys.AUDIENCE);
+            var rotated = new IdentityService(ds, clock, (user, id, code) -> otp.put(id, code),
+                    otpKey, new JWKSet(List.of(k1.toPublicJWK(), k2)), k2.getKeyID(), TestKeys.ISSUER, TestKeys.AUDIENCE);
+            try (var oldHttp = new IdentityHttpServer(first, clock, 0, "https://example.test", true);
+                 var newHttp = new IdentityHttpServer(rotated, clock, 0, "https://example.test", true)) {
+                var publicKeys = getIdentity(http, oldHttp.port(), "/jwks");
+                assertThat(getIdentity(http, oldHttp.port(), "/health").statusCode()).isEqualTo(200);
+                assertThat(JWKSet.parse(publicKeys.body()).getKeyByKeyId(k1.getKeyID()).isPrivate()).isFalse();
+                var signedUp = postIdentity(http, oldHttp.port(), "/register",
+                        Map.of("username", "player-one", "password", "local-test-identity-password"), null, "https://example.test");
+                assertThat(signedUp.statusCode()).isEqualTo(202);
+                String challenge = (String) JSONObjectUtils.parse(signedUp.body()).get("challengeId");
+                var verified = postIdentity(http, oldHttp.port(), "/verify",
+                        Map.of("challengeId", challenge, "code", otp.get(UUID.fromString(challenge))), null, "https://example.test");
+                assertThat(verified.statusCode()).isEqualTo(200);
+                assertThat(verified.headers().firstValue("Set-Cookie").orElseThrow())
+                        .contains("HttpOnly", "Secure", "SameSite=Strict", "Path=/identity");
+                assertThat(JSONObjectUtils.parse(verified.body())).containsOnlyKeys("accessToken", "accessExpiresAtMs");
+                String token = (String) JSONObjectUtils.parse(verified.body()).get("accessToken");
+                String cookie = cookieFrom(verified);
+                assertThat(postIdentity(http, oldHttp.port(), "/refresh", Map.of(), cookie, "https://other.test").statusCode())
+                        .isEqualTo(403);
+
+                Path file = dir.resolve("jwks.json");
+                Files.writeString(file, publicKeys.body());
+                var keysA = new JwksFile(file);
+                var keysB = new JwksFile(file);
+                Gateway g1 = identityGateway(keysA.initial());
+                Gateway g2 = identityGateway(keysB.initial());
+                TestClient c1 = client(g1);
+                long player = c1.login(token).getUserId();
+                long one = newId();
+                long two = newId();
+                assertThat(join(c1, one).hasError()).isFalse();
+                assertThat(join(c1, two).hasError()).isFalse();
+                Files.writeString(file, "{\"keys\":[]}");
+                keysA.reload(g1);
+                assertThat(c1.auth(token).getUserId()).isEqualTo(player);
+
+                Files.writeString(file, getIdentity(http, newHttp.port(), "/jwks").body());
+                keysA.reload(g1);
+                keysB.reload(g2);
+                var refreshed = postIdentity(http, newHttp.port(), "/refresh", Map.of(), cookie, "https://example.test");
+                assertThat(refreshed.statusCode()).isEqualTo(200);
+                String next = (String) JSONObjectUtils.parse(refreshed.body()).get("accessToken");
+                assertThat(c1.auth(next).getUserId()).isEqualTo(player);
+                g1.drain();
+                assertThat(c1.nextEvent(2000).getOp()).isEqualTo(SystemOp.SYSTEM_OP_SERVER_DRAINING_VALUE);
+                assertThat(c1.awaitClosed(3000)).isEqualTo(1001);
+                TestClient c2 = client(g2);
+                assertThat(c2.login(next).getUserId()).isEqualTo(player);
+                for (long room : List.of(one, two)) {
+                    assertThat(join(c2, room).hasError()).isFalse();
+                    assertThat(c2.call(SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE, room, ByteString.EMPTY).hasError()).isFalse();
+                }
+                assertThat(postIdentity(http, newHttp.port(), "/logout", Map.of(), cookieFrom(refreshed), "https://example.test")
+                        .statusCode()).isEqualTo(204);
+                assertThat(postIdentity(http, newHttp.port(), "/refresh", Map.of(), cookieFrom(refreshed), "https://example.test")
+                        .statusCode()).isEqualTo(401);
+            }
+        }
+    }
+
+    private Gateway identityGateway(JWKSet jwks) throws Exception {
+        GatewayConfig.Builder builder = GatewayConfig.builder(natsUrl, jwks);
+        builder.port = 0;
+        builder.ioThreads = 2;
+        builder.gatewayId = "identity-" + newId();
+        Gateway gateway = Gateway.start(builder.build(), Clock.system());
+        gateways.add(gateway);
+        return gateway;
+    }
+
+    private static HttpResponse<String> getIdentity(HttpClient client, int port, String path) throws Exception {
+        return client.send(HttpRequest.newBuilder(identityUri(port, path)).timeout(Duration.ofSeconds(5)).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<String> postIdentity(HttpClient client, int port, String path, Map<String, Object> body,
+                                                     String cookie, String origin) throws Exception {
+        var request = HttpRequest.newBuilder(identityUri(port, path)).timeout(Duration.ofSeconds(5))
+                .header("Origin", origin).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSONObjectUtils.toJSONString(body)));
+        if (cookie != null) {
+            request.header("Cookie", cookie);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static URI identityUri(int port, String path) {
+        return URI.create("http://127.0.0.1:" + port + "/identity" + path);
+    }
+
+    private static String cookieFrom(HttpResponse<String> response) {
+        return response.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
     }
 
     @Test

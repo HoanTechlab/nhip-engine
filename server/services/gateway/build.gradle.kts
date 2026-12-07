@@ -1,4 +1,12 @@
-plugins { id("bzn.java-conventions") }
+plugins {
+    id("bzn.java-conventions")
+    application
+}
+
+application {
+    mainClass = "bzn.gateway.GatewayMain"
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
+}
 
 dependencies {
     api(project(":server:engine:bzn-protocol"))
@@ -19,6 +27,7 @@ dependencies {
 
     testImplementation(project(":server:engine:bzn-testkit"))
     testImplementation(project(":server:services:cell"))
+    testImplementation(project(":server:services:identity"))
     // T-S1-7: chỉ nối phòng và ví thật trong bài kiểm thử giao tiếp xuyên suốt.
     testImplementation(project(":server:engine:bzn-runtime"))
     testImplementation(project(":server:services:wallet"))
