@@ -1,4 +1,4 @@
-# Giao thức client ↔ gateway và các kiểu dùng chung. `buf lint` và `buf breaking` chạy trong CI (ADR-0003).
+# Giao thức client ↔ gateway, RPC nội bộ và các kiểu dùng chung. CI kiểm bằng Buf (ADR-0003).
 version: v2
 modules:
   - path: proto

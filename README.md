@@ -3,7 +3,7 @@
 Engine game nhiều cụm và thư viện client mới. Thiết kế: kế hoạch bản 2.1
 (`docs/project/GAME_ENGINE_PLAN_V2_2026-11-29.md` trong repo `game-vin-full`) và
 [ADR](docs/agile/architecture/decisions/README.md). Tiến độ: [backlog](docs/agile/tasks/backlog.md),
-[sprint](docs/agile/sprints/).
+[sprint](docs/agile/sprints/), [kế hoạch nhiều tiến trình và nhiều cụm](docs/agile/architecture/MULTI-INSTANCE-MULTI-CLUSTER.md).
 
 ## Cấu trúc
 
@@ -16,7 +16,7 @@ Engine game nhiều cụm và thư viện client mới. Thiết kế: kế hoạ
 | `server/engine/bzn-journal` | Schema `room_head`/`room_journal`, rào ghi, phân vùng theo ngày |
 | `server/services/wallet` | Schema ví: sổ cái kép, sổ chống trùng phân vùng theo UUIDv7, `partition_head` |
 | `server/services/identity` | Đăng ký, đăng nhập OTP thử, JWT và phiên web trên PostgreSQL |
-| `server/services/cell` | Nối gateway, phòng cược mẫu và ví trong một ô. Phát số dư qua JetStream |
+| `server/services/cell` | Nối gateway và phòng cược mẫu. Tiến trình ví độc lập nhận RPC qua NATS, phát số dư qua JetStream |
 | `server/architecture-tests` | Quy tắc ArchUnit |
 | `client/packages/protocol` | `@bzn/protocol`: mã TypeScript sinh bằng protobuf-es |
 | `deploy/dev` | Môi trường dev (PostgreSQL 18.7, NATS 2.15.3, Valkey 9.2.1), mặc định không mở port |
@@ -48,3 +48,4 @@ deploy/identity-local/identity.sh up    # Identity thử trên loopback (18081, 
 ```
 
 Luồng đăng nhập, đổi khoá, phục hồi phòng và phép đo cập nhật số dư có hướng dẫn chạy lại trong [biên bản P1.1–P1.2](docs/agile/sprints/P1.1-IDENTITY-ROOM.md).
+Để chạy hai tiến trình ví và kiểm chuyển quyền cùng mã giao dịch, xem [biên bản P1.2](docs/agile/sprints/P1.2-WALLET-PROCESS.md).

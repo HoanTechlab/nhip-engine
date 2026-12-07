@@ -3,6 +3,9 @@ package bzn.gateway.dev;
 import bzn.cell.RoundRoomRoutes;
 import bzn.cell.RoundWallet;
 import bzn.cell.WalletBalanceRoutes;
+import bzn.cell.WalletCommandClient;
+import bzn.cell.WalletCommandRoutes;
+import bzn.cell.WalletOwnerRoutes;
 import bzn.cluster.node.NodeAgent;
 import bzn.cluster.node.Rendezvous;
 import bzn.cluster.room.BetIntent;
@@ -42,6 +45,7 @@ final class RoundFixture implements AutoCloseable {
     private static final String A = "round-a";
     private static final String B = "round-b";
     private static final String BALANCES = "ROUND_BALANCES";
+    private static final String WALLET_NODE = "round-wallet";
     private static final long GAME = 1;
     private static final long PLAYER = 21;
     private static final int VIN = 1;
@@ -61,6 +65,8 @@ final class RoundFixture implements AutoCloseable {
     private RuntimeNode b;
     private RoundRoomRoutes roomRoutes;
     private WalletBalanceRoutes balanceRoutes;
+    private WalletCommandRoutes walletCommands;
+    private WalletOwnerRoutes walletDirectory;
 
     void start(Connection nats) throws Exception {
         pg.start();
@@ -77,12 +83,16 @@ final class RoundFixture implements AutoCloseable {
 
         nats.jetStreamManagement().addStream(StreamConfiguration.builder().name(BALANCES)
                 .subjects("user.*.out").storageType(StorageType.File).maxAge(Duration.ofMinutes(10)).build());
-        var walletConfig = PgWalletService.Config.defaults("round-wallet").withLanes(1)
-                .withPartitions(AccountIds.partition(PLAYER));
+        int partition = AccountIds.partition(PLAYER);
+        var walletConfig = PgWalletService.Config.defaults(WALLET_NODE).withLanes(1)
+                .withPartitions(partition);
         wallet = new PgWalletService(walletDs, walletConfig, clock,
                 WalletBalanceRoutes.publisher(nats.jetStream(), BALANCES));
         wallet.start();
-        var walletPort = new RoundWallet(wallet, GAME,
+        walletCommands = new WalletCommandRoutes(nats, "local", WALLET_NODE, wallet);
+        walletDirectory = new WalletOwnerRoutes(nats, "local", walletDs);
+        var walletClient = new WalletCommandClient(nats, "local", Duration.ofSeconds(3));
+        var walletPort = new RoundWallet(walletClient, GAME,
                 bet -> Uuid7.timestampMillis(bet.transferId()) + Duration.ofDays(1).toMillis());
         a = node(A, pauseHoldResult(walletPort));
         b = node(B, walletPort);
@@ -232,6 +242,7 @@ final class RoundFixture implements AutoCloseable {
         releaseHold();
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
         try (var db = pg; var service = wallet; var nodeA = a; var nodeB = b;
+             var commands = walletCommands; var directory = walletDirectory;
              var rooms = roomRoutes; var balances = balanceRoutes) {
             // Các tài nguyên tự đóng ở cuối khối.
         }

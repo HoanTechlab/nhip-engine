@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package bzn.internal.wallet.v1alpha1;
+
+option java_multiple_files = true;
+option java_outer_classname = "WalletCommandProto";
+option java_package = "bzn.protocol.internal.wallet.v1alpha1";
+
+// RPC nội bộ của ví. Mã UUIDv7 và nội dung nghiệp vụ được giữ nguyên khi gửi lại.
+message WalletCommandRequest {
+  string tx_id = 1;
+  int64 user_id = 2;
+  oneof command {
+    HoldCommand hold = 3;
+    SettleCommand settle = 4;
+    CancelCommand cancel = 5;
+    CreditCommand credit = 6;
+    SpinCommand spin = 7;
+  }
+}
+
+message HoldCommand {
+  int32 currency = 1;
+  int64 game_id = 2;
+  int64 amount = 3;
+  int64 expires_at_ms = 4;
+}
+
+message SettleCommand {
+  int64 payout = 1;
+}
+
+message CancelCommand {}
+
+message CreditCommand {
+  int32 currency = 1;
+  string from_account = 2;
+  int64 amount = 3;
+}
+
+message SpinCommand {
+  optional string action_id = 1;
+  int32 currency = 2;
+  int64 game_id = 3;
+  int64 pot_id = 4;
+  int64 bet = 5;
+  int64 win = 6;
+  int64 contribution = 7;
+}
+
+enum WalletCommandStatus {
+  WALLET_COMMAND_STATUS_UNSPECIFIED = 0;
+  WALLET_COMMAND_STATUS_OK = 1;
+  WALLET_COMMAND_STATUS_DUPLICATE = 2;
+  WALLET_COMMAND_STATUS_INSUFFICIENT_FUNDS = 3;
+  WALLET_COMMAND_STATUS_MISMATCH = 4;
+  WALLET_COMMAND_STATUS_NOT_FOUND = 5;
+  WALLET_COMMAND_STATUS_ALREADY_POSTED = 6;
+  WALLET_COMMAND_STATUS_NOT_PENDING = 7;
+  WALLET_COMMAND_STATUS_NO_ACCOUNT = 8;
+  WALLET_COMMAND_STATUS_TX_EXPIRED = 9;
+  WALLET_COMMAND_STATUS_ACTION_EXPIRED = 10;
+  WALLET_COMMAND_STATUS_NOT_OWNER = 11;
+  WALLET_COMMAND_STATUS_OUTCOME_UNKNOWN = 12;
+  WALLET_COMMAND_STATUS_INVALID = 13;
+}
+
+enum WalletTransactionState {
+  WALLET_TRANSACTION_STATE_UNSPECIFIED = 0;
+  WALLET_TRANSACTION_STATE_PENDING = 1;
+  WALLET_TRANSACTION_STATE_POSTED = 2;
+  WALLET_TRANSACTION_STATE_VOIDED = 3;
+  WALLET_TRANSACTION_STATE_REJECTED = 4;
+  WALLET_TRANSACTION_STATE_EXPIRED = 5;
+  WALLET_TRANSACTION_STATE_CANCELLED = 6;
+  WALLET_TRANSACTION_STATE_COMMITTED = 7;
+}
+
+message WalletCommandResponse {
+  WalletCommandStatus status = 1;
+  WalletTransactionState state = 2;
+  int64 available = 3;
+  int64 held = 4;
+  int64 version = 5;
+}
+
+message WalletOwnerRequest {
+  optional int32 partition = 1;
+}
+
+message WalletOwnerResponse {
+  // True khi đã đọc được bảng phân công từ bản chính.
+  bool directory_read = 1;
+  // Rỗng khi phân vùng chưa có chủ.
+  string node_id = 2;
+  int64 owner_epoch = 3;
+}
