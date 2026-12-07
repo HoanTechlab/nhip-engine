@@ -27,6 +27,11 @@ public interface RoomIo {
     /** Gọi ví huỷ ({@code cancel(transferId)}) theo quyết định ĐÃ ghi journal → {@link RoomHost#onCancelResult}. */
     void cancel(Journaled<ExcludeDecision> decision);
 
+    /** Chốt hoặc bù tiền theo quyết định đã ghi → {@link RoomHost#onSettlementResult}. */
+    default void settle(Journaled<SettlementDecision> decision) {
+        throw new UnsupportedOperationException("settlement not supported by this room I/O");
+    }
+
     /** Lưu ảnh chụp → {@link RoomHost#onSnapshotSaved}. */
     void saveSnapshot(long roomId, Snapshot snapshot);
 

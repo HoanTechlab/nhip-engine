@@ -20,8 +20,14 @@ public final class BetRoomCodec {
     /** Ví đã xác nhận huỷ một vé bị loại. */
     public static final short BET_EXCLUDED = 6;
     public static final short ROUND_OPENED = 7;
+    public static final short SETTLEMENT = 8;
+    public static final short BET_EXPIRED = 9;
+    public static final short BET_SETTLED = 10;
 
-    private static final byte VERSION = 1;
+    static final byte VERSION = 1;
+
+    record Payout(UUID transferId, long amount) {
+    }
 
     private BetRoomCodec() {
     }
@@ -61,12 +67,27 @@ public final class BetRoomCodec {
         return new JournalRecord(recordId, HANDOFF_READY, write(out -> { }));
     }
 
+    static JournalRecord settlement(UUID recordId, UUID transferId, long payout) {
+        return new JournalRecord(recordId, SETTLEMENT, write(out -> {
+            uuid(out, transferId);
+            out.writeLong(payout);
+        }));
+    }
+
+    static JournalRecord expired(UUID recordId, UUID transferId) {
+        return new JournalRecord(recordId, BET_EXPIRED, write(out -> uuid(out, transferId)));
+    }
+
+    static JournalRecord settled(UUID recordId, UUID transferId) {
+        return new JournalRecord(recordId, BET_SETTLED, write(out -> uuid(out, transferId)));
+    }
+
     public static BetIntent readIntent(byte[] payload) {
         return read(payload, in -> new BetIntent(uuid(in), uuid(in), in.readLong(), in.readLong(), in.readInt(),
                 in.readLong()));
     }
 
-    /** Mã chuyển khoản trong BET_HELD / BET_REJECTED / BET_EXCLUDED. */
+    /** Mã chuyển khoản trong một bản ghi kết quả của vé. */
     public static UUID readTransferId(byte[] payload) {
         return read(payload, BetRoomCodec::uuid);
     }
@@ -74,6 +95,10 @@ public final class BetRoomCodec {
     /** Số ván trong BETS_LOCKED / ROUND_OPENED. */
     public static long readRound(byte[] payload) {
         return read(payload, DataInputStream::readLong);
+    }
+
+    static Payout readPayout(byte[] payload) {
+        return read(payload, in -> new Payout(uuid(in), in.readLong()));
     }
 
     public static String describe(short kind, byte[] payload) {
@@ -85,6 +110,9 @@ public final class BetRoomCodec {
             case BETS_LOCKED -> "BETS_LOCKED " + readRound(payload);
             case ROUND_OPENED -> "ROUND_OPENED " + readRound(payload);
             case HANDOFF_READY -> "HANDOFF_READY";
+            case SETTLEMENT -> "SETTLEMENT " + readPayout(payload);
+            case BET_EXPIRED -> "BET_EXPIRED " + readTransferId(payload);
+            case BET_SETTLED -> "BET_SETTLED " + readTransferId(payload);
             default -> "kind " + kind;
         };
     }
@@ -100,10 +128,14 @@ public final class BetRoomCodec {
     }
 
     static byte[] write(Writer w) {
+        return write(VERSION, w);
+    }
+
+    static byte[] write(byte version, Writer w) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
-            out.writeByte(VERSION);
+            out.writeByte(version);
             w.write(out);
             out.flush();
             return bytes.toByteArray();
@@ -113,10 +145,14 @@ public final class BetRoomCodec {
     }
 
     static <T> T read(byte[] payload, Reader<T> r) {
+        return read(payload, VERSION, r);
+    }
+
+    static <T> T read(byte[] payload, byte version, Reader<T> r) {
         try {
             DataInputStream in = new DataInputStream(new ByteArrayInputStream(payload));
             byte v = in.readByte();
-            if (v != VERSION) {
+        if (v != version) {
                 throw new IllegalStateException("unsupported record version " + v);
             }
             return r.read(in);
