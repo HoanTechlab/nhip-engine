@@ -18,6 +18,7 @@ dependencies {
     runtimeOnly(libs.logback.classic)
 
     testImplementation(project(":server:engine:bzn-testkit"))
+    testImplementation(project(":server:services:cell"))
     // T-S1-7: chỉ nối phòng và ví thật trong bài kiểm thử giao tiếp xuyên suốt.
     testImplementation(project(":server:engine:bzn-runtime"))
     testImplementation(project(":server:services:wallet"))
@@ -51,6 +52,7 @@ tasks.register<JavaExec>("devHarness") {
     description = "Chạy môi trường dev cho test client TypeScript (S4); đóng stdin để dừng"
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "bzn.gateway.dev.DevHarness"
+    if (providers.gradleProperty("roundHarness").isPresent) args("round")
     standardInput = System.`in`
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     environment("TESTCONTAINERS_RYUK_DISABLED", "true")

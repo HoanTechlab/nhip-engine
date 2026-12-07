@@ -29,8 +29,10 @@ export class Harness {
     readonly ports: HarnessPorts,
   ) {}
 
-  static async start(): Promise<Harness> {
-    const proc = spawn("./gradlew", ["-q", "--console=plain", ":server:services:gateway:devHarness"], {
+  static async start(mode: "standard" | "round" = "standard"): Promise<Harness> {
+    const args = ["-q", "--console=plain", ":server:services:gateway:devHarness"];
+    if (mode === "round") args.push("-ProundHarness");
+    const proc = spawn("./gradlew", args, {
       cwd: REPO_ROOT,
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
@@ -115,6 +117,30 @@ export class Harness {
 
   async state(): Promise<Record<string, { sessions: number; connections: number }>> {
     return JSON.parse(await this.call("/state"));
+  }
+
+  async roundRoom(): Promise<bigint> {
+    return BigInt(await this.call("/round/room"));
+  }
+
+  async handoffRound(): Promise<void> {
+    await this.call("/round/handoff");
+  }
+
+  async pauseRoundHold(): Promise<void> {
+    await this.call("/round/pause-hold");
+  }
+
+  async roundLedger(): Promise<{
+    intents: number;
+    confirmed: number;
+    holds: number;
+    held: number;
+    transfers: string[];
+    ownerEpoch: number;
+    errors: number;
+  }> {
+    return JSON.parse(await this.call("/round/ledger"));
   }
 
   /** Đóng stdin để harness tự dừng, chờ thoát, rồi kiểm không còn container nào mang nhãn bzn.testcontainers. */

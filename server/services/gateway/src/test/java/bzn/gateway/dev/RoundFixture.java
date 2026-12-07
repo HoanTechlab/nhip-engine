@@ -1,0 +1,238 @@
+package bzn.gateway.dev;
+
+import bzn.cell.RoundRoomRoutes;
+import bzn.cell.RoundWallet;
+import bzn.cell.WalletBalanceRoutes;
+import bzn.cluster.node.NodeAgent;
+import bzn.cluster.node.Rendezvous;
+import bzn.cluster.room.BetIntent;
+import bzn.cluster.room.BetRoomCodec;
+import bzn.cluster.room.ExcludeDecision;
+import bzn.cluster.room.HoldOutcome;
+import bzn.cluster.room.Journaled;
+import bzn.cluster.room.RoomHost;
+import bzn.core.id.Uuid7;
+import bzn.core.time.Clock;
+import bzn.journal.JdbcJournalStore;
+import bzn.journal.JournalSchema;
+import bzn.runtime.RuntimeNode;
+import bzn.runtime.WalletPort;
+import bzn.testkit.containers.BznContainers;
+import bzn.wallet.WalletSchema;
+import bzn.wallet.api.AccountIds;
+import bzn.wallet.api.TxState;
+import bzn.wallet.pg.PgWalletService;
+import io.nats.client.Connection;
+import io.nats.client.api.StorageType;
+import io.nats.client.api.StreamConfiguration;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.LongStream;
+import org.postgresql.ds.PGSimpleDataSource;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/** Dữ liệu và điều khiển dành cho thử nghiệm cục bộ với ví, journal và runtime phòng thật. */
+final class RoundFixture implements AutoCloseable {
+
+    private static final String A = "round-a";
+    private static final String B = "round-b";
+    private static final String BALANCES = "ROUND_BALANCES";
+    private static final long GAME = 1;
+    private static final long PLAYER = 21;
+    private static final int VIN = 1;
+    private static final int XU = 2;
+
+    private final PostgreSQLContainer pg = BznContainers.postgres()
+            .withCommand("postgres", "-c", "fsync=on", "-c", "synchronous_commit=on");
+    private final long room = LongStream.rangeClosed(1, 64)
+            .filter(id -> B.equals(Rendezvous.winner(id, List.of(A, B)))).findFirst().orElseThrow();
+    private final ConcurrentLinkedQueue<Throwable> failures = new ConcurrentLinkedQueue<>();
+    private final AtomicReference<CompletableFuture<Void>> blockedHold = new AtomicReference<>();
+    private final Clock clock = Clock.system();
+    private PGSimpleDataSource walletDs;
+    private JdbcJournalStore journal;
+    private PgWalletService wallet;
+    private RuntimeNode a;
+    private RuntimeNode b;
+    private RoundRoomRoutes roomRoutes;
+    private WalletBalanceRoutes balanceRoutes;
+
+    void start(Connection nats) throws Exception {
+        pg.start();
+        PGSimpleDataSource journalDs = dataSource(pg.getDatabaseName());
+        try (var c = journalDs.getConnection(); var sql = c.createStatement()) {
+            sql.execute("CREATE DATABASE round_wallet");
+        }
+        JournalSchema.migrate(journalDs);
+        journal = new JdbcJournalStore(journalDs);
+        journal.createRoom(room);
+        walletDs = dataSource("round_wallet");
+        WalletSchema.migrate(walletDs);
+        seedWallet();
+
+        nats.jetStreamManagement().addStream(StreamConfiguration.builder().name(BALANCES)
+                .subjects("user.*.out").storageType(StorageType.File).maxAge(Duration.ofMinutes(10)).build());
+        var walletConfig = PgWalletService.Config.defaults("round-wallet").withLanes(1)
+                .withPartitions(AccountIds.partition(PLAYER));
+        wallet = new PgWalletService(walletDs, walletConfig, clock,
+                WalletBalanceRoutes.publisher(nats.jetStream(), BALANCES));
+        wallet.start();
+        var walletPort = new RoundWallet(wallet, GAME,
+                bet -> Uuid7.timestampMillis(bet.transferId()) + Duration.ofDays(1).toMillis());
+        a = node(A, pauseHoldResult(walletPort));
+        b = node(B, walletPort);
+        roomRoutes = new RoundRoomRoutes(nats, journal, room, Map.of(A, a, B, b));
+        balanceRoutes = new WalletBalanceRoutes(nats, wallet);
+        nats.flush(Duration.ofSeconds(5));
+        a.start();
+        awaitRoom(a, 1, true);
+    }
+
+    long roomId() {
+        return room;
+    }
+
+    void pauseNextHold() {
+        if (!blockedHold.compareAndSet(null, new CompletableFuture<>())) {
+            throw new IllegalStateException("hold already paused");
+        }
+    }
+
+    private void releaseHold() {
+        var gate = blockedHold.getAndSet(null);
+        if (gate != null) {
+            gate.complete(null);
+        }
+    }
+
+    void handoff() throws Exception {
+        releaseHold();
+        awaitRoom(a, 1, true);
+        advance(a);
+        awaitRoom(a, 1, false);
+        b.start();
+        awaitRoom(b, 1, false);
+        advance(b);
+        awaitRoom(b, 2, true);
+    }
+
+    String ledger() throws Exception {
+        var entries = journal.readAfter(room, 0);
+        long intents = entries.stream().filter(e -> e.kind() == BetRoomCodec.BET_INTENT).count();
+        long confirmed = entries.stream().filter(e -> e.kind() == BetRoomCodec.BET_HELD).count();
+        try (var c = walletDs.getConnection(); var read = c.prepareStatement(
+                "SELECT count(*), coalesce(sum(amount), 0), coalesce(json_agg(tx_id ORDER BY tx_id), '[]') "
+                        + "FROM tx_registry WHERE kind = 1 AND state = ? "
+                        + "AND debit_account = ?")) {
+            read.setInt(1, TxState.PENDING.code());
+            read.setObject(2, AccountIds.player(PLAYER, VIN));
+            try (var rs = read.executeQuery()) {
+                rs.next();
+                var head = journal.head(room).orElseThrow();
+                return """
+                        {"intents":%d,"confirmed":%d,"holds":%d,"held":%d,"transfers":%s,"ownerEpoch":%d,"errors":%d}
+                        """.formatted(intents, confirmed, rs.getLong(1), rs.getLong(2), rs.getString(3),
+                        head.ownerEpoch(), failures.size());
+            }
+        }
+    }
+
+    private void seedWallet() throws Exception {
+        try (var c = walletDs.getConnection();
+             var aggregate = c.prepareStatement("SELECT bzn_wallet_open_aggregate(?, ?, ?, true)");
+             var player = c.prepareStatement("SELECT bzn_wallet_open_players(?, ?, ?, ?, ?)")) {
+            for (int currency : new int[] {VIN, XU}) {
+                aggregate.setLong(2, GAME);
+                aggregate.setInt(3, currency);
+                aggregate.setInt(1, AccountIds.HOUSE);
+                aggregate.execute();
+                aggregate.setInt(1, AccountIds.EXTERNAL);
+                aggregate.execute();
+                player.setLong(1, PLAYER);
+                player.setLong(2, PLAYER);
+                player.setInt(3, currency);
+                player.setLong(4, currency == VIN ? 1_000 : 80);
+                player.setObject(5, AccountIds.external(GAME, currency));
+                player.execute();
+            }
+        }
+    }
+
+    private PGSimpleDataSource dataSource(String database) {
+        var ds = new PGSimpleDataSource();
+        ds.setURL(pg.getJdbcUrl());
+        ds.setDatabaseName(database);
+        ds.setUser(pg.getUsername());
+        ds.setPassword(pg.getPassword());
+        ds.setConnectTimeout(3);
+        ds.setSocketTimeout(3);
+        return ds;
+    }
+
+    private RuntimeNode node(String name, WalletPort port) {
+        return new RuntimeNode(new NodeAgent.Config(name, 8_000, 150), "round-cell", journal, port,
+                RoundRoomRoutes::reply, (node, room, phase) -> { }, failures::add);
+    }
+
+    private WalletPort pauseHoldResult(WalletPort delegate) {
+        return new WalletPort() {
+            @Override
+            public HoldOutcome hold(Journaled<BetIntent> intent) {
+                HoldOutcome outcome = delegate.hold(intent);
+                var gate = blockedHold.get();
+                if (gate != null && outcome == HoldOutcome.HELD) {
+                    gate.orTimeout(20, TimeUnit.SECONDS).join();
+                }
+                return outcome;
+            }
+
+            @Override
+            public boolean cancel(Journaled<ExcludeDecision> decision) {
+                return delegate.cancel(decision);
+            }
+        };
+    }
+
+    private void advance(RuntimeNode node) throws Exception {
+        var advanced = new CompletableFuture<RoomHost.Reply>();
+        node.route(room).get(3, TimeUnit.SECONDS).orElseThrow()
+                .submit(host -> host.advanceRound((RoundRoomRoutes.ReplyTo) advanced::complete));
+        if (((RoomHost.RoundReply) advanced.get(3, TimeUnit.SECONDS)).moved()) {
+            throw new IllegalStateException("round owner moved");
+        }
+    }
+
+    private void awaitRoom(RuntimeNode node, long round, boolean open) throws Exception {
+        long deadline = clock.nanos() + Duration.ofSeconds(12).toNanos();
+        do {
+            var handle = node.route(room).get(3, TimeUnit.SECONDS);
+            if (handle.isPresent()) {
+                var ready = new CompletableFuture<Boolean>();
+                handle.get().submit(host -> ready.complete(host.phase() == RoomHost.Phase.SERVING
+                        && host.ledger().round() == round && host.ledger().open() == open
+                        && !host.ledger().hasUnresolved()));
+                if (ready.get(3, TimeUnit.SECONDS)) {
+                    return;
+                }
+            }
+            Thread.sleep(25);
+        } while (clock.nanos() < deadline);
+        throw new IllegalStateException("room not ready on " + node.node() + " in round " + round);
+    }
+
+    @Override
+    @SuppressWarnings("try")
+    public void close() {
+        releaseHold();
+        // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
+        try (var db = pg; var service = wallet; var nodeA = a; var nodeB = b;
+             var rooms = roomRoutes; var balances = balanceRoutes) {
+            // Các tài nguyên tự đóng ở cuối khối.
+        }
+    }
+}

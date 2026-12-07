@@ -21,13 +21,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.testcontainers.containers.GenericContainer;
 
 /**
  * Môi trường dev cho test client TypeScript (S4): NATS thật trong container (chỉ 127.0.0.1), hai gateway A và B
- * (port 0, chỉ 127.0.0.1), ví giả nhiều loại tiền, phòng giả, và một máy chủ HTTP điều khiển nhỏ (loopback, port
+ * (port 0, chỉ 127.0.0.1), ví và phòng giả mặc định, và một máy chủ HTTP điều khiển nhỏ (loopback, port
  * ngẫu nhiên). Chạy bằng {@code ./gradlew :server:services:gateway:devHarness}.
  *
  * <p>In đúng một dòng máy đọc được {@code DEV_HARNESS_READY {json}} khi sẵn sàng. Thoát và dừng container khi
@@ -42,42 +43,53 @@ public final class DevHarness {
 
     private static final long TOKEN_TTL_MS = 600_000;
 
-    private final GenericContainer<?> nats;
-    private final Connection fixtureConn;
-    private final FakeRoom room;
-    private final MultiCurrencyWallet wallet;
+    private final GenericContainer<?> nats = BznContainers.nats();
+    private Connection fixtureConn;
+    private FakeRoom room;
+    private MultiCurrencyWallet wallet;
+    private RoundFixture round;
     private final TestKeys keys = new TestKeys("k-dev");
     private final Map<String, Gateway> gateways = new HashMap<>();
-    private final HttpServer http;
+    private HttpServer http;
+    private final ExecutorService httpThreads = Executors.newVirtualThreadPerTaskExecutor();
     private final AtomicBoolean stopped = new AtomicBoolean();
     private final CountDownLatch done = new CountDownLatch(1);
 
-    private DevHarness() throws Exception {
-        nats = BznContainers.nats();
-        nats.start();
-        String natsUrl = BznContainers.natsUrl(nats);
-        fixtureConn = Nats.connect(natsUrl);
-        room = new FakeRoom(fixtureConn);
-        wallet = new MultiCurrencyWallet(fixtureConn);
-        for (String name : new String[] {"A", "B"}) {
-            GatewayConfig.Builder b = GatewayConfig.builder(natsUrl, keys.publicJwks());
-            b.port = 0;
-            b.gatewayId = "dev-" + name;
-            b.heartbeatMs = 2_000;
-            b.idleTimeoutMs = 10_000;
-            b.requestTimeoutMs = 1_500;
-            b.resumeRetentionMs = 60_000;
-            b.drainWaitMs = 2_000;
-            gateways.put(name, Gateway.start(b.build(), Clock.system()));
+    private DevHarness(boolean withRound) throws Exception {
+        try {
+            nats.start();
+            String natsUrl = BznContainers.natsUrl(nats);
+            fixtureConn = Nats.connect(natsUrl);
+            if (withRound) {
+                round = new RoundFixture();
+                round.start(fixtureConn);
+            } else {
+                room = new FakeRoom(fixtureConn);
+                wallet = new MultiCurrencyWallet(fixtureConn);
+            }
+            for (String name : new String[] {"A", "B"}) {
+                GatewayConfig.Builder b = GatewayConfig.builder(natsUrl, keys.publicJwks());
+                b.port = 0;
+                b.gatewayId = "dev-" + name;
+                b.heartbeatMs = 2_000;
+                b.idleTimeoutMs = 10_000;
+                b.requestTimeoutMs = withRound ? 4_000 : 1_500;
+                b.resumeRetentionMs = 60_000;
+                b.drainWaitMs = 2_000;
+                gateways.put(name, Gateway.start(b.build(), Clock.system()));
+            }
+            http = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+            http.setExecutor(httpThreads);
+            http.createContext("/", this::handle);
+            http.start();
+        } catch (Exception e) {
+            try {
+                shutdown();
+            } catch (RuntimeException cleanup) {
+                e.addSuppressed(cleanup);
+            }
+            throw e;
         }
-        http = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
-        http.setExecutor(Executors.newFixedThreadPool(4, r -> {
-            Thread t = new Thread(r, "dev-control");
-            t.setDaemon(true);
-            return t;
-        }));
-        http.createContext("/", this::handle);
-        http.start();
     }
 
     // ------------------------------------------------------------------ điều khiển
@@ -90,7 +102,7 @@ public final class DevHarness {
         } catch (IllegalArgumentException e) {
             status = 400;
             body = "{\"error\":\"" + e.getMessage() + "\"}";
-        } catch (RuntimeException e) {
+        } catch (Exception e) {
             status = 500;
             body = "{\"error\":\"" + e + "\"}";
         }
@@ -137,7 +149,7 @@ public final class DevHarness {
                 + b.getAmount() + "\",\"epoch\":\"" + b.getEpoch() + "\",\"version\":\"" + b.getVersion() + "\"}";
     }
 
-    private synchronized String route(String path, Map<String, String> q) throws IOException {
+    private synchronized String route(String path, Map<String, String> q) throws Exception {
         switch (path) {
             case "/health":
                 return "ok";
@@ -155,6 +167,32 @@ public final class DevHarness {
             case "/token":
                 return keys.token(Long.parseLong(need(q, "user")),
                         Long.parseLong(q.getOrDefault("ttlMs", Long.toString(TOKEN_TTL_MS))));
+            default:
+                break;
+        }
+        if (path.startsWith("/gateway/")) {
+            return handleGateway(path);
+        }
+        if (round != null) {
+            return switch (path) {
+                case "/round/room" -> Long.toString(round.roomId());
+                case "/round/pause-hold" -> {
+                    round.pauseNextHold();
+                    yield "done";
+                }
+                case "/round/handoff" -> {
+                    round.handoff();
+                    yield "done";
+                }
+                case "/round/ledger" -> round.ledger();
+                default -> throw new IllegalArgumentException("đường dẫn lạ: " + path);
+            };
+        }
+        return fakeFixtureCall(path, q);
+    }
+
+    private String fakeFixtureCall(String path, Map<String, String> q) {
+        switch (path) {
             case "/balance": {
                 Balance b = wallet.set(Long.parseLong(need(q, "user")), currency(need(q, "currency")),
                         Long.parseLong(need(q, "amount")), Boolean.parseBoolean(q.getOrDefault("publish", "true")));
@@ -180,8 +218,11 @@ public final class DevHarness {
                 return Long.toString(version);
             }
             default:
-                break;
+                throw new IllegalArgumentException("đường dẫn lạ: " + path);
         }
+    }
+
+    private String handleGateway(String path) {
         String[] parts = path.split("/");
         if (parts.length == 4 && parts[1].equals("gateway")) {
             Gateway g = gateways.get(parts[2]);
@@ -213,12 +254,16 @@ public final class DevHarness {
                 + ",\"control\":" + http.getAddress().getPort() + ",\"nats\":" + nats.getMappedPort(4222) + "}";
     }
 
+    @SuppressWarnings("try")
     private void shutdown() {
         if (!stopped.compareAndSet(false, true)) {
             return;
         }
         try {
-            http.stop(0);
+            if (http != null) {
+                http.stop(0);
+            }
+            httpThreads.shutdownNow();
         } catch (RuntimeException ignored) {
             // đang tắt
         }
@@ -229,25 +274,21 @@ public final class DevHarness {
                 // đã dừng
             }
         }
-        try {
-            fixtureConn.close();
+        try (var broker = nats; var conn = fixtureConn; var fixture = round) {
+            // Các tài nguyên tự đóng ở cuối khối.
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
-            try {
-                nats.stop();
-            } finally {
-                System.out.println("DEV_HARNESS_STOPPED");
-                System.out.flush();
-                done.countDown();
-            }
+            System.out.println("DEV_HARNESS_STOPPED");
+            System.out.flush();
+            done.countDown();
         }
     }
 
     public static void main(String[] args) throws Exception {
         DevHarness h;
         try {
-            h = new DevHarness();
+            h = new DevHarness(args.length == 1 && args[0].equals("round"));
         } catch (Exception e) {
             e.printStackTrace();
             System.exit(1);

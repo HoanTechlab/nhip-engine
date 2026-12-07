@@ -10,6 +10,7 @@ dependencies {
     testImplementation(project(":server:engine:bzn-runtime"))
     testImplementation(project(":server:services:wallet"))
     testImplementation(project(":server:services:gateway"))
+    testImplementation(project(":server:services:cell"))
     testImplementation(project(":server:services:wallet-tb"))
     testImplementation(libs.archunit)
 }

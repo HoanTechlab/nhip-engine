@@ -6,7 +6,7 @@ import bzn.core.money.Currency;
 import bzn.protocol.client.v1alpha1.BalanceEvent;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.EnvelopeProto;
-import bzn.protocol.client.v1alpha1.SystemOp;
+import bzn.protocol.client.v1alpha1.RoundProto;
 import bzn.protocol.client.v1alpha1.WalletOp;
 import bzn.protocol.common.v1alpha1.Balance;
 import com.google.protobuf.Descriptors.EnumDescriptor;
@@ -55,7 +55,10 @@ class ProtocolContractTest {
     @Test
     void everyOpEnumStaysInsideItsBlockAndCodesAreGloballyUnique() {
         Map<Integer, String> seen = new HashMap<>();
-        for (EnumDescriptor e : List.of(SystemOp.getDescriptor(), WalletOp.getDescriptor())) {
+        List<EnumDescriptor> enums = java.util.stream.Stream.of(EnvelopeProto.getDescriptor(), RoundProto.getDescriptor())
+                .flatMap(file -> file.getEnumTypes().stream()).toList();
+        assertThat(enums).extracting(EnumDescriptor::getName).containsExactly("SystemOp", "WalletOp", "RoundOp");
+        for (EnumDescriptor e : enums) {
             assertThat(e.getOptions().hasExtension(EnvelopeProto.opBlock)).as(e.getFullName()).isTrue();
             int block = e.getOptions().getExtension(EnvelopeProto.opBlock);
             for (EnumValueDescriptor v : e.getValues()) {
@@ -66,8 +69,6 @@ class ProtocolContractTest {
                 assertThat(seen.put(v.getNumber(), v.getFullName())).as("duplicate op " + v.getNumber()).isNull();
             }
         }
-        // Mọi enum *Op trong file envelope phải có trong danh sách trên.
-        assertThat(EnvelopeProto.getDescriptor().getEnumTypes()).hasSize(2);
     }
 
     @Test

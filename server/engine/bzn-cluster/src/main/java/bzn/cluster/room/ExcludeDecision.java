@@ -2,6 +2,6 @@ package bzn.cluster.room;
 
 import java.util.UUID;
 
-/** Quyết định loại một vé chưa giữ được tiền khi khoá cược; ví thực hiện bằng {@code cancel(transferId)}. */
-public record ExcludeDecision(UUID transferId) {
+/** Quyết định loại vé khi khoá cược; userId dùng để định tuyến lệnh huỷ tới đúng phân vùng của ví. */
+public record ExcludeDecision(UUID transferId, long userId) {
 }

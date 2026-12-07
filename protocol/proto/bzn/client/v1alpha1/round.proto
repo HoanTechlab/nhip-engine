@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package bzn.client.v1alpha1;
+
+import "bzn/client/v1alpha1/envelope.proto";
+import "bzn/common/v1alpha1/common.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "RoundProto";
+option java_package = "bzn.protocol.client.v1alpha1";
+
+// Phòng cược mẫu P0, khối 2.
+enum RoundOp {
+  option (op_block) = 2;
+  ROUND_OP_UNSPECIFIED = 0;
+  ROUND_OP_BET = 2001;
+}
+
+message RoundBetRequest {
+  // UUIDv7 giữ nguyên khi gửi lại cùng yêu cầu, kể cả sau khi đổi chủ phòng.
+  string action_id = 1;
+  uint64 round = 2;
+  bzn.common.v1alpha1.Currency currency = 3;
+  int64 amount = 4;
+}
+
+message RoundBetResponse {
+  // Mã giữ tạm đã được xác nhận. Cùng action_id trả lại cùng mã.
+  string transfer_id = 1;
+}
+
+// Thân ảnh chụp RoomSnapshotResponse của phòng cược mẫu.
+message RoundState {
+  uint64 round = 1;
+  bool bets_open = 2;
+}
