@@ -9,6 +9,7 @@
 #   ./drills.sh t-s5-3b | t-s5-3c | nats   chạy riêng một bước của T-S5-3
 #   ./drills.sh t-s5-5           thông lượng và p99 của Wallet Service theo chế độ đồng bộ (async, Q1, Q2) và số client
 #                                (BZN_T55_MODES, BZN_T55_CLIENTS, BZN_T55_SECONDS, BZN_T55_RATE)
+#                                BZN_T55_REQUIRE_SLO=1 chấm nghiệm thu với Q1 và tải theo lịch từ 10000 lượt/giây.
 #   ./drills.sh lag              độ trễ sao chép hiện tại (pg_stat_replication)
 #   ./drills.sh heal             gỡ mọi lỗi đã cài (nối lại mạng, bỏ đóng băng node, bỏ tc), chờ ô lành
 #
@@ -373,15 +374,31 @@ set_sync() { # async | q1 | q2 (q1/q2: ANY n, dataDurability required, failover 
   die "synchronous_standby_names chưa đổi sang chế độ $1 (hiện: '$s')"
 }
 
+assert_q1_storage() {
+  local ready
+  ready=$("$CELL" psql "SELECT current_setting('fsync') = 'on'
+    AND current_setting('synchronous_commit') = 'on'
+    AND current_setting('synchronous_standby_names') LIKE 'ANY 1 (%'
+    AND count(*) FILTER (WHERE state = 'streaming' AND sync_state = 'quorum' AND flush_lsn IS NOT NULL) = 2
+    FROM pg_stat_replication")
+  [ "$ready" = t ] || die 'nghiệm thu cần ghi bền Q1 và hai bản sao đang truyền WAL'
+}
+
 # T-S5-5: thông lượng và độ trễ của Wallet Service (lane + lô) trên ô, theo chế độ đồng bộ và số client.
 t_s5_5() (
   local m c r secs=${BZN_T55_SECONDS:-60} rate=${BZN_T55_RATE:-0}
+  local require_slo=${BZN_T55_REQUIRE_SLO:-0} modes=${BZN_T55_MODES:-async q1 q2}
   [[ "$rate" =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'BZN_T55_RATE không hợp lệ'
+  [[ "$require_slo" = 0 || "$require_slo" = 1 ]] || die 'BZN_T55_REQUIRE_SLO cần 0 hoặc 1'
+  if [ "$require_slo" = 1 ]; then
+    modes=${BZN_T55_MODES:-q1}
+    [ "$modes" = q1 ] && [ "$rate" -ge 10000 ] || die 'nghiệm thu cần Q1 và lịch gửi ít nhất 10000 lượt/giây'
+  fi
   cmd_heal
   trap 'set_sync q1' EXIT
   local -a load
   echo "T-S5-5: chế độ | mức song song | lệnh ví/giây | p50 ms | p99 ms | p99.9 ms | lỗi | thiếu"
-  for m in ${BZN_T55_MODES:-async q1 q2}; do
+  for m in $modes; do
     set_sync "$m"
     for c in ${BZN_T55_CLIENTS:-32 64 128}; do
       if [ "$rate" -gt 0 ]; then
@@ -389,9 +406,11 @@ t_s5_5() (
       else
         load=(--clients "$c")
       fi
+      if [ "$require_slo" = 1 ]; then assert_q1_storage; fi
       r=$("$CELL" drill "t-s5-5-$m-$c" run --seconds "$secs" "${load[@]}" --lanes 8 --verify-timeout-s 300 |
         grep '^DRILL_RESULT' | sed 's/^DRILL_RESULT //')
-      python3 - "$m" "$c" "$r" "$rate" <<'PY'
+      if [ "$require_slo" = 1 ]; then assert_q1_storage; fi
+      python3 - "$m" "$c" "$r" "$rate" "$require_slo" <<'PY'
 import json, sys
 m, c, r = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 l = r["latencyMs"]
@@ -405,7 +424,8 @@ if f is not None:
     b = f["businessLatencyMs"]
     print(f"  gửi {f['rate']}/s; xong trong cửa sổ {f['businessPerSec']}/s; "
           f"p50/p99/p99.9 {b['p50']}/{b['p99']}/{b['p999']} ms; "
-          f"bỏ do quá tải {f['capacityDrops']}; trễ hết cửa sổ {f['scheduleMisses']}; "
+          f"lệnh ví trong cửa sổ {f['walletPerSec']}/s; "
+          f"bỏ do quá tải {f['capacityDrops']}; lỡ lịch {f['scheduleMisses']}; "
           f"từ chối {r['rejected']}; chưa rõ {r['unresolvedAccounts']}")
     if f["offered"] != r["seconds"] * f["rate"] or f["offered"] != (
         f["started"] + f["capacityDrops"] + f["scheduleMisses"]
@@ -413,6 +433,9 @@ if f is not None:
         sys.exit("Số lượt đo vòng mở không đối soát được")
 if violations or r["errors"] or r["unresolvedAccounts"] or not r["okOps"]:
     sys.exit("Lượt đo không hợp lệ do có sai lệch, lỗi hoặc không ghi được")
+if sys.argv[5] == "1" and (f["businessPerSec"] < 10000 or f["businessLatencyMs"]["p99"] >= 20
+                           or l["p99"] >= 20 or r["rejected"]):
+    sys.exit("T-S5-5 chưa đạt SLO với bản sao đồng bộ Q1")
 PY
     done
   done
