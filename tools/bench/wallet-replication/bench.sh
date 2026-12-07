@@ -3,6 +3,7 @@
 #   ./bench.sh image expiry-base               Dựng ảnh ví từ mã nguồn hiện tại (chạy trước khi sửa ứng viên).
 #   ./bench.sh up                              Dựng cụm Q1 mới, không mở cổng host.
 #   ./bench.sh run expiry-opt 128 60 16         [giây=60] [số làn=8]; DB mới, log trong local/wallet-replication.
+#   ./bench.sh run expiry-opt 512 60 8 10000    vòng mở: 10.000 lượt bắt đầu/giây, tối đa 512 lượt đồng thời.
 #   ./bench.sh profile expiry-opt 128 35 8      Lượt riêng ghi JFR và lấy mẫu chờ PostgreSQL; không dùng để so tải.
 #   ./bench.sh psql perf_... 'SELECT ...'        Đọc số đo hoặc kế hoạch truy vấn trên DB thử.
 #   ./bench.sh down                            Dừng và xoá dữ liệu của bộ đo này, giữ log.
@@ -90,10 +91,15 @@ up() {
 }
 
 run() {
-  local tag=${1:?ảnh đo} clients=${2:?số máy khách} seconds=${3:-60} lanes=${4:-8} db pwd config
+  local tag=${1:?ảnh đo} clients=${2:?số máy khách} seconds=${3:-60} lanes=${4:-8} rate=${5:-0} db pwd config
   tag_ok "$tag"
   [[ "$clients" =~ ^[1-9][0-9]{0,2}$ && "$seconds" =~ ^[1-9][0-9]{0,2}$ ]] || die 'số máy khách/thời gian không hợp lệ'
   [[ "$lanes" =~ ^[1-9][0-9]?$ ]] && [ "$lanes" -le 64 ] || die 'số làn phải từ 1 đến 64'
+  [[ "$rate" =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'tốc độ gửi không hợp lệ'
+  (( rate * seconds <= 1200000 )) || die 'một lượt đo hỗ trợ tối đa 1.200.000 lệnh bắt đầu theo lịch'
+  if [ "${BZN_PROFILE_WAITS:-0}" = 1 ] && [ "$rate" -ne 0 ]; then
+    die 'lượt chẩn đoán dùng chế độ vòng kín'
+  fi
   safe_net
   ready "AND sync_state = 'quorum'"
   config=$(psql_in bzn "SELECT current_setting('fsync')||'/'||current_setting('synchronous_commit')||'/'||current_setting('synchronous_standby_names')")
@@ -103,11 +109,16 @@ run() {
   psql_in bzn "CREATE DATABASE $db OWNER bzn"
   local -a job=(--pull=never --network "$NET" --label "$LABEL=true" --memory 1g
     -e "BZN_JDBC_URL=jdbc:postgresql://$PRIMARY:5432/$db?user=bzn&password=$pwd" "bzn/cell-drill:$tag")
-  local -a load=(run --seconds "$seconds" --clients "$clients" --lanes "$lanes" --verify-timeout-s 120)
+  local -a load=(run --seconds "$seconds" --lanes "$lanes" --verify-timeout-s 120)
+  if [ "$rate" -gt 0 ]; then
+    load+=(--rate "$rate" --max-inflight "$clients")
+  else
+    load+=(--clients "$clients")
+  fi
   log "$tag: dựng dữ liệu $db"
   docker run --rm "${job[@]}" setup --players 20000 > "$STATE/runs/$db.setup.log" 2>&1 ||
     { tail -20 "$STATE/runs/$db.setup.log" >&2; exit 1; }
-  log "$tag: đo $clients máy khách trong $seconds giây, $lanes làn xử lý ví"
+  log "$tag: $seconds giây, $lanes làn xử lý ví, mức song song $clients, tốc độ gửi $rate (0 = vòng kín)"
   if [ "${BZN_PROFILE_WAITS:-0}" = 1 ]; then
     profile_run "$db" "$seconds" "${job[@]}" "${load[@]}" ||
       { tail -20 "$STATE/runs/$db.log" >&2; die 'lượt chẩn đoán thất bại'; }
@@ -116,14 +127,24 @@ run() {
       { tail -20 "$STATE/runs/$db.log" >&2; exit 1; }
   fi
   grep -E '^DRILL_(RESULT|METRICS) ' "$STATE/runs/$db.log"
-  python3 - "$STATE/runs/$db.log" <<'PY'
+  python3 - "$STATE/runs/$db.log" "$rate" "$clients" <<'PY'
 import json, sys
 with open(sys.argv[1]) as lines:
     r = json.loads(next(line.removeprefix('DRILL_RESULT ') for line in lines if line.startswith('DRILL_RESULT ')))
-fields = ('errors', 'missingAckedTx', 'balanceMismatches', 'unresolvedAccounts', 'invariantViolations')
-bad = {field: r[field] for field in fields if r[field]}
+fields = ('errors', 'missingAckedTx', 'ackStateMismatches', 'balanceMismatches', 'unresolvedAccounts',
+          'invariantViolations')
+bad = {field: r.get(field, 0) for field in fields if r.get(field, 0)}
 if bad or r['okOps'] == 0:
     sys.exit(f'Lượt đo không hợp lệ: {bad}, okOps={r["okOps"]}')
+f = r.get("fixedRate")
+rate, concurrency = map(int, sys.argv[2:])
+if rate and (f is None or f["rate"] != rate or f["maxInFlight"] != concurrency):
+    sys.exit("Ảnh đo không chạy đúng lịch yêu cầu. Hãy dựng lại ảnh với bench.sh image.")
+if f is not None:
+    if f["offered"] != r["seconds"] * f["rate"] or f["offered"] != (
+        f["started"] + f["capacityDrops"] + f["scheduleMisses"]
+    ) or f["businessCompleted"] + r["rejected"] != f["started"]:
+        sys.exit("Số lượt đo vòng mở không đối soát được")
 PY
   log "$db kết thúc"
 }

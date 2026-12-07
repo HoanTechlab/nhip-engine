@@ -208,7 +208,8 @@ check_no_loss() { # json
   python3 - "$1" <<'PY'
 import json, sys
 r = json.loads(sys.argv[1])
-bad = {k: r[k] for k in ("missingAckedTx", "balanceMismatches", "invariantViolations") if r[k] != 0}
+keys = ("missingAckedTx", "ackStateMismatches", "balanceMismatches", "invariantViolations")
+bad = {k: r.get(k, 0) for k in keys if r.get(k, 0) != 0}
 print(f"  đã báo thành công: {r['ackedTx']} giao dịch; thiếu trên DB chính: {r['missingAckedTx']}; "
       f"số dư lệch: {r['balanceMismatches']}; vi phạm bất biến: {r['invariantViolations']}; "
       f"tài khoản có lệnh chưa rõ: {r['unresolvedAccounts']}")
@@ -361,21 +362,44 @@ set_sync() { # async | q1 | q2 (q1/q2: ANY n, dataDurability required, failover 
 
 # T-S5-5: thông lượng và độ trễ của Wallet Service (lane + lô) trên ô, theo chế độ đồng bộ và số client.
 t_s5_5() (
+  local m c r secs=${BZN_T55_SECONDS:-60} rate=${BZN_T55_RATE:-0}
+  [[ "$rate" =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'BZN_T55_RATE không hợp lệ'
   cmd_heal
   trap 'set_sync q1' EXIT
-  local m c r secs=${BZN_T55_SECONDS:-60}
-  echo "T-S5-5: chế độ | client | thao tác/giây | p50 ms | p99 ms | p99.9 ms | lỗi | thiếu"
+  local -a load
+  echo "T-S5-5: chế độ | mức song song | lệnh ví/giây | p50 ms | p99 ms | p99.9 ms | lỗi | thiếu"
   for m in ${BZN_T55_MODES:-async q1 q2}; do
     set_sync "$m"
     for c in ${BZN_T55_CLIENTS:-32 64 128}; do
-      r=$("$CELL" drill "t-s5-5-$m-$c" run --seconds "$secs" --clients "$c" --lanes 8 --verify-timeout-s 300 |
+      if [ "$rate" -gt 0 ]; then
+        load=(--rate "$rate" --max-inflight "$c")
+      else
+        load=(--clients "$c")
+      fi
+      r=$("$CELL" drill "t-s5-5-$m-$c" run --seconds "$secs" "${load[@]}" --lanes 8 --verify-timeout-s 300 |
         grep '^DRILL_RESULT' | sed 's/^DRILL_RESULT //')
-      python3 - "$m" "$c" "$r" <<'PY'
+      python3 - "$m" "$c" "$r" "$rate" <<'PY'
 import json, sys
 m, c, r = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 l = r["latencyMs"]
+violations = r["missingAckedTx"] + r.get("ackStateMismatches", 0) + r["balanceMismatches"] + r["invariantViolations"]
 print(f"T-S5-5: {m} | {c} | {r['okPerSec']} | {l['p50']} | {l['p99']} | {l['p999']} | "
-      f"{r['errors']} | {r['missingAckedTx'] + r['balanceMismatches'] + r['invariantViolations']}")
+      f"{r['errors']} | {violations}")
+f = r.get("fixedRate")
+if int(sys.argv[4]) and (f is None or f["rate"] != int(sys.argv[4]) or f["maxInFlight"] != int(c)):
+    sys.exit("Job không chạy đúng lịch yêu cầu. Hãy nạp lại ảnh với cell.sh drill-image.")
+if f is not None:
+    b = f["businessLatencyMs"]
+    print(f"  gửi {f['rate']}/s; xong trong cửa sổ {f['businessPerSec']}/s; "
+          f"p50/p99/p99.9 {b['p50']}/{b['p99']}/{b['p999']} ms; "
+          f"bỏ do quá tải {f['capacityDrops']}; trễ hết cửa sổ {f['scheduleMisses']}; "
+          f"từ chối {r['rejected']}; chưa rõ {r['unresolvedAccounts']}")
+    if f["offered"] != r["seconds"] * f["rate"] or f["offered"] != (
+        f["started"] + f["capacityDrops"] + f["scheduleMisses"]
+    ) or f["businessCompleted"] + r["rejected"] != f["started"]:
+        sys.exit("Số lượt đo vòng mở không đối soát được")
+if violations or r["errors"] or r["unresolvedAccounts"] or not r["okOps"]:
+    sys.exit("Lượt đo không hợp lệ do có sai lệch, lỗi hoặc không ghi được")
 PY
     done
   done
