@@ -56,6 +56,10 @@ public final class NatsBus implements AutoCloseable {
         dispatchers[Math.floorMod(shard, dispatchers.length)].unsubscribe(subject);
     }
 
+    public RegionalProbe probeRegion(String region) {
+        return new RegionalProbe(connection, region);
+    }
+
     public boolean isConnected() {
         return connection.getStatus() == Connection.Status.CONNECTED;
     }

@@ -11,6 +11,10 @@ public sealed interface AppendOutcome {
     record Lost() implements AppendOutcome {
     }
 
+    /** Cổng dự phòng đã từ chối và rollback ý định giữ tiền mới. */
+    record Denied(boolean rateLimited) implements AppendOutcome {
+    }
+
     /** Không rõ (lỗi mạng, hết giờ): có thể đã commit; phải đọc lại để biết. */
     record Unknown() implements AppendOutcome {
     }

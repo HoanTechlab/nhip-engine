@@ -18,7 +18,10 @@ public interface JournalStore {
 
     Optional<RoomHead> head(long roomId);
 
-    /** Ghi một sự kiện; rỗng nghĩa là đã mất quyền ghi hoặc lệch seq (actor phải dừng hoặc đọc lại). */
+    /**
+     * Ghi một sự kiện. Rỗng nghĩa là đã mất quyền ghi hoặc lệch seq.
+     * @throws JournalAdmissionException cổng dự phòng từ chối ý định giữ tiền mới
+     */
     OptionalLong append(long roomId, long epoch, long expectedSeq, UUID recordId, short kind, byte[] payload);
 
     /**

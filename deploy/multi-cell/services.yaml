@@ -5,28 +5,33 @@ metadata:
 data:
   JAVA_TOOL_OPTIONS: "-Xms32m -Xmx192m -XX:ActiveProcessorCount=2"
   BZN_WALLET_REGION: regional
-  BZN_WALLET_DB_URL: jdbc:postgresql://__DB_IP__:5432/ledger
+  BZN_WALLET_DB_URL: "jdbc:postgresql://__DB_HOSTS__/ledger?targetServerType=primary&hostRecheckSeconds=1"
   BZN_WALLET_DB_USER: bzn
+  BZN_WALLET_DB_CONNECT_TIMEOUT_SECONDS: "1"
   BZN_WALLET_DB_PASSWORD_FILE: /run/pg/password
   BZN_WALLET_NATS_URLS: nats://__BUS_IP__:4222
   BZN_WALLET_BALANCES_STREAM: BALANCE_EVENTS
   BZN_WALLET_PARTITIONS: auto
+  BZN_WALLET_RETAIN_BALANCE_EVENTS: "true"
   BZN_WALLET_LANES: "2"
-  BZN_ROOM_DB_URL: jdbc:postgresql://__DB_IP__:5432/journal
+  BZN_WALLET_OUTBOX_POLL_MS: "20"
+  BZN_ROOM_DB_URL: "jdbc:postgresql://__DB_HOSTS__/journal?targetServerType=primary&hostRecheckSeconds=1"
   BZN_ROOM_DB_USER: bzn
+  BZN_ROOM_DB_CONNECT_TIMEOUT_SECONDS: "1"
   BZN_ROOM_DB_PASSWORD_FILE: /run/pg/password
   BZN_ROOM_NATS_URLS: nats://nats:4222
   BZN_ROOM_WALLET_REGION: regional
-  BZN_ROOM_PLACEMENT_GROUP: regional-round
+  BZN_ROOM_CELL: "__CELL__"
   BZN_ROOM_GAME: "1"
-  BZN_ROOM_IDS: "1"
+  BZN_ROOM_IDS: "1,2,3"
   BZN_GW_NATS_URL: nats://nats:4222
+  BZN_GW_REGION: regional
   BZN_GW_JWKS_FILE: /run/jwks/jwks.json
   BZN_GW_PORT: "18082"
   BZN_GW_IO_THREADS: "2"
   BZN_GW_REQUEST_TIMEOUT_MS: "1200"
   BZN_GW_TRANSPORT: NIO
-  BZN_ID_DB_URL: jdbc:postgresql://__DB_IP__:5432/identity
+  BZN_ID_DB_URL: "jdbc:postgresql://__DB_HOSTS__/identity?targetServerType=primary&hostRecheckSeconds=1"
   BZN_ID_DB_USER: bzn
   BZN_ID_DB_PASSWORD_FILE: /run/pg/password
   BZN_ID_OTP_KEY_FILE: /run/identity/otp-key

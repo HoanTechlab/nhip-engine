@@ -12,6 +12,7 @@ import bzn.cluster.room.RoomHost;
 import bzn.cluster.room.RoomIo;
 import bzn.cluster.room.SettlementDecision;
 import bzn.cluster.room.SettlementOutcome;
+import bzn.journal.JournalAdmissionException;
 import bzn.journal.JournalStore;
 import bzn.journal.JournalUnavailableException;
 import bzn.journal.Snapshot;
@@ -100,6 +101,8 @@ public final class JdbcRoomIo implements RoomIo {
                 OptionalLong seq = store.append(roomId, epoch, expectedSeq, record.recordId(), record.kind(),
                         record.payload());
                 o = seq.isPresent() ? new AppendOutcome.Committed(seq.getAsLong()) : new AppendOutcome.Lost();
+            } catch (JournalAdmissionException e) {
+                o = new AppendOutcome.Denied(e.rateLimited());
             } catch (JournalUnavailableException e) {
                 o = new AppendOutcome.Unknown();
             }

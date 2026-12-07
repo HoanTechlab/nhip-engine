@@ -1,6 +1,7 @@
 package bzn.journal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import bzn.testkit.containers.BznContainers;
 import java.sql.Connection;
@@ -109,6 +110,60 @@ class JournalSchemaTest {
             assertThat(partitions).containsOnly("room_journal_20261231", "room_journal_20270101");
             // Ghi lại một seq đã có (ví dụ chủ cũ thử lại) bị từ chối bởi room_head, không phụ thuộc ngày.
             assertThat(append(c, room, epoch, 4, "dup")).isNull();
+        }
+    }
+
+    @Test
+    void placedRoomRejectsExpiredOwnerAndStaysInTheCellThatRecoveredIt() throws SQLException {
+        long room = 5003;
+        try (var c = connect(); var s = c.createStatement()) {
+            s.execute("SELECT bzn_room_create(5003), bzn_node_renew('p-a', 'a', 30000), bzn_node_renew('p-b', 'b', 30000)");
+            s.execute("SELECT bzn_place_room(5003, 'journal-one', 'a', 'b')");
+            assertThat(fence(c, room, "p-b", 0)).isNull();
+            assertThat(fence(c, room, "p-a", 0)).isEqualTo(1);
+            assertThat(append(c, room, 1, 0, "before-loss")).isEqualTo(1);
+            s.execute("UPDATE node_lease SET expires_at = clock_timestamp() - interval '1 second' WHERE node_id = 'p-a'");
+            assertThat(append(c, room, 1, 1, "expired")).isNull();
+            assertThat(fence(c, room, "p-b", 1)).isEqualTo(2);
+            s.execute("SELECT bzn_node_renew('p-a', 'a', 30000)");
+            assertThat(fence(c, room, "p-a", 2)).isNull();
+            assertThat(append(c, room, 2, 1, "after-handoff")).isEqualTo(2);
+            try (var rows = s.executeQuery("SELECT active_cell, placement_epoch FROM room_placement WHERE room_id = 5003")) {
+                assertThat(rows.next()).isTrue();
+                assertThat(rows.getString(1)).isEqualTo("b");
+                assertThat(rows.getLong(2)).isEqualTo(2);
+            }
+        }
+    }
+
+    @Test
+    void delayedOrWrongTimelineRejectsNewIntentWithoutBlockingCommittedBet() throws SQLException {
+        long room = 5004;
+        try (var c = connect(); var s = c.createStatement()) {
+            c.setAutoCommit(false);
+            long epoch = fence(c, room, "test-dr", 0);
+            assertThat(append(c, room, epoch, 0, "accepted-intent")).isEqualTo(1);
+            s.execute("""
+                    INSERT INTO dr_admission(reduced_bets_per_second, approved, observed_at, replayed_at, replayed_timeline)
+                    SELECT 2, true, clock_timestamp(), clock_timestamp(), timeline_id + 1 FROM pg_control_checkpoint()
+                    """);
+            var beforeRejection = c.setSavepoint();
+            assertThatThrownBy(() -> append(c, room, epoch, 1, "wrong-timeline"))
+                    .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("BZ001"));
+            c.rollback(beforeRejection);
+            s.execute("UPDATE dr_admission SET replayed_timeline = (SELECT timeline_id FROM pg_control_checkpoint()), "
+                    + "observed_at=clock_timestamp()-interval '4 sec', replayed_at=clock_timestamp()");
+            beforeRejection = c.setSavepoint();
+            assertThatThrownBy(() -> append(c, room, epoch, 1, "stale-sample"))
+                    .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("BZ001"));
+            c.rollback(beforeRejection);
+            try (var result = s.executeQuery("""
+                    SELECT bzn_journal_append(5004, 1, 1, gen_random_uuid(), 2::smallint, ''::bytea)
+                    """)) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.getLong(1)).isEqualTo(2);
+            }
+            c.rollback();
         }
     }
 

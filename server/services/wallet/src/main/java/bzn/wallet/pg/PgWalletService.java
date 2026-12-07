@@ -76,6 +76,7 @@ public final class PgWalletService implements WalletService {
     private final Config config;
     private final Clock clock;
     private final OutboxPublisher publisher;
+    private final boolean retainEvents;
     private final WalletMetrics metrics = new WalletMetrics();
     private final AtomicLongArray epochs = new AtomicLongArray(AccountIds.PARTITIONS);
     private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
@@ -88,6 +89,11 @@ public final class PgWalletService implements WalletService {
     private volatile Fault fault;
 
     public PgWalletService(DataSource ds, Config config, Clock clock, OutboxPublisher publisher) {
+        this(ds, config, clock, publisher, false);
+    }
+
+    public PgWalletService(DataSource ds, Config config, Clock clock, OutboxPublisher publisher, boolean retainEvents) {
+        this.retainEvents = retainEvents;
         this.ds = ds;
         this.config = config;
         this.clock = clock;
@@ -357,9 +363,7 @@ public final class PgWalletService implements WalletService {
     }
 
     /**
-     * Phát một lô sự kiện của các phân vùng mình giữ (thuộc luồng này), rồi xoá. Phát ít nhất một lần: chết giữa phát và
-     * xoá thì lần sau phát lại; bên nhận chống trùng theo event_id. Xoá thay vì đánh dấu: sổ cái mới là bản ghi kiểm
-     * toán, outbox chỉ là hàng đợi.
+     * Phát ít nhất một lần. Khi giữ lịch sử, chỉ đánh dấu đã phát nếu thế hệ của lần phát vẫn còn hiệu lực.
      */
     int relayOnce(Connection c, int relay, int relays) throws Exception {
         List<Integer> mine = new ArrayList<>();
@@ -373,13 +377,15 @@ public final class PgWalletService implements WalletService {
         }
         List<OutboxPublisher.Event> events = new ArrayList<>();
         List<UUID> rows = new ArrayList<>();
-        try (PreparedStatement ps = c.prepareStatement("SELECT event_id, partition_id, topic, payload FROM outbox "
+        List<Long> deliveryEpochs = new ArrayList<>();
+        try (PreparedStatement ps = c.prepareStatement("SELECT event_id, partition_id, topic, payload, delivery_epoch FROM outbox "
                 + "WHERE published_at IS NULL AND partition_id = ANY(?) ORDER BY event_id LIMIT 500")) {
             ps.setArray(1, c.createArrayOf("int4", mine.toArray()));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     UUID id = rs.getObject(1, UUID.class);
                     rows.add(id);
+                    deliveryEpochs.add(rs.getLong(5));
                     if (BalanceEvents.TOPIC.equals(rs.getString(3))) {
                         events.addAll(BalanceEvents.split(id, rs.getInt(2), rs.getBytes(4)));
                     } else {
@@ -392,8 +398,18 @@ public final class PgWalletService implements WalletService {
             return 0;
         }
         publisher.publish(events);
-        try (PreparedStatement ps = c.prepareStatement("DELETE FROM outbox WHERE event_id = ANY(?)")) {
+        String markPublished = """
+                UPDATE outbox o SET published_at = clock_timestamp()
+                FROM unnest(?::uuid[], ?::bigint[]) sent(id, epoch)
+                WHERE o.event_id = sent.id AND o.delivery_epoch = sent.epoch AND o.published_at IS NULL
+                """;
+        String deletePublished = """
+                DELETE FROM outbox o USING unnest(?::uuid[], ?::bigint[]) sent(id, epoch)
+                WHERE o.event_id = sent.id AND o.delivery_epoch = sent.epoch AND o.published_at IS NULL
+                """;
+        try (PreparedStatement ps = c.prepareStatement(retainEvents ? markPublished : deletePublished)) {
             ps.setArray(1, c.createArrayOf("uuid", rows.toArray()));
+            ps.setArray(2, c.createArrayOf("int8", deliveryEpochs.toArray()));
             ps.executeUpdate();
         }
         metrics.outboxPublished.add(events.size());

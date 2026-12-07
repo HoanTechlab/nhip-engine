@@ -57,9 +57,11 @@ Hợp đồng, số đo và lệnh chạy lại nằm trong [biên bản P1.1–
 | ID | Trạng thái |
 | --- | --- |
 | MC-01 | Đạt luồng nhiều tiến trình ví trên một máy, client tra lại chủ từ PostgreSQL và đối soát sau mất phản hồi. |
-| MC-02 | Đã triển khai phân công động và kiểm tăng giảm worker Kubernetes. Đã kiểm nhiều gateway, Identity và game node trong một ô và dùng chung phiên Identity qua hai ô. Còn đo cập nhật cuốn chiếu và tải P1. |
-| MC-03 | Đã diễn tập tắt và phục hồi một ô trong hai Kubernetes trên một máy, gồm chuyển chủ ví, phòng và kết nối SDK. Còn bản sao ngoài ô, sự cố đứt liên kết, chuyển DB chính và kiểm miền lỗi độc lập. |
-| MC-04 | Kế hoạch P2. Phát lại stream, hạn mức tải, chuyển vùng và các cổng tải P2. |
+| MC-02 | Đã kiểm tăng giảm replica, đồng nhất phiên, cập nhật gateway cuốn chiếu và tải mẫu qua hai ô. Còn nghiệm thu tải đủ mức với hai game P1. |
+| MC-03 | Đã kiểm mất ô, đứt riêng leaf, quyền ghi và cân lại phòng theo ô, chuyển PostgreSQL chính có rào với hai bản sao. Còn kiểm miền lỗi hạ tầng độc lập. |
+| MC-04 | Đã kiểm phát lại stream từ outbox, cổng D-V2-12 với bản sao bất đồng bộ và p95 cập nhật số dư ở 48 vé/giây. Còn kiểm chuyển vùng độc lập và cổng tải dài P2. |
 
 Phạm vi và điều kiện nghiệm thu ở [kế hoạch nhiều tiến trình và nhiều cụm](../architecture/MULTI-INSTANCE-MULTI-CLUSTER.md).
 Số đo và cách dựng lại môi trường ở [biên bản hai ô](../sprints/P1-MULTI-CELL.md).
+
+[Biên bản phục hồi vùng](../sprints/P2-REGIONAL-RECOVERY.md) ghi kết quả MC-02 đến MC-04 trên lab.

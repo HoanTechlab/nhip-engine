@@ -11,7 +11,7 @@ import java.util.OptionalLong;
 import java.util.UUID;
 import javax.sql.DataSource;
 
-/** {@link JournalStore} trên PostgreSQL, dùng các hàm SQL của migration V1/V2. */
+/** {@link JournalStore} trên PostgreSQL, dùng các hàm SQL trong migration journal. */
 public final class JdbcJournalStore implements JournalStore {
 
     private final DataSource ds;
@@ -248,6 +248,12 @@ public final class JdbcJournalStore implements JournalStore {
                 return rs.wasNull() ? OptionalLong.empty() : OptionalLong.of(v);
             }
         } catch (SQLException e) {
+            if ("BZ001".equals(e.getSQLState())) {
+                throw new JournalAdmissionException(false, e);
+            }
+            if ("BZ002".equals(e.getSQLState())) {
+                throw new JournalAdmissionException(true, e);
+            }
             throw new JournalUnavailableException(e);
         }
     }

@@ -1,6 +1,7 @@
 package bzn.cluster.room;
 
 import bzn.cluster.room.AppendOutcome.Committed;
+import bzn.cluster.room.AppendOutcome.Denied;
 import bzn.cluster.room.AppendOutcome.Lost;
 import bzn.cluster.room.AppendOutcome.Unknown;
 import bzn.cluster.room.BetLedger.Bet;
@@ -39,7 +40,7 @@ public final class RoomHost {
      * Kết quả cho người đặt cược. Cuối cùng: HELD, REJECTED, EXCLUDED (vé bị loại khi khoá cược), CLOSED (ván đã
      * khoá, vé không được nhận). MOVED: phòng không phục vụ ở đây, gửi lại cùng actionId tới chủ hiện tại.
      */
-    public enum BetStatus { HELD, REJECTED, EXCLUDED, CLOSED, MOVED, MISMATCH, INVALID }
+    public enum BetStatus { HELD, REJECTED, EXCLUDED, CLOSED, MOVED, MISMATCH, INVALID, UNAVAILABLE, RATE_LIMITED }
 
     public record PlaceBet(UUID actionId, long round, long userId, int currency, long amount) {
     }
@@ -431,6 +432,19 @@ public final class RoomHost {
                 ledger.apply(new JournalEntry(c.seq(), epoch, rec.recordId(), rec.kind(), rec.payload()));
                 lastSeq = c.seq();
                 afterCommit(rec);
+                pump();
+            }
+            case Denied d -> {
+                if (inFlight.kind() != BetRoomCodec.BET_INTENT) {
+                    throw new IllegalStateException("replication gate refused " + inFlight);
+                }
+                UUID action = BetRoomCodec.readIntent(inFlight.payload()).actionId();
+                inFlight = null;
+                uncommittedActions.remove(action);
+                List<Object> targets = waiters.remove(action);
+                BetStatus status = d.rateLimited() ? BetStatus.RATE_LIMITED : BetStatus.UNAVAILABLE;
+                BetReply reply = new BetReply(action, status, null, ledger.round());
+                targets.forEach(target -> io.reply(target, reply));
                 pump();
             }
             case Lost l -> stop(Phase.STOPPED);

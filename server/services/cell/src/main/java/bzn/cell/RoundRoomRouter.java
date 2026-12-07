@@ -11,6 +11,7 @@ import io.nats.client.Dispatcher;
 import io.nats.client.Message;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.function.BooleanSupplier;
 
 /** Chuyển câu hỏi từ gateway tới tiến trình đang sở hữu phòng. Node trả lời thẳng vào inbox của gateway. */
 public final class RoundRoomRouter implements AutoCloseable {
@@ -19,8 +20,14 @@ public final class RoundRoomRouter implements AutoCloseable {
     private final JournalStore journal;
     private final long roomId;
     private final Dispatcher dispatcher;
+    private final BooleanSupplier regionAvailable;
 
     public RoundRoomRouter(Connection nats, JournalStore journal, long roomId) {
+        this(nats, journal, roomId, () -> true);
+    }
+
+    RoundRoomRouter(Connection nats, JournalStore journal, long roomId, BooleanSupplier regionAvailable) {
+        this.regionAvailable = regionAvailable;
         this.nats = nats;
         this.journal = journal;
         this.roomId = roomId;
@@ -36,6 +43,10 @@ public final class RoundRoomRouter implements AutoCloseable {
     private void route(Message request) {
         String inbox = request.getReplyTo();
         if (inbox == null) {
+            return;
+        }
+        if (!regionAvailable.getAsBoolean()) {
+            error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
             return;
         }
         try {

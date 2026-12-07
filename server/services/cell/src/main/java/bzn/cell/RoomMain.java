@@ -2,6 +2,7 @@ package bzn.cell;
 
 import bzn.cluster.node.NodeAgent;
 import bzn.core.id.Uuid7;
+import bzn.gateway.bus.RegionalProbe;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
 import bzn.runtime.RuntimeNode;
@@ -47,14 +48,15 @@ final class RoomMain {
         poolConfig.setMaximumPoolSize(12);
         poolConfig.setConnectionTimeout(2_000);
         String node = WalletMain.require("BZN_ROOM_NODE") + "-" + UUID.randomUUID();
-        String group = WalletMain.require("BZN_ROOM_PLACEMENT_GROUP");
+        String cell = WalletMain.require("BZN_ROOM_CELL");
         long game = Long.parseLong(WalletMain.require("BZN_ROOM_GAME"));
         var nats = Nats.connect(new Options.Builder()
                 .servers(WalletMain.require("BZN_ROOM_NATS_URLS").split(","))
                 .connectionName("bzn-room-" + node).maxReconnects(-1).connectionTimeout(IO_TIMEOUT).build());
-        try (var pool = new HikariDataSource(poolConfig)) {
+        String walletRegion = WalletMain.require("BZN_ROOM_WALLET_REGION");
+        try (var pool = new HikariDataSource(poolConfig); var region = new RegionalProbe(nats, walletRegion)) {
             var journal = new JdbcJournalStore(pool);
-            var commands = new WalletCommandClient(nats, WalletMain.require("BZN_ROOM_WALLET_REGION"), IO_TIMEOUT);
+            var commands = new WalletCommandClient(nats, walletRegion, IO_TIMEOUT);
             var port = new RoundWallet(commands, game,
                     bet -> Uuid7.timestampMillis(bet.transferId()) + Duration.ofDays(1).toMillis());
             var stop = new CountDownLatch(1);
@@ -67,14 +69,14 @@ final class RoomMain {
                     Thread.currentThread().interrupt();
                 }
             }));
-            try (var runtime = new RuntimeNode(new NodeAgent.Config(node, 8_000, 200), group, journal, port,
+            try (var runtime = new RuntimeNode(new NodeAgent.Config(node, 8_000, 200), cell, journal, port,
                     RoundRoomRoutes::reply, (from, room, reason) -> LOG.log(System.Logger.Level.INFO,
                     "Phòng {0} dừng trên {1} với trạng thái {2}", room, from, reason),
-                    error -> LOG.log(System.Logger.Level.WARNING, "Lỗi runtime phòng", error))) {
+                    error -> LOG.log(System.Logger.Level.WARNING, "Lỗi runtime phòng", error), region)) {
                 var routes = new ArrayList<AutoCloseable>();
                 try {
                     for (long room : rooms) {
-                        routes.add(new RoundRoomRouter(nats, journal, room));
+                        routes.add(new RoundRoomRouter(nats, journal, room, region));
                         routes.add(RoundRoomRoutes.forNode(nats, journal, room, runtime));
                     }
                     nats.flush(IO_TIMEOUT);

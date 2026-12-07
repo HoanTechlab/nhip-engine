@@ -52,3 +52,5 @@ Luồng đăng nhập, đổi khoá, phục hồi phòng và phép đo cập nh�
 Để chạy hai tiến trình ví và kiểm chuyển quyền cùng mã giao dịch, xem [biên bản P1.2](docs/agile/sprints/P1.2-WALLET-PROCESS.md).
 
 Để dựng hai Kubernetes trên một máy và diễn tập mất ô đang giữ phòng, xem [biên bản hai ô](docs/agile/sprints/P1-MULTI-CELL.md).
+
+Hướng dẫn cắt liên kết NATS, chuyển PostgreSQL chính, tái tạo stream, giới hạn nhận vé theo độ trễ dự phòng và đo tải thử nằm trong [biên bản phục hồi vùng](docs/agile/sprints/P2-REGIONAL-RECOVERY.md).

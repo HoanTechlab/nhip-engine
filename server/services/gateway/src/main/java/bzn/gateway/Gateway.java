@@ -4,6 +4,7 @@ import bzn.core.time.Clock;
 import bzn.gateway.auth.JwtVerifier;
 import bzn.gateway.bus.EventRouter;
 import bzn.gateway.bus.NatsBus;
+import bzn.gateway.bus.RegionalProbe;
 import bzn.gateway.metrics.GatewayMetrics;
 import bzn.gateway.session.Outbound;
 import bzn.gateway.session.Session;
@@ -53,13 +54,14 @@ public final class Gateway implements AutoCloseable {
     private final JwtVerifier verifier;
     private final ChannelGroup channels = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
     private final NatsBus bus;
+    private final RegionalProbe regionalProbe;
     private final EventRouter router;
     private final MultiThreadIoEventLoopGroup boss;
     private final MultiThreadIoEventLoopGroup workers;
     private final Channel serverChannel;
     private volatile boolean stopped;
 
-    private Gateway(GatewayConfig config, Clock clock) throws IOException, InterruptedException {
+    private Gateway(GatewayConfig config, Clock clock, String region) throws IOException, InterruptedException {
         this.config = config;
         this.clock = clock;
         this.verifier = new JwtVerifier(config.jwks(), config.issuer(), config.audience(), config.jwtSkewMs(), clock);
@@ -68,6 +70,7 @@ public final class Gateway implements AutoCloseable {
         EventRouter[] routerRef = new EventRouter[1];
         this.bus = new NatsBus(config.natsUrl(), "bzn-gateway-" + config.gatewayId(), config.natsDispatchers(),
                 msg -> routerRef[0].onMessage(msg));
+        this.regionalProbe = region == null ? null : bus.probeRegion(region);
         this.router = new EventRouter(bus);
         routerRef[0] = router;
         this.boss = transport.newGroup(1);
@@ -98,7 +101,16 @@ public final class Gateway implements AutoCloseable {
     }
 
     public static Gateway start(GatewayConfig config, Clock clock) throws IOException, InterruptedException {
-        return new Gateway(config, clock);
+        return start(config, clock, null);
+    }
+
+    static Gateway start(GatewayConfig config, Clock clock, String region)
+            throws IOException, InterruptedException {
+        return new Gateway(config, clock, region);
+    }
+
+    boolean regionAvailable() {
+        return regionalProbe == null || regionalProbe.getAsBoolean();
     }
 
     private void initPipeline(SocketChannel ch) {
@@ -205,6 +217,12 @@ public final class Gateway implements AutoCloseable {
 
     private void sweepSafely() {
         try {
+            if (!regionAvailable()) {
+                // Sổ đệm phiên không thấy sự kiện trong thời gian đứt đường vùng.
+                notifyDraining();
+                registry.all().forEach(this::dropSession);
+                return;
+            }
             long nowNanos = clock.nanos();
             long nowMs = clock.millis();
             for (Session s : registry.all()) {
@@ -231,6 +249,17 @@ public final class Gateway implements AutoCloseable {
      */
     public void drain() throws InterruptedException {
         serverChannel.close().sync();
+        notifyDraining();
+        long deadline = clock.nanos() + config.drainWaitMs() * 1_000_000L;
+        while (!channels.isEmpty() && clock.nanos() < deadline) {
+            Thread.sleep(10);
+        }
+    }
+
+    private void notifyDraining() {
+        if (channels.isEmpty()) {
+            return;
+        }
         byte[] frame = Frames.error(SystemOp.SYSTEM_OP_SERVER_DRAINING_VALUE, 0, 0,
                 ErrorCode.ERROR_CODE_SERVER_DRAINING, "gateway draining", 1000).toByteArray();
         for (Channel ch : channels) {
@@ -241,10 +270,6 @@ public final class Gateway implements AutoCloseable {
             } else {
                 ch.close();
             }
-        }
-        long deadline = clock.nanos() + config.drainWaitMs() * 1_000_000L;
-        while (!channels.isEmpty() && clock.nanos() < deadline) {
-            Thread.sleep(10);
         }
     }
 
@@ -267,6 +292,9 @@ public final class Gateway implements AutoCloseable {
     public void abort() {
         stopped = true;
         channels.close().awaitUninterruptibly(2, TimeUnit.SECONDS);
+        if (regionalProbe != null) {
+            regionalProbe.close();
+        }
         bus.close();
         boss.shutdownGracefully(0, 1, TimeUnit.SECONDS).awaitUninterruptibly(3, TimeUnit.SECONDS);
         workers.shutdownGracefully(0, 1, TimeUnit.SECONDS).awaitUninterruptibly(3, TimeUnit.SECONDS);

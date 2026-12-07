@@ -9,7 +9,8 @@ source deploy/multi-cell/versions.env
 state="$(realpath -m "$root/local/two-cells")"
 vm=deploy/multi-cell/vm.sh
 network=bzn-mc-net
-db=bzn-mc-db
+pg=deploy/multi-cell/postgres.sh
+db="$("$pg" primary)"
 bus=bzn-mc-bus
 namespace=bzn-cell
 leaf_image=bzn/multi-cell-nats:2.15.3
@@ -42,23 +43,8 @@ function secret() {
 
 function regional() {
     secret "$state/pg-password"
-    docker volume create --label bzn.multi-cell=local bzn-mc-pg >/dev/null
-    start_container "$db" -e POSTGRES_USER=bzn -e POSTGRES_DB=ledger -e POSTGRES_PASSWORD_FILE=/run/bzn-password \
-        --mount "type=bind,src=$state/pg-password,dst=/run/bzn-password,readonly" \
-        -v bzn-mc-pg:/var/lib/postgresql "$POSTGRES_IMAGE"
-
-    for _ in $(seq 1 30); do
-        if docker exec "$db" pg_isready -h 127.0.0.1 -q -U bzn -d ledger; then
-            break
-        fi
-        sleep 1
-    done
-    local database
-    for database in journal identity; do
-        if [[ "$(sql ledger -Atc "SELECT count(*) FROM pg_database WHERE datname='$database'")" == 0 ]]; then
-            docker exec "$db" createdb -U bzn "$database"
-        fi
-    done
+    "$pg" prepare
+    db="$("$pg" primary)"
     cat > "$state/nats.conf" <<'EOF'
 port: 4222
 server_name: regional
@@ -68,10 +54,41 @@ EOF
     docker volume create --label bzn.multi-cell=local bzn-mc-js >/dev/null
     start_container "$bus" --mount "type=bind,src=$state/nats.conf,dst=/etc/nats/bzn.conf,readonly" \
         -v bzn-mc-js:/data "$NATS_IMAGE" -c /etc/nats/bzn.conf
-    local nats=(docker run --rm --network "$network" "$NATS_BOX_IMAGE" nats --timeout 4s --server "nats://$bus:4222")
-    if ! "${nats[@]}" stream info BALANCE_EVENTS >/dev/null 2>&1; then
-        "${nats[@]}" stream add BALANCE_EVENTS --subjects 'user.*.out' --storage file --replicas 1 --defaults
+    ensure_stream
+    # Tín hiệu sức khoẻ thuộc broker vùng. PostgreSQL có thể đổi chủ mà không làm mất đường NATS.
+    start_container bzn-mc-region-probe --log-opt max-size=1m --log-opt max-file=2 "$NATS_BOX_IMAGE" \
+        nats --server "nats://$bus:4222" reply bzn.regional.health ok --queue regional-health
+    for _ in $(seq 1 10); do
+        if nats_cli request bzn.regional.health '' >/dev/null 2>&1; then return; fi
+        sleep 1
+    done
+    printf 'Bộ trả lời NATS vùng chưa sẵn sàng.\n' >&2
+    return 1
+}
+
+function nats_cli() {
+    [[ "$(docker inspect -f '{{index .Config.Labels "bzn.multi-cell"}}' "$bus")" == local ]]
+    docker run --rm --network "$network" "$NATS_BOX_IMAGE" nats --timeout 4s --server "nats://$bus:4222" "$@"
+}
+
+function ensure_stream() {
+    if ! nats_cli stream info BALANCE_EVENTS >/dev/null 2>&1; then
+        nats_cli stream add BALANCE_EVENTS --subjects 'user.*.out' --storage file --replicas 1 --defaults
     fi
+}
+
+function replay_balances() {
+    local replay="$1" from="$2" step
+    while true; do
+        step="$(sql ledger -Atv "job=$replay" -v "cutoff=$from" <<'SQL'
+SELECT queued, completed FROM bzn_wallet_replay_balances(:'job'::uuid, :'cutoff'::timestamptz, 500)
+SQL
+)"
+        if [[ "$step" == *'|t' ]]; then
+            printf '%s\n' "$step"
+            return
+        fi
+    done
 }
 
 function build_apps() {
@@ -93,7 +110,8 @@ function build_apps() {
 
 function load_images() {
     local cell="$1"
-    docker save "$app_image" "$leaf_image" | gzip -1 | "$vm" ssh "$cell" 'gzip -dc | sudo /usr/local/bin/k3s ctr images import -'
+    shift
+    docker save "$@" | gzip -1 | "$vm" ssh "$cell" 'gzip -dc | sudo /usr/local/bin/k3s ctr images import -'
 }
 
 function migrate() {
@@ -138,12 +156,32 @@ function deploy() {
     kube "$cell" create configmap gateway-jwks --from-file="$state/jwks.json" --dry-run=client -o yaml \
         | kube "$cell" apply -f -
     sed -e "s|__CELL__|$cell|g" -e "s|__APP_IMAGE__|$app_image|g" -e "s|__NATS_IMAGE__|$leaf_image|g" \
-        -e "s|__BUS_IP__|$(container_ip "$bus")|g" -e "s|__DB_IP__|$(container_ip "$db")|g" \
+        -e "s|__BUS_IP__|$(container_ip "$bus")|g" -e "s|__DB_HOSTS__|$("$pg" hosts)|g" \
         deploy/multi-cell/services.yaml | kube "$cell" apply -f -
 }
 
 function container_ip() {
     docker inspect -f '{{(index .NetworkSettings.Networks "bzn-mc-net").IPAddress}}' "$1"
+}
+
+function leaf_link() {
+    local cell="$1" mode="$2" broker
+    local nft=/var/lib/rancher/k3s/data/current/bin/aux/nft
+    broker="$(container_ip "$bus")"
+    [[ "$broker" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    if "$vm" ssh "$cell" "sudo $nft list table inet bzn_lab_leaf" >/dev/null 2>&1; then
+        "$vm" ssh "$cell" "sudo $nft delete table inet bzn_lab_leaf"
+    fi
+    if [[ "$mode" == off ]]; then
+        "$vm" ssh "$cell" "sudo $nft -f -" <<EOF
+table inet bzn_lab_leaf {
+  chain forward {
+    type filter hook forward priority -10;
+    ip daddr $broker tcp dport 7422 counter drop
+  }
+}
+EOF
+    fi
 }
 
 function ready() {
@@ -175,16 +213,45 @@ case "$action" in
         configure_identity
         migrate WALLET ledger migrate
         migrate ROOM journal room-migrate
+        sql journal <<'SQL'
+BEGIN;
+SELECT bzn_room_create(2), bzn_room_create(3);
+SELECT bzn_place_room(2, 'regional-round', 'a', 'b') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=2);
+SELECT bzn_place_room(3, 'regional-round', 'b', 'a') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=3);
+COMMIT;
+SQL
         for cell in a b; do
             "$vm" start "$cell"
-            load_images "$cell"
+            load_images "$cell" "$app_image" "$leaf_image"
             deploy "$cell"
         done
         ready a
         ready b
+        sql journal -Atc "SELECT bzn_place_room(1, 'regional-round', 'a', 'b')
+            WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=1)"
         ;;
     kube) kube "$@" ;;
+    load-image) load_images "$@" ;;
     sql) sql "$@" ;;
+    postgres) "$pg" "$@" ;;
+    dr) deploy/multi-cell/dr.sh "$@" ;;
+    move-room)
+        result="$(sql journal -Atv "room=$1" -v "epoch=$2" -v "target=$3" -v "standby=$4" <<'SQL'
+SELECT bzn_move_room(:'room'::bigint, :'epoch'::bigint, :'target', :'standby')
+SQL
+)"
+        [[ -n "$result" ]] || { printf 'Phân công phòng đã đổi hoặc ô đích chưa sẵn sàng.\n' >&2; exit 1; }
+        printf '%s\n' "$result"
+        ;;
+    leaf-off) leaf_link "$1" off ;;
+    leaf-on) leaf_link "$1" on ;;
+    stream-info) nats_cli stream info BALANCE_EVENTS --json ;;
+    stream-get) nats_cli stream get BALANCE_EVENTS "$1" --json ;;
+    stream-reset)
+        nats_cli stream rm BALANCE_EVENTS --force >/dev/null
+        ensure_stream
+        ;;
+    replay-balances) replay_balances "$@" ;;
     start)
         "$vm" start "$1"
         ready "$1"
