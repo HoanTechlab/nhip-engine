@@ -1,0 +1,14 @@
+[Unit]
+Description=Theo dõi ghi đồng bộ của PostgreSQL ví BitZero Next
+
+[Service]
+Type=exec
+EnvironmentFile=%E/bitzero-next/replication-monitor.env
+ExecStart=/bin/bash -c 'exec "$$BZN_MONITOR_WORKTREE/deploy/cell-local/replication.sh" watch'
+Restart=on-failure
+RestartSec=10s
+NoNewPrivileges=yes
+SyslogIdentifier=bzn-wallet-replication
+
+[Install]
+WantedBy=default.target
