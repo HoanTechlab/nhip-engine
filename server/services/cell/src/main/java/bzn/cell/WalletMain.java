@@ -19,11 +19,12 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.postgresql.ds.PGSimpleDataSource;
 
-/** Ví PostgreSQL chạy ở tiến trình riêng. Phân vùng được giao bằng cấu hình của ô thử. */
+/** Ví PostgreSQL chạy ở tiến trình riêng, hỗ trợ phân công tự động và cấu hình tĩnh. */
 public final class WalletMain {
 
     private static final int PLACEMENT_LOCK_NAMESPACE = 0x425a4e57;
@@ -34,23 +35,29 @@ public final class WalletMain {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && ("room".equals(args[0]) || "room-migrate".equals(args[0]))) {
+            RoomMain.run("room-migrate".equals(args[0]));
+            return;
+        }
         if (args.length == 1 && "migrate".equals(args[0])) {
-            WalletSchema.migrate(database());
+            WalletSchema.migrate(database("BZN_WALLET_"));
             return;
         }
         if (args.length != 0) {
-            throw new IllegalArgumentException("Tham số được hỗ trợ là migrate");
+            throw new IllegalArgumentException("Tham số được hỗ trợ là migrate, room và room-migrate");
         }
         String region = required("REGION");
-        String nodeId = required("NODE");
+        String partitionConfig = required("PARTITIONS");
+        boolean managed = "auto".equals(partitionConfig);
+        String nodeId = required("NODE") + (managed ? "-" + UUID.randomUUID() : "");
         WalletCommandRoutes.subject(region, nodeId); // kiểm địa chỉ trước khi nhận quyền ghi
-        int[] parts = partitions(required("PARTITIONS"));
+        int[] parts = managed ? new int[0] : partitions(partitionConfig);
         int lanes = Integer.parseInt(setting("LANES", "4"));
         if (lanes < 1 || lanes > 32) {
             throw new IllegalArgumentException("Số làn ví phải thuộc 1..32");
         }
         String stream = required("BALANCES_STREAM");
-        PGSimpleDataSource database = database();
+        PGSimpleDataSource database = database("BZN_WALLET_");
         var poolConfig = new HikariConfig();
         poolConfig.setDataSource(database);
         poolConfig.setPoolName("wallet");
@@ -64,8 +71,11 @@ public final class WalletMain {
             if (!info.getSubjects().contains("user.*.out") || info.getStorageType() != StorageType.File) {
                 throw new IllegalArgumentException("Stream số dư cần ghi tệp cho subject user.*.out");
             }
-            lockPlacement(placement, nodeId, parts);
-            serve(placement, pool, nats, region, nodeId, parts, lanes, stream);
+            WalletPlacement.requireMode(placement, managed);
+            if (!managed) {
+                lockPlacement(placement, nodeId, parts);
+            }
+            serve(placement, pool, nats, region, nodeId, parts, lanes, stream, managed);
         } finally {
             nats.close();
         }
@@ -73,7 +83,7 @@ public final class WalletMain {
 
     @SuppressWarnings("try") // Các bộ nhận tự đăng ký và giải phóng subscription trong vòng đời của ví.
     private static void serve(java.sql.Connection placement, HikariDataSource pool, Connection nats, String region,
-                              String nodeId, int[] parts, int lanes, String stream) throws Exception {
+                              String nodeId, int[] parts, int lanes, String stream, boolean managed) throws Exception {
         var settings = PgWalletService.Config.defaults(nodeId).withPartitions(parts).withLanes(lanes);
         // Hook SIGTERM chờ bộ nhận và làn ghi đóng trước khi JVM thoát.
         var stop = new CountDownLatch(1);
@@ -87,22 +97,45 @@ public final class WalletMain {
             }
         });
         Runtime.getRuntime().addShutdownHook(shutdown);
+        var membership = managed ? new WalletPlacement(placement, nodeId) : null;
         try (var wallet = new PgWalletService(pool, settings, Clock.system(),
                 WalletBalanceRoutes.publisher(nats.jetStream(), stream))) {
-            wallet.start();
+            if (managed) {
+                wallet.startManaged();
+            } else {
+                wallet.start();
+            }
             try (var commands = new WalletCommandRoutes(nats, region, nodeId, wallet);
-                 var directory = new WalletOwnerRoutes(nats, region, pool);
+                 var directory = new WalletOwnerRoutes(nats, region, pool, managed);
                  var balances = new WalletBalanceRoutes(nats, wallet)) {
                 nats.flush(NATS_TIMEOUT);
-                System.out.printf("WALLET_READY node=%s partitions=%d%n", nodeId, parts.length);
-                while (!stop.await(1, TimeUnit.SECONDS)) {
-                    if (!placement.isValid(2)) {
-                        throw new IllegalStateException("Mất kết nối giữ phân vùng, cần khởi động lại tiến trình ví");
-                    }
+                if (managed) {
+                    membership.tick(wallet);
                 }
+                System.out.printf("WALLET_READY node=%s partitions=%d%n", nodeId, wallet.ownedPartitions().length);
+                run(placement, nats, stop, membership, wallet);
             }
         } finally {
-            closed.countDown();
+            try {
+                if (membership != null && placement.isValid(2)) {
+                    membership.leave();
+                }
+            } finally {
+                closed.countDown();
+            }
+        }
+    }
+
+    private static void run(java.sql.Connection placement, Connection nats, CountDownLatch stop,
+                            WalletPlacement membership, PgWalletService wallet) throws Exception {
+        long interval = membership == null ? 1_000 : WalletPlacement.REFRESH_MS;
+        while (!stop.await(interval, TimeUnit.MILLISECONDS)) {
+            if (!placement.isValid(2)) {
+                throw new IllegalStateException("Mất kết nối giữ phân vùng, cần khởi động lại tiến trình ví");
+            }
+            if (membership != null && nats.getStatus() == Connection.Status.CONNECTED) {
+                membership.tick(wallet);
+            }
         }
     }
 
@@ -116,11 +149,11 @@ public final class WalletMain {
         return options.build();
     }
 
-    private static PGSimpleDataSource database() throws IOException {
+    static PGSimpleDataSource database(String prefix) throws IOException {
         var db = new PGSimpleDataSource();
-        db.setURL(required("DB_URL"));
-        db.setUser(required("DB_USER"));
-        Path secret = Path.of(required("DB_PASSWORD_FILE"));
+        db.setURL(require(prefix + "DB_URL"));
+        db.setUser(require(prefix + "DB_USER"));
+        Path secret = Path.of(require(prefix + "DB_PASSWORD_FILE"));
         if (!Files.isRegularFile(secret) || !PosixFilePermissions.fromString("rw-------")
                 .containsAll(Files.getPosixFilePermissions(secret))) {
             throw new IllegalArgumentException("Tệp mật khẩu PostgreSQL cần quyền riêng");
@@ -179,9 +212,13 @@ public final class WalletMain {
     }
 
     private static String required(String name) {
-        String value = setting(name, "");
+        return require("BZN_WALLET_" + name);
+    }
+
+    static String require(String key) {
+        String value = System.getenv().getOrDefault(key, "");
         if (value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu cấu hình BZN_WALLET_" + name);
+            throw new IllegalArgumentException("Thiếu cấu hình " + key);
         }
         return value;
     }

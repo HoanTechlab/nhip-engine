@@ -397,7 +397,11 @@ describe("resume", () => {
 });
 
 describe("rút êm và đổi gateway", () => {
-  it.each([SystemOp.ROOM_JOIN, SystemOp.ROOM_SNAPSHOT])("đổi gateway khi phòng đang đổi chủ ở op %s", async (op) => {
+  it.each([
+    [SystemOp.ROOM_JOIN, ErrorCode.ROOM_MOVED],
+    [SystemOp.ROOM_SNAPSHOT, ErrorCode.ROOM_MOVED],
+    [SystemOp.ROOM_JOIN, ErrorCode.OUTCOME_UNKNOWN],
+  ])("đổi gateway khi lệnh %s trong lúc chuyển phòng trả mã %s", async (op, code) => {
     const r = makeRig();
     const conn = r.make();
     const syncs: ResyncedEvent[] = [];
@@ -405,7 +409,7 @@ describe("rút êm và đổi gateway", () => {
     conn.start();
     await tick();
     await conn.joinRoom(ROOM);
-    r.b.failNext(op, { kind: "error", code: ErrorCode.ROOM_MOVED });
+    r.b.failNext(op, { kind: "error", code });
     r.a.abort();
     await tick(1000);
     expect(conn.currentUrl).toBe(GW_B);

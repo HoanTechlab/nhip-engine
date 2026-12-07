@@ -635,6 +635,8 @@ export class Connection {
         reason = "resume-failed";
         if (session.url === url || this.opts.tryResumeOnOtherGateway) {
           if (await this.tryResume(gen, session)) {
+            const owed = this.resyncOwed;
+            if (owed !== undefined) await this.resyncLink(gen, owed);
             this.linkReady(gen);
             return;
           }
@@ -646,18 +648,22 @@ export class Connection {
       }
 
       await this.authenticate(gen, url);
-      // Lượt chặn này bù mọi nợ trước đó; rớt giữa chừng thì `linkLost` ghi nợ lại.
-      this.resyncOwed = undefined;
-      this.resyncRunning = reason;
-      await this.resync(gen, reason, true);
-      if (gen !== this.gen) return;
-      this.resyncRunning = undefined;
+      await this.resyncLink(gen, reason);
       this.linkReady(gen);
     } catch (e) {
       if (gen !== this.gen) return;
       this.emitter.emit("error", { error: e, where: "link" });
       this.linkLost(gen, e instanceof Error ? e.message : "link failed", !this.linkEstablished);
     }
+  }
+
+  /** Hoàn tất vào lại phòng trước khi phát `ready` và gửi các lệnh đang chờ. */
+  private async resyncLink(gen: number, reason: string): Promise<void> {
+    this.assertLive(gen);
+    this.resyncOwed = undefined;
+    this.resyncRunning = reason;
+    await this.resync(gen, reason, true);
+    if (gen === this.gen) this.resyncRunning = undefined;
   }
 
   private async tryResume(gen: number, session: SessionInfo): Promise<boolean> {
@@ -721,7 +727,8 @@ export class Connection {
     this.assertLive(gen);
     if (blocking) this.setState("resyncing");
     const failedRooms: bigint[] = [];
-    const dead = (e: unknown) => !(e instanceof GatewayError) || e.retryable || e.code === ErrorCode.UNAUTHENTICATED;
+    const dead = (e: unknown) =>
+      !(e instanceof GatewayError) || e.retryable || e.outcomeUnknown || e.code === ErrorCode.UNAUTHENTICATED;
     const rooms = [...this.joined.entries()];
     const joined: bigint[] = [];
     await Promise.all(
@@ -810,7 +817,7 @@ export class Connection {
     if (gen !== this.gen) throw new ConnectionLostError("liên kết đã bị thay");
   }
 
-  /** Thử lại khi gateway giới hạn, dịch vụ tạm ngừng hoặc phòng đang đổi chủ (tối đa 3 lần). */
+  /** Thử lại các lệnh đồng bộ có thể lặp, kể cả khi gateway cũ trả OUTCOME_UNKNOWN cho ROOM_JOIN. */
   private async sendForResync(gen: number, op: number, body: Uint8Array, room?: bigint): Promise<Envelope> {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -818,7 +825,10 @@ export class Connection {
       } catch (e) {
         const retry =
           e instanceof GatewayError &&
-          (e.code === ErrorCode.RATE_LIMITED || e.code === ErrorCode.UNAVAILABLE || e.code === ErrorCode.ROOM_MOVED);
+          (e.outcomeUnknown ||
+            e.code === ErrorCode.RATE_LIMITED ||
+            e.code === ErrorCode.UNAVAILABLE ||
+            e.code === ErrorCode.ROOM_MOVED);
         if (!retry || attempt >= RESYNC_RETRIES) throw e;
         await this.pause(gen, Math.max(e.retryAfterMs, 100));
       }

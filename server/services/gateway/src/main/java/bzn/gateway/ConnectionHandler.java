@@ -355,7 +355,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             added = true;
         }
         boolean wasAdded = added;
-        forwardToRoom(env, false, t0, ok -> {
+        forwardToRoom(env, true, t0, ok -> {
             if (!ok && wasAdded) {
                 session.rooms().remove(room);
                 gw.router().unsubscribeRoom(room, session);
@@ -385,22 +385,22 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         forwardToRoom(env, false, t0, null);
     }
 
-    private void forwardToRoom(Envelope env, boolean readOnly, long t0, Consumer<Boolean> done) {
+    private void forwardToRoom(Envelope env, boolean retrySafe, long t0, Consumer<Boolean> done) {
         if (env.getRoom() == 0) {
             send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "room required", 0));
             return;
         }
-        forward(env, Subjects.roomIn(env.getRoom()), readOnly, t0, done);
+        forward(env, Subjects.roomIn(env.getRoom()), retrySafe, t0, done);
     }
 
     // ---- chuyển lệnh qua NATS ----
 
     /**
-     * Gửi lệnh bằng NATS request–reply. {@code readOnly}: lệnh chỉ đọc, an toàn gửi lại; hết giờ thì trả UNAVAILABLE.
+     * Gửi lệnh bằng NATS request–reply. {@code retrySafe}: lệnh đọc hoặc vào phòng có thể lặp; hết giờ thì trả UNAVAILABLE.
      * Lệnh có thể đổi trạng thái mà hết giờ thì trả OUTCOME_UNKNOWN (lệnh đã rời gateway, kết quả chưa rõ: client
      * tra lại theo actionId, không tạo lệnh mới). Không có ai nhận thì lệnh chắc chắn chưa chạy: UNAVAILABLE.
      */
-    private void forward(Envelope env, String subject, boolean readOnly, long t0, Consumer<Boolean> done) {
+    private void forward(Envelope env, String subject, boolean retrySafe, long t0, Consumer<Boolean> done) {
         Headers h = new Headers();
         h.add(NatsHeaders.USER, Long.toUnsignedString(session.userId));
         h.add(NatsHeaders.SESSION, session.id);
@@ -427,15 +427,15 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         gw.metrics().commands.increment();
         gw.metrics().inbound.record(inbound);
         ClientConnection c = conn;
-        f.whenComplete((msg, err) -> onReply(c, env, readOnly, inbound, done, msg, err));
+        f.whenComplete((msg, err) -> onReply(c, env, retrySafe, inbound, done, msg, err));
     }
 
     /** Chạy ở luồng jnats. */
-    private void onReply(ClientConnection c, Envelope req, boolean readOnly, long inboundNanos,
+    private void onReply(ClientConnection c, Envelope req, boolean retrySafe, long inboundNanos,
                          Consumer<Boolean> done, Message msg, Throwable err) {
         long tReply = clock.nanos();
         if (err != null) {
-            Envelope e = failure(req, err, readOnly);
+            Envelope e = failure(req, err, retrySafe);
             c.send(e.toByteArray());
             if (done != null) {
                 done.accept(false);
@@ -465,12 +465,12 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         });
     }
 
-    private Envelope failure(Envelope req, Throwable err, boolean readOnly) {
+    private Envelope failure(Envelope req, Throwable err, boolean retrySafe) {
         Throwable cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
         if (cause instanceof TimeoutException || cause instanceof CancellationException
                 && !String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT).contains("no responders")) {
             gw.metrics().requestTimeouts.increment();
-            if (!readOnly) {
+            if (!retrySafe) {
                 return Frames.error(req.getOp(), req.getRid(), req.getRoom(),
                         ErrorCode.ERROR_CODE_OUTCOME_UNKNOWN, "no reply in time; check by actionId", 0);
             }

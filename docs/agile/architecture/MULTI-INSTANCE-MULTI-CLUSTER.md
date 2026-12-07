@@ -9,10 +9,10 @@ Thêm instance (tiến trình phục vụ) để tăng lượng kết nối, ph�
 phân bổ tải và giảm phạm vi sự cố. Các ô chạy cùng ứng dụng, phiên bản giao thức và cấu hình vùng. Client có thể
 sang gateway ở ô khác và tiếp tục dùng đúng tài khoản, phòng, mã lệnh và số dư.
 
-P1 dùng một ô với nhiều tiến trình. P2 ưu tiên hai ô ứng dụng hoạt động đồng thời, cùng truy cập lớp PostgreSQL cấp
-vùng có vòng đời vận hành độc lập với hai ô. Sổ ví vẫn có một bản chính. Mỗi phòng trỏ về một nhóm journal có bản
-chính và bản sao riêng theo quy hoạch dữ liệu. Cụm ứng dụng có thể khởi động lại độc lập với DB. Số DB journal
-và cách đặt bản sao dựa trên tải và các miền lỗi của hạ tầng đích.
+P1 nghiệm thu nhiều tiến trình trong ô và diễn tập thêm một ô trên cùng máy. P2 dùng hai ô ứng dụng hoạt động
+đồng thời, cùng truy cập lớp PostgreSQL cấp vùng có vòng đời vận hành độc lập với hai ô. Sổ ví có một bản chính.
+Mỗi phòng trỏ về một nhóm journal có bản chính và bản sao theo quy hoạch dữ liệu. Số DB journal và vị trí bản
+sao dựa trên tải và các miền lỗi của hạ tầng đích.
 
 ```mermaid
 flowchart LR
@@ -27,9 +27,9 @@ flowchart LR
       GB --> NB[NATS B]
       NB --> RB[Game node B1 B2]
     end
-    NA <--> NB
-    NA --> W[Tiến trình ví cấp vùng]
-    NB --> W
+    NA <--> N[NATS cấp vùng và JetStream]
+    NB <--> N
+    N <--> W[Tiến trình ví cấp vùng]
     W --> D[(Một bản chính sổ ví)]
     RA --> J[(Bản chính journal của phòng)]
     RB --> J
@@ -41,10 +41,10 @@ flowchart LR
 | --- | --- |
 | Gateway | Mọi replica đọc cùng tập khoá công khai và cấu hình phiên bản. Kết nối và bộ đệm phát lại nằm trong RAM của gateway đang phục vụ. Khi đổi gateway hoặc thiếu sự kiện, SDK vào lại phòng, đọc ảnh chụp và lấy số dư. Khi giảm replica, ngừng nhận kết nối mới rồi báo `SERVER_DRAINING`. |
 | Game node | Mỗi phòng có một chủ tại một thời điểm. PostgreSQL lưu `room_head.owner_epoch`, `last_seq` và lease (quyền có thời hạn) theo đồng hồ DB. Chủ mới tăng thế hệ, phục hồi journal và xử lý tác vụ dở rồi mới phục vụ. Lệnh cũ và mới dùng cùng `actionId` và `transferId` đã lưu. Hạn ván, phiên bản luật và kết quả ngẫu nhiên đã chốt đi theo journal. |
-| Ví cấp vùng | Dùng một DB ghi cho 1.024 phân vùng logic. Mỗi phân vùng có một tiến trình ghi tại một thời điểm và `partition_head.owner_epoch` được kiểm trong giao dịch. Mọi ô gọi cùng vùng ví. Thêm worker để chia lại phân vùng, với ngân sách kết nối DB tính cho cả vùng. |
+| Ví cấp vùng | Dùng một DB ghi cho 1.024 phân vùng logic. Mỗi phân vùng có một tiến trình ghi tại một thời điểm và `partition_head.owner_epoch` được kiểm trong giao dịch. Mọi ô gọi cùng vùng ví. Thêm worker để chia lại phân vùng theo rendezvous hashing và lease ở DB, với ngân sách kết nối tính cho cả vùng. |
 | Số dư và lịch sử | Ghi biến động và outbox trong một giao dịch. Mỗi sự kiện có `eventId`, bên nhận lưu hoặc xử lý chống trùng. Số dư dùng phiên bản `(epoch, version)` riêng từng loại tiền, và điểm đọc từ bản chính để phục vụ ảnh chụp. Phân biệt thế hệ quyền ghi của worker với thế hệ nguồn số dư. |
 | Identity và cấu hình | Replica Identity đọc cùng DB tài khoản và phiên, dùng chung khoá HMAC OTP và tập khoá ký được quản lý tập trung. Công bố khoá công khai cho các gateway trước khi ký bằng khoá mới. Cấp cấu hình đã ký theo vùng và phiên bản, gắn phiên bản luật với từng ván trước khi nhận cược. |
-| NATS và bộ đệm | NATS chuyển lệnh và sự kiện. Nhóm đăng ký dùng cho đọc số dư và công việc chỉ một bản cần thực hiện. Sự kiện người chơi phát đến mọi gateway có phiên. PostgreSQL quyết định quyền ghi và dữ liệu bền. Cache tuyến có hạn, làm mới khi gặp `ROOM_MOVED` hoặc `NOT_OWNER`. |
+| NATS và bộ đệm | NATS leaf nối mỗi ô với broker vùng, nơi lưu một stream số dư logic. Nhóm đăng ký dùng cho đọc số dư và công việc chỉ một bản cần thực hiện. Sự kiện người chơi phát đến mọi gateway có phiên. PostgreSQL quyết định quyền ghi và dữ liệu bền. Cache tuyến có hạn, làm mới khi gặp `ROOM_MOVED` hoặc `NOT_OWNER`. |
 
 Tài liệu tham chiếu [nhóm đăng ký và request/reply của NATS](https://docs.nats.io/learn/core-nats/#queue-groups),
 [stream và xác nhận JetStream](https://docs.nats.io/learn/jetstream/your-first-stream), [quorum của CloudNativePG](https://cloudnative-pg.io/docs/1.30/failover/#failover-quorum-quorum-based-failover).
@@ -92,6 +92,23 @@ Tài liệu tham chiếu [nhóm đăng ký và request/reply của NATS](https:/
 | **MC-03 · P2** | Hai cụm có mạng và định tuyến theo ô. Dựng kết nối NATS giữa hai ô và journal có bản sao ngoài ô. Thêm quy trình chuyển DB chính và rào ô cũ. | Diễn tập mất kết nối giữa ô, mất cả ô, chủ cũ quay lại và trình tự lỗi khi đang chuyển quyền. Đối soát từ các mã đã nhận xác nhận, kiểm số chủ đang ghi và buộc client đồng bộ lại khi đổi gateway. Bước đầu dùng hai cụm trên máy dev, nghiệm thu miền lỗi dùng hạ tầng độc lập. |
 | **MC-04 · P2** | Phát lại sau mất stream, giám sát bản sao vùng dự phòng và giới hạn nhận lệnh theo D-V2-12. Chạy T-P2-L1..L4 theo từng kịch bản. | Đo 200.000 người chơi đồng thời mỗi ô, phòng 50.000 người với 10.000 cược/giây, ví có bản sao đồng bộ chạy trong 2 giờ và tải trộn có sự cố. Đo cập nhật số dư khác ô p95 dưới 300 ms. Diễn tập chuyển vùng sau khi chốt cam kết RPO/RTO, tức mức mất dữ liệu cho phép và thời gian phục hồi. |
 
-MC-01 đã kiểm với PostgreSQL, NATS và dữ liệu thử. MC-02 dùng phòng mẫu để thử cập nhật cuốn chiếu, rồi kiểm lại với
-game P1. MC-03 cần hợp đồng phân công phòng theo ô, cách bố trí bản sao
-được kiểm và quy trình nâng bản sao. Dữ liệu của P2 quyết định nhu cầu tách DB ví vật lý và ngân sách hạ tầng.
+## Phần đã kiểm trên máy cục bộ
+
+MC-01 đạt cấu hình tĩnh. MC-02 đã có phân công động và kiểm thêm, rút, tắt worker. Bước đầu MC-03 chạy trên
+hai cụm Kubernetes thật trong hai VM. Cả hai ô phục vụ cùng danh tính, journal và sổ ví. Khi tắt cả ô đang
+giữ phòng, ô sống nhận lại phân vùng ví và phòng. SDK vào lại phòng và gửi lặp đúng mã lệnh. Cấu hình và
+phép đo theo [ADR-0018](decisions/0018-dynamic-wallet-and-two-cell-lab.md) và
+[biên bản nghiệm thu](../sprints/P1-MULTI-CELL.md).
+
+## Trình tự lên hạ tầng nhiều máy
+
+1. Hoàn tất MC-02 trên hai game P1. Chốt ngân sách kết nối PostgreSQL theo số worker tối đa, tăng giảm số
+   gateway và game node ở tải P1, kiểm rút êm và phiên bản liền kề. Dùng ca WebSocket nhiều ô để hồi quy.
+2. Tách mạng ô và lớp dữ liệu vùng. Bổ sung bảng phân công phòng theo ô, lưu nhóm journal và thế hệ phân
+   công tại PostgreSQL. Khi mất đường tới broker vùng, dừng nhận lệnh cần xác nhận ở vùng và bàn giao
+   sau khi quyền cũ hết hạn. Thử riêng mất liên kết, mất ô và quay lại.
+3. Đặt bản sao đồng bộ đủ điều kiện xác nhận ngoài miền lỗi của DB chính cho journal và ledger. Chạy chuyển
+   DB khi mất bản chính và khi mất nguồn đủ quorum. Kiểm WAL đã xác nhận, đúng một chủ ghi, đối soát vé và sổ
+   cái sau khi bản chính cũ quay lại.
+4. Triển khai nguồn phát lại stream và chỉ số giám sát theo MC-04. Chạy T-P2-L1..L4 để chốt giới hạn tăng
+   replica và tài nguyên, rồi diễn tập chuyển vùng với các cam kết đã duyệt.
