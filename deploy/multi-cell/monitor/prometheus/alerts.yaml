@@ -1,0 +1,66 @@
+groups:
+  - name: bzn-lab
+    rules:
+      - alert: BznLabSnapshotMissing
+        expr: absent(bzn_lab_snapshot_unixtime_seconds) or time() - bzn_lab_snapshot_unixtime_seconds > 25
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: Bộ lấy số đo của lab đã ngừng cập nhật
+      - alert: BznLabSourceDown
+        expr: bzn_lab_source_up == 0
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mất số đo từ {{ $labels.source }} {{ $labels.cell }} {{ $labels.pod }}"
+      - alert: BznGatewayCellUnavailable
+        expr: bzn_lab_gateway_ready_count < 1
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Ô {{ $labels.cell }} hết gateway sẵn sàng"
+      - alert: BznRoomsUnowned
+        expr: bzn_rooms_unowned > 0
+        for: 20s
+        labels:
+          severity: critical
+        annotations:
+          summary: Có phòng chưa được node còn lease phục vụ
+      - alert: BznWalletPartitionsUnowned
+        expr: bzn_wallet_partitions_unowned > 0
+        for: 20s
+        labels:
+          severity: critical
+        annotations:
+          summary: Có phân vùng ví chưa có tiến trình giữ lease
+      - alert: BznOutboxStalled
+        expr: bzn_outbox_oldest_pending_seconds > 10
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: Sự kiện số dư chờ phát quá 10 giây
+      - alert: BznWalletHoldOverdue
+        expr: bzn_wallet_hold_overdue_seconds > 24
+        for: 5s
+        labels:
+          severity: critical
+        annotations:
+          summary: Khoản giữ vẫn tồn tại sau khi hết hạn 24 giây
+      - alert: BznPostgresSyncMissing
+        expr: bzn_postgres_sync_streaming < 1
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: Bản chính không có bản sao đồng bộ đang truyền WAL
+      - alert: BznDrAdmissionRestricted
+        expr: bzn_dr_admission{mode=~"limited|blocked"} == 1
+        for: 5s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cổng nhận cược DR ở chế độ {{ $labels.mode }}"

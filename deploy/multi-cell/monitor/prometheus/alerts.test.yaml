@@ -1,0 +1,70 @@
+rule_files:
+  - alerts.yaml
+
+evaluation_interval: 5s
+
+tests:
+  - interval: 5s
+    input_series:
+      - series: bzn_lab_snapshot_unixtime_seconds{job="bzn-lab",instance="metrics:9100"}
+        values: 0+5x12
+      - series: bzn_lab_gateway_ready_count{cell="a",job="bzn-lab",instance="metrics:9100"}
+        values: '1 0 0 0 1+0x8'
+      - series: bzn_lab_gateway_ready_count{cell="b",job="bzn-lab",instance="metrics:9100"}
+        values: 1+0x12
+      - series: bzn_dr_admission{mode="limited",job="bzn-lab",instance="metrics:9100"}
+        values: '0 1 1 1 0+0x8'
+      - series: bzn_postgres_sync_streaming{job="bzn-lab",instance="metrics:9100"}
+        values: '2 0 0 0 1+0x8'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: BznGatewayCellUnavailable
+      - eval_time: 15s
+        alertname: BznGatewayCellUnavailable
+        exp_alerts:
+          - exp_labels: {cell: a, job: bzn-lab, instance: "metrics:9100", severity: critical}
+            exp_annotations: {summary: "Ô a hết gateway sẵn sàng"}
+      - eval_time: 20s
+        alertname: BznGatewayCellUnavailable
+      - eval_time: 15s
+        alertname: BznPostgresSyncMissing
+        exp_alerts:
+          - exp_labels: {job: bzn-lab, instance: "metrics:9100", severity: critical}
+            exp_annotations: {summary: "Bản chính không có bản sao đồng bộ đang truyền WAL"}
+      - eval_time: 20s
+        alertname: BznPostgresSyncMissing
+      - eval_time: 10s
+        alertname: BznDrAdmissionRestricted
+        exp_alerts:
+          - exp_labels: {mode: limited, job: bzn-lab, instance: "metrics:9100", severity: warning}
+            exp_annotations: {summary: "Cổng nhận cược DR ở chế độ limited"}
+      - eval_time: 20s
+        alertname: BznDrAdmissionRestricted
+      - eval_time: 60s
+        alertname: BznLabSnapshotMissing
+
+  - interval: 5s
+    input_series:
+      - series: bzn_lab_snapshot_unixtime_seconds{job="bzn-lab",instance="metrics:9100"}
+        values: '0 5+0x9 55 60'
+      - series: bzn_wallet_hold_overdue_seconds{job="bzn-lab",instance="metrics:9100"}
+        values: '0 24 25 25 0+0x8'
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: BznLabSnapshotMissing
+      - eval_time: 45s
+        alertname: BznLabSnapshotMissing
+        exp_alerts:
+          - exp_labels: {job: bzn-lab, instance: "metrics:9100", severity: warning}
+            exp_annotations: {summary: "Bộ lấy số đo của lab đã ngừng cập nhật"}
+      - eval_time: 55s
+        alertname: BznLabSnapshotMissing
+      - eval_time: 10s
+        alertname: BznWalletHoldOverdue
+      - eval_time: 15s
+        alertname: BznWalletHoldOverdue
+        exp_alerts:
+          - exp_labels: {job: bzn-lab, instance: "metrics:9100", severity: critical}
+            exp_annotations: {summary: "Khoản giữ vẫn tồn tại sau khi hết hạn 24 giây"}
+      - eval_time: 20s
+        alertname: BznWalletHoldOverdue

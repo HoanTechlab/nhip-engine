@@ -1,0 +1,420 @@
+{
+  "uid": "bzn-multi-cell",
+  "title": "bitzero-next · Hai cụm thử",
+  "schemaVersion": 42,
+  "version": 1,
+  "editable": false,
+  "refresh": "10s",
+  "tags": [
+    "bitzero-next"
+  ],
+  "timezone": "browser",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Gateway sẵn sàng theo ô",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bzn_lab_gateway_ready_count",
+          "legendFormat": "Ô {{cell}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Kết nối và phiên theo ô",
+      "description": "Số phiên lưu trên từng gateway được cộng theo ô, có thể gồm cùng người chơi trên nhiều pod.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (cell) (bzn_gateway_connections)",
+          "legendFormat": "Kết nối ô {{cell}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (cell) (bzn_gateway_sessions)",
+          "legendFormat": "Phiên lưu trên gateway ô {{cell}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Lệnh và số lần quá hạn mỗi giây",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (cell) (rate(bzn_gateway_commands_total[1m]))",
+          "legendFormat": "Lệnh ô {{cell}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (cell) (rate(bzn_gateway_request_timeouts_total[1m]))",
+          "legendFormat": "Quá hạn ô {{cell}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "p99 xử lý tại gateway",
+      "description": "Thời gian xử lý tại gateway tính trên toàn bộ lệnh kể từ khi pod chạy.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bzn_gateway_processing_p99_seconds",
+          "legendFormat": "{{cell}} · {{pod}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Node và phòng có chủ",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bzn_room_nodes_live",
+          "legendFormat": "Node ô {{cell}}"
+        },
+        {
+          "refId": "B",
+          "expr": "bzn_rooms_owned",
+          "legendFormat": "Phòng ô {{cell}}"
+        },
+        {
+          "refId": "C",
+          "expr": "bzn_rooms_unowned",
+          "legendFormat": "Phòng chưa có chủ"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Ví và hàng đợi số dư",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bzn_wallet_partitions_unowned",
+          "legendFormat": "Phân vùng ví chưa có chủ"
+        },
+        {
+          "refId": "B",
+          "expr": "bzn_outbox_pending",
+          "legendFormat": "Sự kiện số dư chờ phát"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Tuổi của sự kiện và khoản giữ",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 21
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bzn_outbox_oldest_pending_seconds",
+          "legendFormat": "Sự kiện lâu nhất"
+        },
+        {
+          "refId": "B",
+          "expr": "bzn_wallet_oldest_hold_seconds",
+          "legendFormat": "Khoản giữ lâu nhất"
+        },
+        {
+          "refId": "C",
+          "expr": "bzn_wallet_hold_overdue_seconds",
+          "legendFormat": "Thời gian quá hạn lâu nhất"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Bản sao và cổng nhận cược DR",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 21
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bzn_postgres_sync_streaming",
+          "legendFormat": "Bản sao đồng bộ"
+        },
+        {
+          "refId": "B",
+          "expr": "bzn_dr_admission",
+          "legendFormat": "DR {{mode}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Tuổi dữ liệu trên bản sao DR",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bzn_dr_replay_age_seconds",
+          "legendFormat": "Tuổi dữ liệu DR"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Nguồn số đo",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bzn-lab-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 28
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bzn_lab_source_up",
+          "legendFormat": "{{source}} {{cell}} {{pod}}"
+        }
+      ]
+    }
+  ]
+}
