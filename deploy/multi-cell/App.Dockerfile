@@ -4,3 +4,4 @@ WORKDIR /opt/bzn
 COPY cell/ cell/
 COPY gateway/ gateway/
 COPY identity/ identity/
+COPY test-games.jar examples/test-games.jar

@@ -34,6 +34,11 @@ public record BauCua(long bettingMillis, IntUnaryOperator random) implements Rou
     }
 
     @Override
+    public List<Integer> outcome(int result) {
+        return dice(result);
+    }
+
+    @Override
     public long payout(BetIntent bet, int result) {
         long matches = dice(result).stream().filter(v -> v == bet.selection()).count();
         if (matches == 0) {

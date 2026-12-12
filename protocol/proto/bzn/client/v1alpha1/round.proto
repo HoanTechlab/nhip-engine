@@ -50,3 +50,21 @@ message RoundState {
   uint64 result_round = 4;
   repeated BauCuaFace dice = 5;
 }
+
+// Cùng trường và kiểu trên đường truyền với RoundBetRequest, cho mọi lựa chọn int32.
+message RoundAction {
+  string action_id = 1;
+  uint64 round = 2;
+  bzn.common.v1alpha1.Currency currency = 3;
+  int64 amount = 4;
+  int32 selection = 5;
+}
+
+// Giữ số hiệu trường của RoundState để client cũ vẫn đọc được phòng mẫu.
+message RoundView {
+  uint64 round = 1;
+  bool bets_open = 2;
+  int64 bet_closes_at_ms = 3;
+  uint64 result_round = 4;
+  repeated int32 outcome = 5;
+}

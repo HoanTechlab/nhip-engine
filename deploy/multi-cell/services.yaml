@@ -22,10 +22,7 @@ data:
   BZN_ROOM_NATS_URLS: nats://nats:4222
   BZN_ROOM_WALLET_REGION: regional
   BZN_ROOM_CELL: "__CELL__"
-  BZN_ROOM_GAME: "1"
-  BZN_ROOM_IDS: "1,2,3,4,5"
-  BZN_ROOM_BAU_CUA_ID: "4"
-  BZN_ROOM_MINI_POKER_ID: "5"
+  BZN_ROOM_BINDINGS: "__ROOM_BINDINGS__"
   BZN_GW_NATS_URL: nats://nats:4222
   BZN_GW_REGION: regional
   BZN_GW_MANAGEMENT: "true"
@@ -161,7 +158,7 @@ spec:
         - name: room
           image: __APP_IMAGE__
           imagePullPolicy: Never
-          command: ["/opt/bzn/cell/bin/cell", "room"]
+          command: ["java", "-cp", "/opt/bzn/cell/lib/*:/opt/bzn/examples/test-games.jar", "bzn.cell.WalletMain", "room"]
           envFrom: [{ configMapRef: { name: cell-settings } }]
           env:
             - name: POD_UID

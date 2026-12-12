@@ -1,47 +1,50 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
-  type BauCuaFace,
   type Currency,
   InstantOp,
+  type InstantReceipt,
+  InstantReceiptSchema,
   type RoomSnapshotResponse,
   RoomSnapshotResponseSchema,
-  RoundBetRequestSchema,
+  RoundActionSchema,
   RoundBetResponseSchema,
   RoundOp,
-  type RoundState,
-  RoundStateSchema,
+  type RoundView,
+  RoundViewSchema,
   SpinRequestSchema,
-  SpinResponseSchema,
+  StateCommandSchema,
+  StateOp,
+  StateReceiptSchema,
 } from "@bzn/protocol";
 import type { Connection } from "./connection.js";
 
-/** Dùng chung Connection với sảnh, số dư và các game khác. */
-export class BauCuaRoom {
+abstract class WatchedRoom<T> {
   constructor(
-    private readonly connection: Connection,
+    protected readonly connection: Connection,
     readonly roomId: bigint,
   ) {}
 
+  protected abstract readonly eventOp: number;
+  protected abstract decode(snapshot: RoomSnapshotResponse): T;
+
   async join() {
-    return fromBinary(RoundStateSchema, (await this.connection.joinRoom(this.roomId)).state);
+    return this.decode(await this.connection.joinRoom(this.roomId));
   }
 
   async state() {
-    return fromBinary(RoundStateSchema, (await this.connection.getRoomSnapshot(this.roomId)).state);
+    return this.decode(await this.connection.getRoomSnapshot(this.roomId));
   }
 
-  /** Nhận ảnh chụp khi vào lại phòng và tin trạng thái đã commit, theo thứ tự journal. */
-  watch(listener: (state: RoundState) => void) {
+  /** Gộp sự kiện với ảnh chụp khi vào phòng và khi đồng bộ lại theo phiên bản đã ghi. */
+  watch(listener: (state: T) => void) {
     let version = BigInt(-1);
     const load = (snapshot: RoomSnapshotResponse) => {
       if (BigInt(snapshot.roomId) !== this.roomId || BigInt(snapshot.version) <= version) return;
-      const state = fromBinary(RoundStateSchema, snapshot.state);
+      const state = this.decode(snapshot);
       version = BigInt(snapshot.version);
       listener(state);
     };
-    const stopEvent = this.connection.subscribe(RoundOp.STATE, (env) =>
-      load(fromBinary(RoomSnapshotResponseSchema, env.body)),
-    );
+    const stopEvent = this.connection.subscribeMessage(this.eventOp, RoomSnapshotResponseSchema, load);
     const stopJoin = this.connection.on("roomSnapshot", ({ snapshot }) => load(snapshot));
     const stopResync = this.connection.on("resynced", ({ snapshots }) => snapshots.forEach(load));
     return () => {
@@ -51,31 +54,70 @@ export class BauCuaRoom {
     };
   }
 
+  leave() {
+    return this.connection.leaveRoom(this.roomId);
+  }
+}
+
+/** Lệnh do module định nghĩa. Gửi lại đúng actionId, phiên bản và nội dung khi chưa có kết quả. */
+export class StateRoom extends WatchedRoom<RoomSnapshotResponse> {
+  protected readonly eventOp = StateOp.CHANGED;
+
+  protected decode(snapshot: RoomSnapshotResponse) {
+    return snapshot;
+  }
+
+  async command(actionId: string, expectedVersion: bigint, command: number, payload: Uint8Array) {
+    const request = create(StateCommandSchema, { actionId, expectedVersion, command, payload });
+    const response = await this.connection.sendAction(
+      StateOp.COMMAND,
+      this.roomId,
+      toBinary(StateCommandSchema, request),
+      actionId,
+    );
+    return fromBinary(StateReceiptSchema, response.body);
+  }
+}
+
+export abstract class RoundClient<T> extends WatchedRoom<T> {
+  protected readonly eventOp = RoundOp.STATE;
+
   remainingMs(closesAt: bigint) {
     return Math.max(0, Number(closesAt) - this.connection.serverNow());
   }
 
-  async bet(actionId: string, round: bigint, selection: BauCuaFace, amount: bigint, currency: Currency) {
-    const request = create(RoundBetRequestSchema, { actionId, round, selection, amount, currency });
+  async bet(actionId: string, round: bigint, selection: number, amount: bigint, currency: Currency) {
+    const request = create(RoundActionSchema, { actionId, round, selection, amount, currency });
     const response = await this.connection.sendAction(
       RoundOp.BET,
       this.roomId,
-      toBinary(RoundBetRequestSchema, request),
+      toBinary(RoundActionSchema, request),
       actionId,
     );
     return fromBinary(RoundBetResponseSchema, response.body);
   }
 }
 
-/** Một lượt có thể gửi lại bằng cùng actionId qua bất kỳ gateway nào. */
-export class MiniPokerRoom {
+export class RoundRoom extends RoundClient<RoundView> {
+  protected decode(snapshot: RoomSnapshotResponse) {
+    return fromBinary(RoundViewSchema, snapshot.state);
+  }
+}
+
+export abstract class InstantClient<T> {
   constructor(
     private readonly connection: Connection,
     readonly roomId: bigint,
   ) {}
 
+  protected abstract decode(body: Uint8Array): T;
+
   async join() {
     await this.connection.joinRoom(this.roomId);
+  }
+
+  leave() {
+    return this.connection.leaveRoom(this.roomId);
   }
 
   async spin(actionId: string, amount: bigint, currency: Currency) {
@@ -86,6 +128,12 @@ export class MiniPokerRoom {
       toBinary(SpinRequestSchema, request),
       actionId,
     );
-    return fromBinary(SpinResponseSchema, response.body);
+    return this.decode(response.body);
+  }
+}
+
+export class InstantRoom extends InstantClient<InstantReceipt> {
+  protected decode(body: Uint8Array) {
+    return fromBinary(InstantReceiptSchema, body);
   }
 }

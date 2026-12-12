@@ -13,6 +13,7 @@ rootProject.name = "bitzero-next"
 
 include(
     ":server:engine:bzn-core",
+    ":server:engine:bzn-archetypes",
     ":server:engine:bzn-protocol",
     ":server:engine:bzn-testkit",
     ":server:engine:bzn-journal",
@@ -23,5 +24,6 @@ include(
     ":server:services:identity",
     ":server:services:cell",
     ":server:services:wallet-tb",
+    ":server:examples:test-games",
     ":server:architecture-tests",
 )

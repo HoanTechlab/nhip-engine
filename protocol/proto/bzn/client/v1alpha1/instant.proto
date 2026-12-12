@@ -28,3 +28,11 @@ message SpinResponse {
   int64 payout = 3;
   int64 jackpot = 4;
 }
+
+// Mã kết quả do module quy định. Trường 2 tương thích với SpinResponse của phòng mẫu.
+message InstantReceipt {
+  string transfer_id = 1;
+  repeated int32 values = 2;
+  int64 payout = 3;
+  int64 jackpot = 4;
+}

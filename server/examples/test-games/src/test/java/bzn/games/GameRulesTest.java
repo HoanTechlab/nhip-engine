@@ -35,8 +35,8 @@ class GameRulesTest {
             int ticket = firstTickets[i];
             var game = new MiniPoker(bound -> bound == 1_000_000 ? ticket : bound - 1);
             var drawn = game.draw(1, 100);
-            assertThat(drawn.cards()).doesNotHaveDuplicates();
-            assertThat(MiniPoker.classify(drawn.cards())).isEqualTo(hands[i]);
+            assertThat(drawn.values()).hasSize(5).doesNotHaveDuplicates();
+            assertThat(MiniPoker.classify(drawn.values())).isEqualTo(hands[i]);
             assertThat(drawn.payout()).isEqualTo(vinPayouts[i]);
             assertThat(drawn.jackpot()).isEqualTo(hands[i] == MiniPoker.Hand.ROYAL);
             assertThat(drawn.contribution()).isOne();

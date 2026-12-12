@@ -1,0 +1,27 @@
+package bzn.cluster.room;
+
+import java.util.List;
+
+/** Kết quả cho một lượt tức thời. RoomHost ghi kết quả trước khi gọi ví. */
+public non-sealed interface InstantRules extends GameRules {
+
+    record Draw(List<Integer> values, long payout, long contribution, boolean jackpot) {
+        public static final int MAX_VALUES = 1024;
+
+        public Draw {
+            values = List.copyOf(values);
+            if (values.size() > MAX_VALUES || payout < 0 || contribution < 0) {
+                throw new IllegalArgumentException("Kết quả lượt vượt giới hạn hoặc có số tiền âm");
+            }
+        }
+
+        /** Tên cũ của trường kết quả, dành cho module đã biên dịch trước đây. */
+        public List<Integer> cards() {
+            return values;
+        }
+    }
+
+    boolean accepts(long amount);
+
+    Draw draw(int currency, long amount);
+}

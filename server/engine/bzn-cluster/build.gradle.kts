@@ -4,6 +4,7 @@ plugins { id("bzn.java-conventions") }
 // để cùng một mã chạy được trong DST (bzn-testkit) và trên PostgreSQL thật (bzn-runtime).
 dependencies {
     api(project(":server:engine:bzn-core"))
+    api(project(":server:engine:bzn-archetypes"))
     api(project(":server:engine:bzn-journal"))
     testImplementation(project(":server:engine:bzn-testkit"))
 }

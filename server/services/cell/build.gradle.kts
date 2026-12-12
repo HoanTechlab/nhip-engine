@@ -12,8 +12,15 @@ dependencies {
     implementation(libs.hikari)
     implementation(libs.postgresql)
     implementation(project(":server:services:gateway"))
+    testImplementation(project(":server:examples:test-games"))
     testImplementation(project(":server:engine:bzn-testkit"))
     testImplementation(libs.postgresql)
 }
 
-tasks.test { inputs.property("gameReturnSimulation", providers.environmentVariable("BZN_P1_RTP").orElse("0")) }
+// Khởi động đúng bản cài để phát hiện phụ thuộc bị che bởi classpath của test.
+tasks.test {
+    dependsOn(tasks.installDist)
+    val lib = layout.buildDirectory.dir("install/cell/lib")
+    inputs.dir(lib).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("bzn.cell.lib", lib.get().asFile.absolutePath)
+}

@@ -41,7 +41,7 @@ public final class JdbcRoomIo implements RoomIo {
     private final BiConsumer<Object, RoomHost.Reply> replies;
     private final HostHandle handle;
     private final Consumer<RoomHost.Phase> onStopped;
-    private final Consumer<RoomHost> onRoundChanged;
+    private final Consumer<RoomHost> onStateChanged;
     private RoomHost host;
 
     public JdbcRoomIo(String node, JournalStore store, WalletPort wallet, Executor blocking, Mailbox mailbox,
@@ -52,7 +52,7 @@ public final class JdbcRoomIo implements RoomIo {
 
     public JdbcRoomIo(String node, JournalStore store, WalletPort wallet, Executor blocking, Mailbox mailbox,
                       ScheduledExecutorService timer, BiConsumer<Object, RoomHost.Reply> replies, HostHandle handle,
-                      Consumer<RoomHost.Phase> onStopped, Consumer<RoomHost> onRoundChanged) {
+                      Consumer<RoomHost.Phase> onStopped, Consumer<RoomHost> onStateChanged) {
         this.node = node;
         this.store = store;
         this.wallet = wallet;
@@ -62,7 +62,7 @@ public final class JdbcRoomIo implements RoomIo {
         this.replies = replies;
         this.handle = handle;
         this.onStopped = onStopped;
-        this.onRoundChanged = onRoundChanged;
+        this.onStateChanged = onStateChanged;
     }
 
     public void bind(RoomHost h) {
@@ -182,7 +182,7 @@ public final class JdbcRoomIo implements RoomIo {
 
     @Override
     public void roundChanged(RoomHost room) {
-        onRoundChanged.accept(room);
+        onStateChanged.accept(room);
     }
 
     @Override

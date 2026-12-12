@@ -32,6 +32,8 @@ public final class BetRoomCodec {
 
 
     static final byte VERSION = 1;
+    private static final byte VARIABLE_SPIN = 2;
+    private static final int LEGACY_VALUES = 5;
 
     record Payout(UUID transferId, long amount) {
     }
@@ -47,7 +49,7 @@ public final class BetRoomCodec {
             out.writeLong(i.userId());
             out.writeInt(i.currency());
             out.writeLong(i.amount());
-            if (i.selection() != 0) {
+            if (i.selection() != 0 || i.betClosesAt() != 0) {
                 out.writeInt(i.selection());
                 out.writeLong(i.betClosesAt());
             }
@@ -156,40 +158,59 @@ public final class BetRoomCodec {
     }
 
     static JournalRecord spin(UUID recordId, SpinIntent spin) {
-        return new JournalRecord(recordId, SPIN_INTENT, write(out -> writeSpin(out, spin)));
+        boolean legacy = legacyFormat(spin);
+        return new JournalRecord(recordId, SPIN_INTENT,
+                write(legacy ? VERSION : VARIABLE_SPIN, out -> writeSpin(out, spin, legacy)));
     }
 
-    static void writeSpin(DataOutputStream out, SpinIntent spin) throws IOException {
+    static boolean legacyFormat(SpinIntent spin) {
+        var values = spin.draw().values();
+        return values.size() == LEGACY_VALUES && values.stream().allMatch(n -> n >= 0 && n <= 255);
+    }
+
+    static void writeSpin(DataOutputStream out, SpinIntent spin, boolean legacy) throws IOException {
         uuid(out, spin.transferId());
         uuid(out, spin.actionId());
         out.writeLong(spin.userId());
         out.writeInt(spin.currency());
         out.writeLong(spin.amount());
         var draw = spin.draw();
-        for (int card : draw.cards()) {
-            out.writeByte(card);
+        if (legacy) {
+            for (int n : draw.values()) {
+                out.writeByte(n);
+            }
+        } else {
+            out.writeShort(draw.values().size());
+            for (int n : draw.values()) {
+                out.writeInt(n);
+            }
         }
         out.writeLong(draw.payout());
         out.writeLong(draw.contribution());
         out.writeBoolean(draw.jackpot());
     }
 
-    static SpinIntent readSpin(DataInputStream in) throws IOException {
+    static SpinIntent readSpin(DataInputStream in, boolean legacy) throws IOException {
         UUID transfer = uuid(in);
         UUID action = uuid(in);
         long user = in.readLong();
         int currency = in.readInt();
         long amount = in.readLong();
-        List<Integer> cards = new ArrayList<>(5);
-        for (int i = 0; i < 5; i++) {
-            cards.add(in.readUnsignedByte());
+        int count = legacy ? LEGACY_VALUES : in.readUnsignedShort();
+        if (count > InstantRules.Draw.MAX_VALUES) {
+            throw new IllegalStateException("Kích thước kết quả lượt không hợp lệ");
         }
-        var draw = new InstantRules.Draw(cards, in.readLong(), in.readLong(), in.readBoolean());
+        List<Integer> values = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            values.add(legacy ? in.readUnsignedByte() : in.readInt());
+        }
+        var draw = new InstantRules.Draw(values, in.readLong(), in.readLong(), in.readBoolean());
         return new SpinIntent(transfer, action, user, currency, amount, draw);
     }
 
     static SpinIntent readSpin(byte[] payload) {
-        return read(payload, BetRoomCodec::readSpin);
+        boolean legacy = payload.length > 0 && payload[0] == VERSION;
+        return read(payload, legacy ? VERSION : VARIABLE_SPIN, in -> readSpin(in, legacy));
     }
 
     static JournalRecord resolvedSpin(UUID recordId, UUID transferId, SpinOutcome result) {
@@ -228,6 +249,7 @@ public final class BetRoomCodec {
             case ROUND_RESULT -> "ROUND_RESULT " + readResult(payload);
             case SPIN_INTENT -> "SPIN_INTENT " + readSpin(payload);
             case SPIN_RESOLVED -> "SPIN_RESOLVED " + readResolvedSpin(payload);
+            case StateRoom.CHANGED -> "STATE_CHANGED";
             default -> "kind " + kind;
         };
     }
@@ -267,7 +289,7 @@ public final class BetRoomCodec {
         try {
             DataInputStream in = new DataInputStream(new ByteArrayInputStream(payload));
             byte v = in.readByte();
-        if (v != version) {
+            if (v != version) {
                 throw new IllegalStateException("unsupported record version " + v);
             }
             return r.read(in);

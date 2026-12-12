@@ -239,6 +239,7 @@ final class ClusterNode extends SimNode {
                 case RoundReply r -> send(rt.to(), new RoundReplyMsg(rt.roomId(), r));
                 case RoomHost.SettlementReply ignored -> throw new IllegalStateException("settlement outside this scenario");
                 case RoomHost.SpinReply ignored -> throw new IllegalStateException("Unexpected instant reply in the round DST");
+                case RoomHost.CommandReply ignored -> throw new IllegalStateException("Unexpected state reply in the round DST");
             }
         }
 

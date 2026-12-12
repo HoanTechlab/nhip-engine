@@ -1,4 +1,7 @@
-# Hai game P1 trên hai cụm thử
+# Kiểm thử engine bằng hai game mẫu P1
+
+Các số đo dưới đây thuộc đợt kiểm thử P1. Hai game dùng để kiểm hai kiểu phòng của engine.
+Luật mẫu hiện nằm trong JAR thử riêng theo [ADR-0021](../architecture/decisions/0021-engine-modules.md).
 
 Phạm vi theo mục 13.2 của kế hoạch 2.1, bản `ee933516` lưu trong lịch sử Git của repo nguồn.
 Lab dùng phòng 4 cho Bầu cua, phòng 5 cho MiniPoker và ưu tiên hai ô khác nhau. Cả hai vẫn dùng một phiên
@@ -33,9 +36,10 @@ Dừng VM cũ hoàn toàn trước khi bắt đầu VM mới dùng chung đĩa.
 sao đồng bộ và số đo dự phòng. Gateway có `/readyz` và `/metrics` khi bật chế độ vận hành trên loopback.
 Khoản giữ cũ của các phép thử phòng mẫu xuất hiện trong chỉ số tuổi giữ.
 
-SDK `BauCuaRoom` và `MiniPokerRoom` dùng chung `Connection`. Gateway gửi thay đổi Bầu cua theo phiên bản journal cho mọi
-phiên trong phòng. SDK đọc hạn ván bằng đồng hồ server, gộp sự kiện với ảnh chụp khi kết nối lại và lấy số dư qua cụm khác.
-Để đo phân phối kết quả, chạy `BZN_P1_RTP=1 ./gradlew :server:services:cell:test --tests '*GameReturnSimulationTest'`.
+SDK `RoundRoom` và `InstantRoom` dùng chung `Connection`. Bộ thử giữ `BauCuaRoom` và `MiniPokerRoom` để kiểm
+tương thích với dữ liệu cũ. Gateway gửi thay đổi theo phiên bản journal cho mọi phiên trong phòng.
+SDK đọc hạn ván bằng đồng hồ server, gộp sự kiện với ảnh chụp khi kết nối lại và lấy số dư qua cụm khác.
+Để đo phân phối kết quả, chạy `BZN_P1_RTP=1 ./gradlew :server:examples:test-games:test --tests '*GameReturnSimulationTest'`.
 
 ## Kết quả
 
@@ -57,9 +61,9 @@ Buf breaking đều đạt. Các phép đo kết nối, tải giao dịch và m�
 
 ## Giới hạn
 
-- P1 cần tích hợp giao diện và kiểm Cocos theo mốc máy dựng đã ghi, sảnh/hiện diện và Admin API tra cứu.
-  Bảng điều khiển và cảnh báo của hai cụm có trong [biên bản giám sát](P1-MONITORING.md).
+- Giao diện, sảnh và phát hành game nằm ngoài phạm vi engine. Bảng điều khiển và cảnh báo của hai cụm
+  có trong [biên bản giám sát](P1-MONITORING.md).
 - P2 còn T-P2-L1 200.000 phiên/ô, T-P2-L2 50.000 phiên một phòng tải 10.000 cược/giây, T-P2-L3 tải ví
   10.000 giao dịch/giây với p99 dưới 20 ms suốt 2 giờ, và T-P2-L4 tải hỗn hợp với p99 server dưới 50 ms.
   Chuyển vùng theo RPO/RTO cần các miền lỗi độc lập, dữ liệu thử và quy trình phê duyệt đã chốt.
-- P3 bổ sung các game còn lại. P4 diễn tập chuyển dữ liệu và chuyển quyền ghi từ hệ cũ.
+- P3 và P4 của kế hoạch ban đầu thuộc dự án triển khai game và chuyển dữ liệu sau này.

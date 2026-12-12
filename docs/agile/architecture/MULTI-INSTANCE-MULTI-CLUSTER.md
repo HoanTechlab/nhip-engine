@@ -108,12 +108,13 @@ phòng có điều phối, cập nhật gateway cuốn chiếu và kiểm cổng
 [ADR-0019](decisions/0019-regional-placement-and-recovery.md) và
 [biên bản vùng](../sprints/P2-REGIONAL-RECOVERY.md).
 
-Bầu cua và MiniPoker dùng chung gateway và ví đang chạy trên hai ô. Đã diễn tập chuyển quyền hai loại phòng
-và gửi lại cùng mã qua ô kia. Kiểm số dư, tải và phạm vi còn mở ở [biên bản hai game P1](../sprints/P1-GAMES.md).
+Hai ô kiểm cùng danh sách module với journal trước khi nhận phòng. Đã chuyển chủ ba loại phòng, gồm
+cả phòng lệnh tùy chỉnh không dùng ví. Kiểm chứng ở [biên bản engine](../sprints/ENGINE-MODULES.md).
+Số đo tải P1 dùng hai game mẫu ở [biên bản hai game P1](../sprints/P1-GAMES.md).
 
 ## Trình tự lên hạ tầng nhiều máy
 
-1. Hoàn tất MC-02 trên hai game P1. Chốt ngân sách kết nối PostgreSQL theo số worker tối đa, tăng giảm số
+1. Kiểm lại MC-02 trên các kiểu phòng của engine. Chốt ngân sách kết nối PostgreSQL theo số worker tối đa, tăng giảm số
    gateway và game node ở tải P1, kiểm rút êm và phiên bản liền kề. Dùng ca WebSocket nhiều ô để hồi quy.
 2. Tách mạng ô và lớp dữ liệu vùng. Bổ sung bảng phân công phòng theo ô, lưu nhóm journal và thế hệ phân
    công tại PostgreSQL. Khi mất đường tới broker vùng, dừng nhận lệnh cần xác nhận ở vùng và bàn giao

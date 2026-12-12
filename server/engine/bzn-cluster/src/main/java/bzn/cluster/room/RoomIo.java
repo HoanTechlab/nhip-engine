@@ -39,6 +39,11 @@ public interface RoomIo {
     default void roundChanged(RoomHost host) {
     }
 
+    /** Thông báo trạng thái đã ghi. Giữ callback cũ cho các cổng I/O đã triển khai. */
+    default void stateChanged(RoomHost host) {
+        roundChanged(host);
+    }
+
     /** Lưu ảnh chụp → {@link RoomHost#onSnapshotSaved}. */
     void saveSnapshot(long roomId, Snapshot snapshot);
 
