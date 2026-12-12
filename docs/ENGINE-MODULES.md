@@ -1,0 +1,104 @@
+# Viết module cho bitzero-next
+
+Sản phẩm là engine máy chủ và bộ thư viện client. Một module cung cấp luật của phòng. Engine xử lý
+phiên, thứ tự lệnh, quyền ghi, lưu và khôi phục dữ liệu, chuyển chủ giữa các cụm và gọi ví khi cần.
+Bộ kiểm thử dùng hai game mẫu và một bộ đếm. Có thể bỏ toàn bộ gói mẫu khỏi đường dẫn nạp lớp khi chạy.
+
+## Dùng bộ thư viện lõi
+
+Từ gốc repo, chạy với JDK 25.
+
+```bash
+./gradlew :server:engine:bzn-archetypes:jar :server:services:cell:installDist
+```
+
+- Module Java chỉ cần `server/engine/bzn-archetypes/build/libs/bzn-archetypes.jar` để biên dịch.
+- Bản cài dịch vụ phòng nằm ở `server/services/cell/build/install/cell`. Lệnh `bin/cell` của bản cài
+  chạy với các thư viện trong `lib`. Có thể dùng phòng kiểm thử tích hợp sẵn với `BZN_ROOM_BINDINGS=11:manual:1`.
+- Client dùng `@bzn/net` cho kết nối và phòng, `@bzn/protocol` cho kiểu thông điệp.
+  Mã cũ trong repo dùng `BauCuaRoom` và `MiniPokerRoom` chuyển sang `RoundRoom` và `InstantRoom`.
+  Đọc `outcome` thay cho `dice`, `values` thay cho `cards`. Hai lớp cũ chỉ còn trong bộ kiểm thử tương thích.
+
+## Chọn giao diện luật
+
+| Cách vận hành | Java | Client | Dữ liệu do module quy định |
+| --- | --- | --- | --- |
+| Lệnh tùy chỉnh, trạng thái riêng, không dùng ví | `StateRules` | `StateRoom` | Trạng thái đầu, hàm chuyển trạng thái, dữ liệu công khai và phản hồi riêng |
+| Nhiều người tham gia cùng một ván | `RoundRules` | `RoundRoom` | Thời gian nhận, lựa chọn, mã kết quả nguyên, cách diễn giải kết quả và tính tiền |
+| Một lệnh có ngay một kết quả | `InstantRules` | `InstantRoom` | Điều kiện nhận, 0 đến 1.024 số nguyên 32 bit, tiền trả, đóng góp và cờ trúng hũ |
+
+Triển khai [GameModule](../server/engine/bzn-archetypes/src/main/java/bzn/cluster/room/GameModule.java)
+với hàm tạo công khai không tham số. Đặt `id()` ổn định theo mẫu `[a-z][a-z0-9-]{0,62}`.
+Tên `manual` dành cho engine. `create(context)` nhận mã phòng, bộ sinh số ngẫu nhiên có cận trên
+và thời gian nhận cược gợi ý. Trả về một trong ba giao diện trên. Tăng `version()` khi thay đổi
+cách diễn giải dữ liệu bền. Mọi dữ liệu cần phục hồi phải đi qua engine. Đối tượng luật có thể
+được dùng lại sau chuyển chủ. Tránh giữ dữ liệu ván trong biến của lớp, truy cập mạng, DB hoặc gọi ví từ luật.
+
+Trong JAR của module, tạo tệp `META-INF/services/bzn.cluster.room.GameModule`.
+Mỗi dòng ghi tên đầy đủ của một lớp cung cấp module. Java nạp các lớp này qua `ServiceLoader`
+khi tiến trình khởi động. Chỉ nạp mã đã được tin cậy vì module chạy cùng tiến trình với dịch vụ phòng.
+
+## Chạy thử một module độc lập
+
+[Bộ đếm](../server/examples/test-games/src/main/java/bzn/games/CounterFixture.java)
+minh họa một lệnh cộng. Để thử biên dịch riêng đúng lớp đó với API lõi, dùng các lệnh sau.
+
+```bash
+api=server/engine/bzn-archetypes/build/libs/bzn-archetypes.jar
+mkdir -p local
+work=$(mktemp -d local/module.XXXXXX)
+mkdir -p "$work/classes/META-INF/services"
+javac --release 25 -cp "$api" -d "$work/classes" server/examples/test-games/src/main/java/bzn/games/CounterFixture.java
+printf '%s\n' bzn.games.CounterFixture > "$work/classes/META-INF/services/bzn.cluster.room.GameModule"
+jar --create --file "$work/module.jar" -C "$work/classes" .
+```
+
+Cấp biến `BZN_ROOM_DB_URL`, `BZN_ROOM_DB_USER`, `BZN_ROOM_DB_PASSWORD_FILE` cho một DB journal thử riêng.
+Tệp mật khẩu chỉ cho chủ sở hữu đọc. Tiến trình chạy phòng cần thêm `BZN_ROOM_NODE`, `BZN_ROOM_CELL`,
+`BZN_ROOM_REGION`, `BZN_ROOM_NATS_URLS` và bộ trả lời kiểm tra kết nối NATS cấp vùng.
+Với các biến đó đã sẵn sàng, dùng cùng đường dẫn nạp lớp và cùng danh sách phòng khi đăng ký và chạy.
+
+```bash
+export BZN_ROOM_BINDINGS='11:test-counter:0'
+cp_room="server/services/cell/build/install/cell/lib/*:$work/module.jar"
+java -cp "$cp_room" bzn.cell.WalletMain room-migrate
+java -cp "$cp_room" bzn.cell.WalletMain room
+```
+
+Cấu hình có dạng `roomId:moduleId:gameId`, phân cách các phòng bằng dấu phẩy. Mã cuối là 0 cho
+`StateRules`. Hai loại có tiền và `manual` cần mã dương cùng tài khoản ví tương ứng. Thời gian nhận cược
+gợi ý cho module `my-round` lấy từ `BZN_ROOM_MY_ROUND_BET_MS`, mặc định 12.000 ms.
+
+Với client đã xác thực, mở phòng và gửi một lệnh. Biến `id` là UUIDv7 mới, cần lưu cùng nội dung
+và phiên bản khi gửi lại. Ví dụ dùng bộ đếm độc lập ở phòng 11. Trong lab hai cụm, bộ đếm ở phòng 6.
+
+```ts
+import { StateRoom } from "@bzn/net";
+
+const room = new StateRoom(connection, 11n);
+const stop = room.watch(({ state }) => render(state));
+const initial = await room.join();
+const reply = await room.command(id, initial.version, 1, Uint8Array.of(3));
+consumePrivateReply(reply.payload);
+stop();
+await room.leave();
+```
+
+- `apply` nhận bản sao trạng thái riêng, mã người dùng đã xác thực, mã lệnh dương và dữ liệu đầu vào.
+  Trả về `Transition` hoặc ném `IllegalArgumentException` để từ chối lệnh. `view` chỉ trả dữ liệu công khai.
+  Mỗi phần đầu vào, trạng thái riêng, trạng thái công khai và phản hồi riêng giới hạn 32 KiB.
+- Lệnh dùng phiên bản đọc được từ phòng. Chuyển chủ có thể làm số thứ tự journal nhảy cóc.
+  Dùng phiên bản server trả về. Với `STALE_STATE`, đọc lại phòng trước khi quyết định thao tác tiếp.
+- Engine giữ 64 biên nhận gần nhất của phòng. Gửi lại đúng người, mã, phiên bản và nội dung trả về
+  biên nhận cũ. Dùng lại mã với dữ liệu khác trong cửa sổ này bị từ chối. Qua cửa sổ, phiên bản cũ
+  vẫn ngăn chạy lại lệnh. Client phải tạo mã mới cho thao tác mới.
+
+## Đưa cùng module lên nhiều tiến trình
+
+Dùng cùng bộ JAR và danh sách đầy đủ cho các tiến trình chung journal. Chạy `room-migrate` một lần
+để thêm phòng và chốt cấu hình trong `room_module`. Tiến trình kiểm tra danh sách trước khi nhận phòng.
+Khi bổ sung module, cập nhật các tiến trình trước khi mở phòng cho client. Với dữ liệu cũ, đối chiếu
+cấu hình gốc trước lần đăng ký đầu tiên. Engine chỉ suy được loại bản ghi từ lịch sử trước V8.
+Không thay luật hay mã ví của một phòng đã đăng ký bằng cách sửa biến môi trường. Cần phòng mới hoặc
+một đợt chuyển dữ liệu có kiểm chứng. Xem [ADR-0021](agile/architecture/decisions/0021-engine-modules.md)
+và [kết quả kiểm thử](agile/sprints/ENGINE-MODULES.md).

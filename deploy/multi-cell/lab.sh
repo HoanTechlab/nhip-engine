@@ -14,6 +14,7 @@ db="$("$pg" primary)"
 bus=bzn-mc-bus
 namespace=bzn-cell
 leaf_image=bzn/multi-cell-nats:2.15.3
+room_bindings='1:manual:1,2:manual:1,3:manual:1,4:bau-cua:4,5:mini-poker:5,6:test-counter:0'
 
 function sql() {
     local database="$1"
@@ -93,14 +94,18 @@ SQL
 
 function build_apps() {
     ./gradlew :server:services:cell:installDist :server:services:gateway:installDist \
-        :server:services:identity:installDist "$@"
-    mkdir -p "$state/app"
-    local app
-    for app in cell gateway identity; do
-        cp -a "server/services/$app/build/install/$app" "$state/app/"
-    done
-    docker build -f deploy/multi-cell/App.Dockerfile --build-arg "JRE_IMAGE=$JRE_IMAGE" \
-        -t bzn/multi-cell:dev "$state/app"
+        :server:services:identity:installDist :server:examples:test-games:jar "$@"
+    (
+        local app stage
+        stage="$(mktemp -d "$state/app-build.XXXXXX")"
+        trap 'rm -rf -- "$stage"' EXIT
+        for app in cell gateway identity; do
+            cp -a "server/services/$app/build/install/$app" "$stage/"
+        done
+        cp server/examples/test-games/build/libs/test-games.jar "$stage/test-games.jar"
+        docker build -f deploy/multi-cell/App.Dockerfile --build-arg "JRE_IMAGE=$JRE_IMAGE" \
+            -t bzn/multi-cell:dev "$stage"
+    )
     local image_id
     image_id="$(docker image inspect -f '{{.Id}}' bzn/multi-cell:dev)"
     app_image="bzn/multi-cell:${image_id#sha256:}"
@@ -116,11 +121,15 @@ function load_images() {
 
 function migrate() {
     local scope="$1" database="$2" action="$3"
+    local -a launcher=(/opt/bzn/cell/bin/cell)
+    if [[ "$scope" == ROOM ]]; then
+        launcher=(java -cp '/opt/bzn/cell/lib/*:/opt/bzn/examples/test-games.jar' bzn.cell.WalletMain)
+    fi
     docker run --rm --network "$network" \
         --mount "type=bind,src=$state/pg-password,dst=/run/pg/password,readonly" \
         -e "BZN_$scope"_DB_URL="jdbc:postgresql://$db:5432/$database" \
         -e "BZN_$scope"_DB_USER=bzn -e "BZN_$scope"_DB_PASSWORD_FILE=/run/pg/password \
-        -e BZN_ROOM_IDS=1 "$app_image" /opt/bzn/cell/bin/cell "$action"
+        -e "BZN_ROOM_BINDINGS=$room_bindings" "$app_image" "${launcher[@]}" "$action"
 }
 
 function configure_identity() {
@@ -159,10 +168,11 @@ function deploy() {
     broker="$(container_ip "$bus")"
     db_hosts="$("$pg" hosts)"
     leaf_hash="$(printf '%s\n' "$cell" "$broker" | sha256sum | cut -d' ' -f1)"
-    settings_hash="$( { printf '%s\n' "$cell" "$broker" "$db_hosts"; sed '/^---$/q' deploy/multi-cell/services.yaml; } \
+    settings_hash="$( { printf '%s\n' "$cell" "$broker" "$db_hosts" "$room_bindings"; sed '/^---$/q' deploy/multi-cell/services.yaml; } \
         | sha256sum | cut -d' ' -f1)"
     sed -e "s|__CELL__|$cell|g" -e "s|__APP_IMAGE__|$app_image|g" -e "s|__NATS_IMAGE__|$leaf_image|g" \
         -e "s|__BUS_IP__|$broker|g" -e "s|__DB_HOSTS__|$db_hosts|g" \
+        -e "s|__ROOM_BINDINGS__|$room_bindings|g" \
         -e "s|__LEAF_HASH__|$leaf_hash|g" -e "s|__SETTINGS_HASH__|$settings_hash|g" \
         deploy/multi-cell/services.yaml | kube "$cell" apply -f -
 }
@@ -260,9 +270,11 @@ SELECT bzn_wallet_open_aggregate(3, 5, currency, false) FROM unnest(ARRAY[1,2]) 
 SQL
         sql journal <<'SQL'
 BEGIN;
-SELECT bzn_room_create(2), bzn_room_create(3);
 SELECT bzn_place_room(2, 'regional-round', 'a', 'b') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=2);
 SELECT bzn_place_room(3, 'regional-round', 'b', 'a') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=3);
+SELECT bzn_place_room(4, 'regional-round', 'a', 'b') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=4);
+SELECT bzn_place_room(5, 'regional-round', 'b', 'a') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=5);
+SELECT bzn_place_room(6, 'regional-state', 'a', 'b') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=6);
 COMMIT;
 SQL
         for cell in a b; do
@@ -272,13 +284,6 @@ SQL
         done
         ready a
         ready b
-        sql journal <<'SQL'
-BEGIN;
-SELECT bzn_room_create(4), bzn_room_create(5);
-SELECT bzn_place_room(4, 'regional-round', 'a', 'b') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=4);
-SELECT bzn_place_room(5, 'regional-round', 'b', 'a') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=5);
-COMMIT;
-SQL
         sql journal -Atc "SELECT bzn_place_room(1, 'regional-round', 'a', 'b')
             WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=1)"
         ;;

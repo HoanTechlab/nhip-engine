@@ -57,6 +57,11 @@ public final class RoomHost {
     public record SpinReply(SpinStatus status, SpinIntent intent, long jackpot) implements Reply {
     }
 
+    public enum CommandStatus { COMMITTED, INVALID, MISMATCH, STALE, BUSY, MOVED }
+
+    public record CommandReply(CommandStatus status, long version, byte[] payload) implements Reply {
+    }
+
     public sealed interface Reply {
     }
 
@@ -86,6 +91,7 @@ public final class RoomHost {
     private final Clock clock;
     private final RoundRules roundRules;
     private final InstantRules instantRules;
+    private final StateRoom stateRoom;
     private final Map<UUID, PlaySpin> uncommittedSpins = new LinkedHashMap<>();
     private final Map<UUID, List<Object>> spinWaiters = new LinkedHashMap<>();
     private boolean tickScheduled;
@@ -111,16 +117,21 @@ public final class RoomHost {
 
     public RoomHost(long roomId, RoomIo io, Uuid7Generator ids, Clock clock, RoundRules roundRules,
                     InstantRules instantRules) {
+        this(roomId, io, ids, clock, GameRules.of(roundRules, instantRules));
+    }
+
+    public RoomHost(long roomId, RoomIo io, Uuid7Generator ids, Clock clock, GameRules rules) {
         this.roomId = roomId;
         this.io = io;
         this.ids = ids;
         this.clock = clock;
-        this.roundRules = roundRules;
-        this.instantRules = instantRules;
+        this.roundRules = rules instanceof RoundRules round ? round : null;
+        this.instantRules = rules instanceof InstantRules instant ? instant : null;
+        this.stateRoom = rules instanceof StateRules state ? new StateRoom(state, io) : null;
     }
 
     public boolean betsOpen() {
-        return instantRules == null && ledger.open() && !closing && (roundRules == null
+        return stateRoom == null && instantRules == null && ledger.open() && !closing && (roundRules == null
                 || ledger.closesAt() > clock.millis() && ledger.rulesVersion() == roundRules.version());
     }
 
@@ -143,6 +154,49 @@ public final class RoomHost {
     /** Trạng thái đã commit (chỉ đọc; dùng cho test và báo cáo). */
     public BetLedger ledger() {
         return ledger;
+    }
+
+    public List<Integer> roundOutcome() {
+        if (roundRules == null || ledger.resultRound() == 0) {
+            return List.of();
+        }
+        return roundRules.outcome(ledger.resultValue());
+    }
+
+    public boolean hasCustomState() {
+        return stateRoom != null;
+    }
+
+    public long stateVersion() {
+        return stateRoom == null ? lastSeq : stateRoom.version();
+    }
+
+    public byte[] publicState() {
+        return stateRoom.view();
+    }
+
+    public void command(UUID actionId, long user, long expectedVersion, int command, byte[] payload, Object replyTo) {
+        if (stateRoom == null || phase != Phase.SERVING) {
+            var status = stateRoom == null ? CommandStatus.INVALID : CommandStatus.MOVED;
+            io.reply(replyTo, new CommandReply(status, stateVersion(), new byte[0]));
+            return;
+        }
+        JournalRecord record = stateRoom.prepare(ids.next(), actionId, user, expectedVersion, command, payload, replyTo);
+        if (record != null) {
+            enqueue(record);
+        }
+    }
+
+    private byte[] snapshot() {
+        return stateRoom == null ? ledger.encode() : stateRoom.snapshot();
+    }
+
+    private void apply(JournalEntry entry) {
+        if (stateRoom == null) {
+            ledger.apply(entry);
+        } else {
+            stateRoom.apply(entry);
+        }
     }
 
     // ---------------------------------------------------------------- giành phòng
@@ -186,7 +240,11 @@ public final class RoomHost {
             return;
         }
         if (r.snapshot() != null && r.snapshot().seq() > lastSeq) {
-            ledger = BetLedger.decode(r.snapshot().state());
+            if (stateRoom == null) {
+                ledger = BetLedger.decode(r.snapshot().state());
+            } else {
+                stateRoom.restore(r.snapshot().state(), r.snapshot().seq());
+            }
             lastSeq = r.snapshot().seq();
             lastSnapshotSeq = lastSeq;
         }
@@ -202,7 +260,7 @@ public final class RoomHost {
                 stop(Phase.STOPPED); // chủ mới đã ghi
                 return;
             }
-            ledger.apply(e);
+            apply(e);
             lastSeq = e.seq();
             if (inFlight != null && e.recordId().equals(inFlight.recordId())) {
                 inFlightCommitted = true;
@@ -223,6 +281,10 @@ public final class RoomHost {
         drainDeferred();
         pump();
         scheduleRound();
+        // Chủ cũ có thể đã ghi thành công rồi dừng trước khi phát sự kiện.
+        if (stateRoom != null && !inFlightCommitted && stateRoom.version() > 0) {
+            io.stateChanged(this);
+        }
         notifyRoundChanged();
     }
 
@@ -263,7 +325,7 @@ public final class RoomHost {
             }
             return;
         }
-        if (instantRules != null || cmd.amount() <= 0 || (roundRules == null ? cmd.selection() != 0
+        if (instantRules != null || stateRoom != null || cmd.amount() <= 0 || (roundRules == null ? cmd.selection() != 0
                 : !roundRules.accepts(cmd.selection(), cmd.amount()))) {
             io.reply(replyTo, new BetReply(cmd.actionId(), BetStatus.INVALID, null, ledger.round()));
             return;
@@ -296,7 +358,7 @@ public final class RoomHost {
 
     /** Chuyển ván: đang mở thì khoá cược; đã khoá và mọi vé đã có kết quả thì mở ván mới. */
     public void advanceRound(Object replyTo) {
-        if (phase != Phase.SERVING) {
+        if (phase != Phase.SERVING || stateRoom != null || instantRules != null) {
             if (replyTo != null) {
                 io.reply(replyTo, new RoundReply(true, ledger.round(), ledger.open()));
             }
@@ -410,7 +472,7 @@ public final class RoomHost {
             io.reply(replyTo, new SpinReply(SpinStatus.MOVED, null, 0));
             return;
         }
-        if (instantRules == null || !instantRules.accepts(cmd.amount())) {
+        if (instantRules == null || cmd.amount() <= 0 || !instantRules.accepts(cmd.amount())) {
             io.reply(replyTo, new SpinReply(SpinStatus.INVALID, null, 0));
             return;
         }
@@ -432,13 +494,23 @@ public final class RoomHost {
             io.reply(replyTo, new SpinReply(SpinStatus.MISMATCH, null, 0));
             return;
         }
-        spinWaiters.computeIfAbsent(cmd.actionId(), id -> new ArrayList<>()).add(replyTo);
-        if (queued == null) {
-            uncommittedSpins.put(cmd.actionId(), cmd);
-            var spin = new SpinIntent(ids.next(), cmd.actionId(), cmd.userId(), cmd.currency(), cmd.amount(),
-                    instantRules.draw(cmd.currency(), cmd.amount()));
-            enqueue(BetRoomCodec.spin(ids.next(), spin));
+        if (queued != null) {
+            spinWaiters.get(cmd.actionId()).add(replyTo);
+            return;
         }
+        // Module có thể từ chối tham số chi tiết. Chỉ đưa lệnh vào hàng chờ khi đã có kết quả hợp lệ.
+        InstantRules.Draw draw;
+        try {
+            draw = instantRules.draw(cmd.currency(), cmd.amount());
+        } catch (IllegalArgumentException invalid) {
+            io.reply(replyTo, new SpinReply(SpinStatus.INVALID, null, 0));
+            return;
+        }
+        var spin = new SpinIntent(ids.next(), cmd.actionId(), cmd.userId(), cmd.currency(), cmd.amount(), draw);
+        var record = BetRoomCodec.spin(ids.next(), spin);
+        uncommittedSpins.put(cmd.actionId(), cmd);
+        spinWaiters.computeIfAbsent(cmd.actionId(), id -> new ArrayList<>()).add(replyTo);
+        enqueue(record);
     }
 
     private void issueSpin(UUID transfer) {
@@ -573,7 +645,8 @@ public final class RoomHost {
      * node được chọn rào với thế hệ hiện tại để nhận.
      */
     public boolean handOff() {
-        if (phase != Phase.SERVING || (instantRules == null && ledger.open()) || ledger.hasUnresolved() || inFlight != null || !queue.isEmpty()
+        if (phase != Phase.SERVING || (instantRules == null && stateRoom == null && ledger.open())
+                || ledger.hasUnresolved() || inFlight != null || !queue.isEmpty()
                 || !uncommittedActions.isEmpty() || closing || opening || !deferred.isEmpty()
                 || (roundRules != null && (ledger.resultRound() != ledger.round()
                         || !ledger.currentRoundHeldToSettle().isEmpty()))) {
@@ -594,7 +667,7 @@ public final class RoomHost {
         } else {
             io.later(RETRY_MS, () -> {
                 if (phase == Phase.HANDING_OFF) {
-                    io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, ledger.encode()));
+                    io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, snapshot()));
                 }
             });
         }
@@ -617,7 +690,7 @@ public final class RoomHost {
             case Committed c -> {
                 JournalRecord rec = inFlight;
                 inFlight = null;
-                ledger.apply(new JournalEntry(c.seq(), epoch, rec.recordId(), rec.kind(), rec.payload()));
+                apply(new JournalEntry(c.seq(), epoch, rec.recordId(), rec.kind(), rec.payload()));
                 lastSeq = c.seq();
                 afterCommit(rec);
                 pump();
@@ -757,7 +830,12 @@ public final class RoomHost {
                 answerSpin(spin.intent().actionId(), spinReply(spin));
                 checkpoint();
             }
-            case BetRoomCodec.HANDOFF_READY -> io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, ledger.encode()));
+            case StateRoom.CHANGED -> {
+                stateRoom.complete(true);
+                io.stateChanged(this);
+                checkpoint();
+            }
+            case BetRoomCodec.HANDOFF_READY -> io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, snapshot()));
             case BetRoomCodec.SETTLEMENT -> issueSettlement(BetRoomCodec.readPayout(rec.payload()).transferId());
             case BetRoomCodec.BET_EXPIRED -> {
                 UUID transfer = BetRoomCodec.readTransferId(rec.payload());
@@ -775,14 +853,14 @@ public final class RoomHost {
 
     private void notifyRoundChanged() {
         if (roundRules != null) {
-            io.roundChanged(this);
+            io.stateChanged(this);
         }
     }
 
     private void checkpoint() {
         if (lastSeq - lastSnapshotSeq >= 512) {
             lastSnapshotSeq = lastSeq;
-            io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, ledger.encode()));
+            io.saveSnapshot(roomId, new Snapshot(lastSeq, epoch, snapshot()));
         }
     }
 
@@ -884,6 +962,9 @@ public final class RoomHost {
             return;
         }
         phase = reason;
+        if (stateRoom != null) {
+            stateRoom.complete(false);
+        }
         for (var e : waiters.entrySet()) {
             BetReply r = new BetReply(e.getKey(), BetStatus.MOVED, null, ledger.round());
             e.getValue().forEach(w -> io.reply(w, r));

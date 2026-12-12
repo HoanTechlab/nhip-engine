@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package bzn.client.v1alpha1;
+
+import "bzn/client/v1alpha1/envelope.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "StateProto";
+option java_package = "bzn.protocol.client.v1alpha1";
+
+enum StateOp {
+  option (op_block) = 4;
+  STATE_OP_UNSPECIFIED = 0;
+  STATE_OP_COMMAND = 4001;
+  // Dùng RoomSnapshotResponse, chỉ gồm trạng thái mà mọi thành viên được phép xem.
+  STATE_OP_CHANGED = 4002;
+}
+
+message StateCommand {
+  string action_id = 1;
+  // Phiên bản của lần thay đổi trạng thái cuối, khởi đầu bằng 0.
+  uint64 expected_version = 2;
+  // Mã lệnh dương và dữ liệu riêng do module định nghĩa.
+  int32 command = 3;
+  bytes payload = 4;
+}
+
+message StateReceipt {
+  uint64 version = 1;
+  bytes payload = 2;
+}

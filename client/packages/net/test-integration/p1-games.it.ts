@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { BauCuaFace, Currency, ErrorCode } from "@bzn/protocol";
 import { expect, it } from "vitest";
-import { BauCuaRoom, type Connection, MiniPokerRoom } from "../src/index.js";
+import { type Connection, InstantRoom, RoundRoom } from "../src/index.js";
+import { BauCuaRoom, MiniPokerRoom } from "./support/legacy-rooms.js";
 import {
   actionId,
   client,
@@ -90,6 +91,9 @@ it.runIf(process.env.BZN_P1_GAMES === "1")(
       expect(following.transferId).not.toBe(played.transferId);
       expect(await pokerB.spin(otherAction, 100n, Currency.VIN)).toEqual(following);
       expect(await pokerB.spin(firstSpin, 100n, Currency.VIN)).toEqual(played);
+      const genericSpin = await new InstantRoom(b, miniPokerId).spin(firstSpin, 100n, Currency.VIN);
+      expect(genericSpin.values).toEqual(played.cards);
+      expect(genericSpin.transferId).toBe(played.transferId);
       await expect(pokerB.spin(firstSpin, 101n, Currency.VIN)).rejects.toMatchObject({
         code: ErrorCode.DUPLICATE_ACTION_MISMATCH,
       });
@@ -102,6 +106,9 @@ it.runIf(process.env.BZN_P1_GAMES === "1")(
       );
       expect((await cauA.state()).dice).toEqual(result.dice);
       expect(result.dice).toHaveLength(3);
+      const genericRound = new RoundRoom(b, bauCuaId);
+      expect((await genericRound.state()).outcome).toEqual(result.dice);
+      expect(await genericRound.bet(roundAction, open.round, selected, 100n, Currency.VIN)).toEqual(initial);
       const event = await until(
         "gateway B đẩy cùng kết quả mà SDK thấy trong ảnh chụp",
         async () => published.find((state) => state.round === open.round),

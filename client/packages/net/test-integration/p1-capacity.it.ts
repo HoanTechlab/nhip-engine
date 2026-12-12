@@ -5,7 +5,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { BauCuaRoom, BznNetError, type Connection } from "../src/index.js";
+import { BznNetError, type Connection, RoundRoom } from "../src/index.js";
 import { type Cell, client, until } from "./support/two-cells.js";
 
 function base64(value: object) {
@@ -137,7 +137,7 @@ it.runIf(process.env.BZN_P1_CCU !== undefined)(
               30_000,
             );
             if (fanout) {
-              const game = new BauCuaRoom(connection, 4n);
+              const game = new RoundRoom(connection, 4n);
               game.watch((state) => seen.set(i, state.resultRound));
               await until(
                 `phiên tải ${i} vào phòng Bầu cua`,

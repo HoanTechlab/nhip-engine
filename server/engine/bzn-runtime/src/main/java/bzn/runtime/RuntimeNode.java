@@ -2,6 +2,7 @@ package bzn.runtime;
 
 import bzn.cluster.node.HostHandle;
 import bzn.cluster.node.NodeAgent;
+import bzn.cluster.room.GameRules;
 import bzn.cluster.room.InstantRules;
 import bzn.cluster.room.RoomHost;
 import bzn.cluster.room.RoundRules;
@@ -12,6 +13,7 @@ import bzn.journal.JournalUnavailableException;
 import bzn.journal.RoomHead;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,19 +40,27 @@ public final class RuntimeNode implements AutoCloseable {
     private final String cell;
     private final NodeAgent.Config config;
     private final JournalStore store;
-    public record RoomConfig(WalletPort wallet, RoundRules round, InstantRules instant, Consumer<RoomHost> events) {
+
+    public record RoomConfig(GameRules rules, WalletPort wallet, Consumer<RoomHost> events) {
         public RoomConfig(WalletPort wallet, RoundRules round, InstantRules instant) {
             this(wallet, round, instant, ignored -> { });
         }
 
-        public RoomConfig {
-            if (round != null && instant != null) {
-                throw new IllegalArgumentException("Một phòng chỉ chạy một loại game");
-            }
+        public RoomConfig(WalletPort wallet, RoundRules round, InstantRules instant, Consumer<RoomHost> events) {
+            this(GameRules.of(round, instant), wallet, events);
+        }
+
+        public RoundRules round() {
+            return rules instanceof RoundRules round ? round : null;
+        }
+
+        public InstantRules instant() {
+            return rules instanceof InstantRules instant ? instant : null;
         }
     }
 
     private final LongFunction<RoomConfig> roomConfig;
+    private final Set<Long> acceptedRooms;
     private final Clock clock = Clock.system();
     private final BiConsumer<Object, RoomHost.Reply> replies;
     private final StopListener stops;
@@ -77,11 +87,18 @@ public final class RuntimeNode implements AutoCloseable {
     public RuntimeNode(NodeAgent.Config config, String cell, JournalStore store, LongFunction<RoomConfig> roomConfig,
                        BiConsumer<Object, RoomHost.Reply> replies, StopListener stops, Consumer<Throwable> errors,
                        BooleanSupplier canRenew) {
+        this(config, cell, store, roomConfig, replies, stops, errors, canRenew, null);
+    }
+
+    public RuntimeNode(NodeAgent.Config config, String cell, JournalStore store, LongFunction<RoomConfig> roomConfig,
+                       BiConsumer<Object, RoomHost.Reply> replies, StopListener stops, Consumer<Throwable> errors,
+                       BooleanSupplier canRenew, Set<Long> acceptedRooms) {
         this.node = config.node();
         this.cell = cell;
         this.config = config;
         this.store = store;
         this.roomConfig = roomConfig;
+        this.acceptedRooms = acceptedRooms == null ? null : Set.copyOf(acceptedRooms);
         this.replies = replies;
         this.stops = stops;
         this.errors = errors;
@@ -146,7 +163,9 @@ public final class RuntimeNode implements AutoCloseable {
             blocking.execute(() -> {
                 try {
                     List<String> live = store.liveNodes(cell);
-                    List<RoomHead> toClaim = store.roomsToClaim(node);
+                    List<RoomHead> candidates = store.roomsToClaim(node);
+                    List<RoomHead> toClaim = acceptedRooms == null ? candidates
+                            : candidates.stream().filter(head -> acceptedRooms.contains(head.roomId())).toList();
                     agentBox.execute(() -> agent.onScanned(live, toClaim));
                 } catch (JournalUnavailableException e) {
                     // lần quét sau
@@ -161,7 +180,7 @@ public final class RuntimeNode implements AutoCloseable {
             RoomConfig game = roomConfig.apply(roomId);
             JdbcRoomIo io = new JdbcRoomIo(node, store, game.wallet(), blocking, box, timer, replies, h,
                     reason -> stops.onStopped(node, roomId, reason), game.events());
-            RoomHost host = new RoomHost(roomId, io, ids, clock, game.round(), game.instant());
+            RoomHost host = new RoomHost(roomId, io, ids, clock, game.rules());
             io.bind(host);
             h.bind(host);
             return h;

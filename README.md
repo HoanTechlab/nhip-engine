@@ -1,8 +1,22 @@
 # bitzero-next
 
-Engine game nhiều cụm và thư viện client mới. Thiết kế: kế hoạch bản 2.1
-(`docs/project/GAME_ENGINE_PLAN_V2_2026-11-29.md` trong repo `game-vin-full`) và
-[ADR](docs/agile/architecture/decisions/README.md). Tiến độ: [backlog](docs/agile/tasks/backlog.md),
+Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm thư viện client. Luật của từng game
+được nạp bằng module. Bầu cua và MiniPoker chỉ dùng trong bộ kiểm thử.
+
+## Dùng engine
+
+```bash
+./gradlew :server:engine:bzn-archetypes:jar :server:services:cell:installDist
+```
+
+Lệnh này tạo thư viện Java cho tác giả module và bản cài dịch vụ phòng độc lập với game mẫu.
+Xem [hướng dẫn viết module](docs/ENGINE-MODULES.md) để chọn phòng lệnh tùy chỉnh, ván chung
+hoặc lượt tức thời. [Biên bản kiểm thử](docs/agile/sprints/ENGINE-MODULES.md) có các bước kiểm tra
+bản cài độc lập và chuyển chủ giữa hai cụm.
+
+Thiết kế dựa trên kế hoạch bản 2.1 (`docs/project/GAME_ENGINE_PLAN_V2_2026-11-29.md` trong repo
+`game-vin-full`) và [các quyết định kiến trúc](docs/agile/architecture/decisions/README.md).
+Theo dõi tiến độ ở [backlog](docs/agile/tasks/backlog.md),
 [sprint](docs/agile/sprints/), [kế hoạch nhiều tiến trình và nhiều cụm](docs/agile/architecture/MULTI-INSTANCE-MULTI-CLUSTER.md).
 
 ## Cấu trúc
@@ -11,14 +25,18 @@ Engine game nhiều cụm và thư viện client mới. Thiết kế: kế hoạ
 | --- | --- |
 | `protocol/` | `.proto` của giao thức client ↔ gateway và kiểu dùng chung; `testdata/` dùng cho test hai phía |
 | `server/engine/bzn-core` | Tiền (`Money`, `Currency`), `Clock`, UUIDv7 và mã dẫn xuất |
+| `server/engine/bzn-archetypes` | Giao diện Java cho module và ba loại luật phòng |
+| `server/engine/bzn-cluster` và `bzn-runtime` | Sở hữu và phục hồi phòng, tuần tự hóa lệnh, chuyển chủ |
 | `server/engine/bzn-protocol` | Mã Java sinh từ `protocol/` |
 | `server/engine/bzn-testkit` | Khung DST (mô phỏng tất định) và container test chỉ bind loopback |
 | `server/engine/bzn-journal` | Schema `room_head`/`room_journal`, rào ghi, phân vùng theo ngày |
 | `server/services/wallet` | Schema ví: sổ cái kép, sổ chống trùng phân vùng theo UUIDv7, `partition_head` |
 | `server/services/identity` | Đăng ký, đăng nhập OTP thử, JWT và phiên web trên PostgreSQL |
-| `server/services/cell` | Nối gateway và phòng cược mẫu. Tiến trình ví độc lập nhận RPC qua NATS, phát số dư qua JetStream |
+| `server/services/cell` | Nạp module, nối gateway và phòng. Tiến trình ví độc lập nhận lệnh qua NATS, phát số dư qua JetStream |
+| `server/examples/test-games` | Bộ luật mẫu và bộ đếm dùng cho kiểm thử, đóng gói thành JAR riêng |
 | `server/architecture-tests` | Quy tắc ArchUnit |
 | `client/packages/protocol` | `@bzn/protocol`: mã TypeScript sinh bằng protobuf-es |
+| `client/packages/net` | Kết nối, đồng bộ phiên, `StateRoom`, `RoundRoom`, `InstantRoom` |
 | `deploy/dev` | Môi trường dev (PostgreSQL 18.7, NATS 2.15.3, Valkey 9.2.1), mặc định không mở port |
 | `deploy/identity-local` | Identity thử nghiệm với PostgreSQL và hộp thư OTP riêng trên loopback |
 | `deploy/multi-cell` | Hai cụm Kubernetes trên VM KVM để thử mở rộng ngang và chuyển quyền |

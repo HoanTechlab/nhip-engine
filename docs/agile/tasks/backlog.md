@@ -1,4 +1,21 @@
-# Backlog P0
+# Backlog engine và thư viện client
+
+## Phạm vi hiện tại
+
+Sản phẩm bàn giao là engine dùng chung, giao thức và thư viện client. Game cụ thể chỉ là bộ dữ liệu và
+luật để kiểm thử. Giao diện game, sảnh sản phẩm, phát hành từng game và chuyển dữ liệu từ hệ cũ nằm
+ngoài phạm vi này. Giữ kết quả P0 đã tạm chấp nhận. Kế hoạch ban đầu được lưu để đối chiếu.
+
+| ID | Phụ trách | Tiêu chí chấp nhận | Trạng thái |
+| --- | --- | --- | --- |
+| ENG-01 | Backend | Biên dịch module riêng bằng API Java. Bản cài lõi nhận phòng khi thiếu toàn bộ luật mẫu. | Xong |
+| ENG-02 | Backend | Các tiến trình kiểm cùng danh sách phòng, loại luật, phiên bản, thời gian nhận cược và mã ví. Gán sai bị từ chối. | Xong |
+| ENG-03 | Backend và client | Phòng có lệnh và dữ liệu tùy chỉnh chuyển chủ, duy trì biên nhận riêng, không phát sinh lệnh tiền. | Xong |
+| ENG-04 | QC | SDK chung và client thử đời trước đọc cùng kết quả. Đọc lại được journal cũ, phát lại không ghi tiền lần hai. | Xong |
+
+Xem [hướng dẫn tích hợp](../../ENGINE-MODULES.md) và [biên bản kiểm thử engine](../sprints/ENGINE-MODULES.md).
+
+## P0 đã tạm chấp nhận
 
 Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`, `Chưa bắt đầu`, `Chặn`.
 
@@ -47,12 +64,12 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | P1.1-03 | Đạt phục hồi phòng dưới 10 giây khi tiến trình chủ bị tắt cưỡng bức sau lúc ví ghi giữ tiền. |
 | P1.2-01 | Ví đã chạy độc lập qua NATS. Hai tiến trình trên cùng PostgreSQL phục vụ hai phân vùng, đổi chủ và gửi lại lệnh qua mạng. Đã kiểm outbox, giữ, huỷ và chốt. Triển khai ví v1 trong một ô theo MC-02. [Biên bản tiến trình ví](../sprints/P1.2-WALLET-PROCESS.md) |
 | P1.2-02 | Hai phiên qua hai gateway đã nhận số dư VIN và XU của ví thật. Kiểm mất sự kiện và đồng bộ lại trong phòng mẫu. |
-| P1.2-03 | Lõi web kiểm chữ ký cấu hình, đọc danh mục phiên bản và sử dụng phiên Identity. Khung ứng dụng Cocos còn mở. |
-| P1.2-04 | Chưa dựng bộ giao diện Cocos. |
-| P1.3 | Bầu cua server và SDK đã chơi hết ván. Kiểm hạn chốt, tiền giữ, trả thưởng và chuyển chủ trên hai cụm thử. Còn giao diện Cocos. |
-| P1.4 | MiniPoker server và SDK đã qua luồng quay, góp/trả hũ và gửi lại mã qua hai cụm. Còn sảnh, hiện diện và Admin API. |
+| P1.2-03 | Lõi web kiểm chữ ký cấu hình, đọc danh mục phiên bản và sử dụng phiên Identity. |
+| P1.2-04 | Giao diện Cocos của sảnh và game thuộc dự án tích hợp ứng dụng. |
+| P1.3 | Dùng Bầu cua kiểm ván chung, hạn chốt, tiền giữ, trả thưởng và chuyển chủ trên hai cụm thử. |
+| P1.4 | Dùng MiniPoker kiểm lượt tức thời, góp và trả hũ, gửi lại mã qua hai cụm. |
 | P1.5 | Đạt 10.000 phiên qua gateway một ô cùng nhận kết quả Bầu cua. Tải xử lý hai game được đo riêng. Hai ô đã có bảng Grafana và 9 quy tắc cảnh báo Prometheus, kiểm bằng đổi số replica và cắt liên kết NATS thật. Còn log tập trung, trace, JFR và kênh nhận cảnh báo khi lên môi trường đích. [Biên bản giám sát](../sprints/P1-MONITORING.md) |
-| P1.6 | Hai game đã chạy trên Kubernetes thử, DST xanh và đối soát đạt trong ca lỗi cục bộ. Còn kiểm giao diện Cocos, hoàn thiện sảnh và tra cứu ván, rà soát bảo mật và chốt cổng MVP. |
+| P1.6 | Đã kiểm engine trên Kubernetes thử, mô phỏng lỗi và đối soát cục bộ. Phát hành thực tế vẫn cần rà soát bảo mật và kiểm tải trên hạ tầng đích. |
 
 Hợp đồng, số đo và lệnh chạy lại nằm trong [biên bản P1.1–P1.2](../sprints/P1.1-IDENTITY-ROOM.md).
 

@@ -103,6 +103,18 @@ class ArchitectureRulesTest {
     }
 
     @Test
+    void engineAndServicesAreIndependentOfGames() {
+        noClasses().that().resideOutsideOfPackage("bzn.games..")
+                .should().dependOnClassesThat().resideInAPackage("bzn.games..")
+                .because("chỉ môi trường thử nạp module game qua GameModule")
+                .check(classes);
+        noClasses().that().resideInAPackage("bzn.games..")
+                .should().dependOnClassesThat().resideInAnyPackage("bzn.cell..", "bzn.gateway..", "bzn.wallet..",
+                        "bzn.journal..", "bzn.runtime..", "io.nats..", "java.sql..")
+                .check(classes);
+    }
+
+    @Test
     void productionCodeDoesNotDependOnTestkit() {
         noClasses().that().resideOutsideOfPackage("bzn.testkit..")
                 .should().dependOnClassesThat().resideInAPackage("bzn.testkit..")

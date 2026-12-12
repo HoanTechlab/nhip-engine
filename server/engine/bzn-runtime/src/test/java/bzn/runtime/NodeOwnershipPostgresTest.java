@@ -12,6 +12,7 @@ import bzn.cluster.room.RoomHost.BetReply;
 import bzn.cluster.room.RoomHost.BetStatus;
 import bzn.cluster.room.RoomHost.Phase;
 import bzn.cluster.room.RoomHost.PlaceBet;
+import bzn.cluster.room.StateRules;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
 import bzn.journal.JournalStore;
@@ -27,12 +28,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -77,7 +80,7 @@ class NodeOwnershipPostgresTest {
     @BeforeEach
     void clean() throws SQLException {
         try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE room_placement, room_head, room_journal, room_snapshot, node_lease");
+            s.execute("TRUNCATE room_module, room_placement, room_head, room_journal, room_snapshot, node_lease");
         }
     }
 
@@ -162,6 +165,92 @@ class NodeOwnershipPostgresTest {
                 return rs.next();
             }
         }
+    }
+
+    private RuntimeNode stateNode(String name, long room) {
+        var rules = new StateRules() {
+            public byte[] initialState() {
+                return new byte[]{0, 0};
+            }
+
+            public Transition apply(byte[] state, long user, int command, byte[] payload) {
+                state[0] += payload[0];
+                state[1] += (byte) user;
+                return new Transition(state, new byte[]{state[1]});
+            }
+
+            public byte[] view(byte[] state) {
+                return new byte[]{state[0]};
+            }
+        };
+        var n = new RuntimeNode(new NodeAgent.Config(name, TTL_MS, RENEW_MS), "c1", store,
+                id -> new RuntimeNode.RoomConfig(rules, null, ignored -> { }), HostRig::deliver,
+                (node, id, stop) -> { }, errors::add, () -> true, Set.of(room));
+        nodes.add(n);
+        n.start();
+        return n;
+    }
+
+    @Test
+    void customStateAndPrivateReceiptsSurvivePlannedHandoffWithoutWallet() throws SQLException {
+        long room = LongStream.rangeClosed(1, 64)
+                .filter(id -> Rendezvous.winner(id, List.of("state-a", "state-b")).equals("state-b"))
+                .findFirst().orElseThrow();
+        store.createRoom(room);
+        store.createRoom(100);
+        var a = stateNode("state-a", room);
+        await("state-a nhận phòng", () -> serving(a, room));
+        assertThat(route(a, 100)).isEmpty();
+        var action = UUID.randomUUID();
+        var first = (RoomHost.CommandReply) send(route(a, room).orElseThrow(),
+                s -> h -> h.command(action, 9, 0, 1, new byte[]{2}, s));
+        assertThat(first.status()).isEqualTo(RoomHost.CommandStatus.COMMITTED);
+        assertThat(first.version()).isOne();
+        assertThat(first.payload()).containsExactly(9);
+
+        var b = stateNode("state-b", room);
+        await("state-b nhận lại phòng", () -> serving(b, room));
+        assertThat(snapshotAt(room, 2)).isTrue();
+        var owner = route(b, room).orElseThrow();
+        assertThat(onRoom(owner, RoomHost::lastSeq)).isEqualTo(2);
+        assertThat(onRoom(owner, RoomHost::stateVersion)).isOne();
+        assertThat(onRoom(owner, RoomHost::publicState)).containsExactly(2);
+        var replay = (RoomHost.CommandReply) send(owner, s -> h -> h.command(action, 9, 0, 1, new byte[]{2}, s));
+        assertThat(replay.version()).isOne();
+        assertThat(replay.payload()).containsExactly(9);
+        var second = (RoomHost.CommandReply) send(owner,
+                s -> h -> h.command(UUID.randomUUID(), 7, 1, 1, new byte[]{3}, s));
+        assertThat(second.version()).isEqualTo(3);
+        assertThat(second.payload()).containsExactly(16);
+        assertThat(onRoom(owner, RoomHost::publicState)).containsExactly(5);
+        assertThat(errors).isEmpty();
+    }
+
+    @Test
+    void oldStateCommandsStayStaleAfterEvictionAndInvalidPayloadNeverCommits() {
+        store.createRoom(1);
+        var node = stateNode("state-only", 1);
+        await("phòng trạng thái sẵn sàng", () -> serving(node, 1));
+        var owner = route(node, 1).orElseThrow();
+        var invalid = (RoomHost.CommandReply) send(owner,
+                s -> h -> h.command(UUID.randomUUID(), 1, 0, 1, new byte[32769], s));
+        assertThat(invalid.status()).isEqualTo(RoomHost.CommandStatus.INVALID);
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        for (int i = 0; i < 65; i++) {
+            UUID id = i == 0 ? first : i == 1 ? second : UUID.randomUUID();
+            int expected = i;
+            var accepted = (RoomHost.CommandReply) send(owner,
+                    s -> h -> h.command(id, 1, expected, 1, new byte[]{1}, s));
+            assertThat(accepted.version()).isEqualTo(i + 1);
+        }
+        var evicted = (RoomHost.CommandReply) send(owner, s -> h -> h.command(first, 1, 0, 1, new byte[]{1}, s));
+        assertThat(evicted.status()).isEqualTo(RoomHost.CommandStatus.STALE);
+        var retained = (RoomHost.CommandReply) send(owner, s -> h -> h.command(second, 1, 1, 1, new byte[]{1}, s));
+        assertThat(retained.status()).isEqualTo(RoomHost.CommandStatus.COMMITTED);
+        assertThat(retained.version()).isEqualTo(2);
+        assertThat(onRoom(owner, RoomHost::lastSeq)).isEqualTo(65);
+        assertThat(errors).isEmpty();
     }
 
     @Test

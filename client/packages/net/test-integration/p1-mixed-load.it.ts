@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { BauCuaFace, Currency, ErrorCode, type RoundState } from "@bzn/protocol";
 import { expect, it } from "vitest";
-import { BauCuaRoom, type Connection, MiniPokerRoom } from "../src/index.js";
+import type { Connection } from "../src/index.js";
+import { BauCuaRoom, MiniPokerRoom } from "./support/legacy-rooms.js";
 import {
   actionId,
   client,

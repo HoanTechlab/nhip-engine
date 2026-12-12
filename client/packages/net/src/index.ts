@@ -10,7 +10,7 @@ export {
   type ResyncedEvent,
 } from "./connection.js";
 export * from "./errors.js";
-export { BauCuaRoom, MiniPokerRoom } from "./game-client.js";
+export { InstantRoom, RoundRoom, StateRoom } from "./game-client.js";
 export { type PendingAction, PendingActionStore } from "./pending-actions.js";
 export {
   type AppConfig,
