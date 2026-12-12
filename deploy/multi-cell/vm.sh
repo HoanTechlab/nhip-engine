@@ -99,9 +99,13 @@ function vm_tool() {
     docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,src=$state,dst=/lab" "$image" "$@"
 }
 
-function ssh_guest() {
+function ssh_transport() {
     ssh -p "$ssh_port" -i "$state/ssh-key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=2 \
-        -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$state/known-hosts" bzn@127.0.0.1 "$@"
+        -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$state/known-hosts" "$@"
+}
+
+function ssh_guest() {
+    ssh_transport bzn@127.0.0.1 "$@"
 }
 
 function kube() {
@@ -111,7 +115,8 @@ function kube() {
 function wait_for_cell() {
     local boot_id registered_boot
     for _ in $(seq 1 75); do
-        if boot_id="$(ssh_guest 'sudo test -s /etc/rancher/k3s/k3s.yaml && cat /proc/sys/kernel/random/boot_id' 2>/dev/null)"; then
+        if boot_id="$(ssh_guest 'sudo systemctl start --no-block k3s &&
+            sudo test -s /etc/rancher/k3s/k3s.yaml && cat /proc/sys/kernel/random/boot_id' 2>/dev/null)"; then
             ssh_guest 'sudo cat /etc/rancher/k3s/k3s.yaml' | sed "s/:6443$/:$api_port/" > "$state/$cell.kubeconfig"
             chmod 600 "$state/$cell.kubeconfig"
             # Sau mất điện, API có thể vẫn trả trạng thái Ready từ lần boot trước.
@@ -151,6 +156,8 @@ function start_vm() {
             docker start "$vm" >/dev/null
         fi
     else
+        local memory="${BZN_MC_VM_MEMORY_MB:-2048}"
+        [[ "$memory" =~ ^[1-9][0-9]+$ ]] || { printf 'Dung lượng VM phải là số MiB nguyên.\n' >&2; return 1; }
         check_ports
         seed
         docker run -d --name "$vm" --label bzn.multi-cell=local --network "$network" \
@@ -158,13 +165,43 @@ function start_vm() {
             --group-add "$(stat -c %g /dev/kvm)" \
             --user "$(id -u):$(id -g)" -p "127.0.0.1:$api_port:6443" -p "127.0.0.1:$ssh_port:2222" \
             --mount "type=bind,src=$state,dst=/lab" "$image" \
-            qemu-system-x86_64 -accel kvm -cpu host -smp 2 -m 2048 -display none -vga std -serial stdio -monitor none -no-reboot \
+            qemu-system-x86_64 -accel kvm -cpu host -smp 2 -m "$memory" -display none -vga std -serial stdio -monitor none -no-reboot \
             -drive "file=/lab/vm-$cell/disk.qcow2,format=qcow2,if=virtio" \
             -drive "file=/lab/vm-$cell/seed.iso,media=cdrom,readonly=on" \
             -nic user,model=virtio-net-pci,hostfwd=tcp::6443-:6443,hostfwd=tcp::2222-:22 >/dev/null
     fi
     wait_for_cell
     ss -ltnH "sport = :$api_port or sport = :$ssh_port"
+}
+
+function gateway_relay() {
+    local container pid
+    check_vm
+    container="$(kube -n bzn-cell --request-timeout=5s get pods -l app=gateway --field-selector=status.phase=Running \
+        -o 'jsonpath={.items[0].status.containerStatuses[0].containerID}')"
+    [[ "$container" =~ ^containerd://[a-f0-9]{64}$ ]]
+    pid="$(ssh_guest "sudo /usr/local/bin/k3s crictl inspect ${container#containerd://}" \
+        | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["info"]["pid"]))')"
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]]
+    forwarded_dir="$(ssh_guest 'mktemp -d /tmp/bzn-forward.XXXXXXXX')"
+    [[ "$forwarded_dir" =~ ^/tmp/bzn-forward\.[A-Za-z0-9]{8}$ ]]
+    trap 'ssh_guest "rm -f $forwarded_dir/relay.py $forwarded_dir/gateway.sock; rmdir $forwarded_dir" >/dev/null 2>&1 || true' EXIT
+    trap 'exit 143' TERM
+    ssh_guest "cat > $forwarded_dir/relay.py" <deploy/multi-cell/gateway-forward.py
+    ssh_guest "exec sudo nsenter -t $pid -n setpriv --reuid=\$(id -u) --regid=\$(id -g) --init-groups \
+        python3 $forwarded_dir/relay.py $forwarded_dir/gateway.sock"
+}
+
+function gateway_forward() {
+    local port="$1" socket="$2"
+    check_vm
+    [[ "$port" =~ ^[0-9]{4,5}$ && "$port" -le 65535 ]]
+    [[ "$socket" =~ ^/tmp/bzn-forward\.[A-Za-z0-9]{8}/gateway\.sock$ ]]
+    [[ -z "$(ss -H -ltn "sport = :$port")" ]] || {
+        printf 'Cổng loopback %s đã có tiến trình sử dụng.\n' "$port" >&2; return 1;
+    }
+    ssh_transport -T -o ExitOnForwardFailure=yes -o ControlPath=none \
+        -L "127.0.0.1:$port:$socket" bzn@127.0.0.1 'printf "BZN_FORWARD_READY\n"; exec cat >/dev/null'
 }
 
 action="${1:-}"
@@ -192,5 +229,7 @@ case "$action" in
     kill) check_vm && docker kill "$vm" >/dev/null ;;
     kube) kube "$@" ;;
     ssh) ssh_guest "$@" ;;
+    gateway-relay) gateway_relay ;;
+    gateway-forward) gateway_forward "$@" ;;
     *) printf 'Dùng vm.sh {tools|start a|start b|kube a ...|kube b ...}\n' >&2; exit 2 ;;
 esac

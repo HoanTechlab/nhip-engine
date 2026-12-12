@@ -16,6 +16,8 @@ message WalletCommandRequest {
     CancelCommand cancel = 5;
     CreditCommand credit = 6;
     SpinCommand spin = 7;
+    // Old workers see an unknown command and cannot settle the ordinary spin by mistake.
+    SpinCommand jackpot_spin = 8;
   }
 }
 
@@ -82,6 +84,7 @@ message WalletCommandResponse {
   int64 available = 3;
   int64 held = 4;
   int64 version = 5;
+  int64 jackpot = 6;
 }
 
 message WalletOwnerRequest {

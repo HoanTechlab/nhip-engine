@@ -118,6 +118,9 @@ function prepare() {
             clone_standby "$server" "$source"
         fi
         check_node "$server"
+        [[ "$(docker inspect -f '{{if index .NetworkSettings.Networks "bzn-mc-net"}}joined{{end}}' "$server")" == joined ]] \
+            || die "Bản sao còn tách mạng: $server"
+        docker start "$server" >/dev/null
         wait_sql "$server" "SELECT count(*) FROM pg_stat_wal_receiver WHERE status='streaming' AND sender_host='$source'" 1
     done
     sql "$source" -c "ALTER SYSTEM SET synchronous_standby_names='$sync_names'" >/dev/null

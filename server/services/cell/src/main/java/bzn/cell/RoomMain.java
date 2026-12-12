@@ -2,6 +2,8 @@ package bzn.cell;
 
 import bzn.cluster.node.NodeAgent;
 import bzn.core.id.Uuid7;
+import bzn.games.BauCua;
+import bzn.games.MiniPoker;
 import bzn.gateway.bus.RegionalProbe;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
@@ -10,6 +12,8 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.nats.client.Nats;
 import io.nats.client.Options;
+import java.security.SecureRandom;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -17,8 +21,9 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 
-/** Chạy các phòng cược mẫu của cùng một nhóm phân công, với journal dùng chung qua các ô. */
+/** Chạy các phòng đã cấu hình, dùng journal chung qua các ô. */
 final class RoomMain {
 
     private static final System.Logger LOG = System.getLogger(RoomMain.class.getName());
@@ -34,8 +39,14 @@ final class RoomMain {
         if (rooms.stream().anyMatch(room -> room <= 0)) {
             throw new IllegalArgumentException("Mã phòng thử phải dương");
         }
+        long bauCuaRoom = gameRoom("BAU_CUA_ID", rooms);
+        long miniPokerRoom = gameRoom("MINI_POKER_ID", rooms);
+        if (bauCuaRoom != 0 && bauCuaRoom == miniPokerRoom) {
+            throw new IllegalArgumentException("Hai game cần mã phòng riêng");
+        }
         if (migrate) {
             JournalSchema.migrate(source);
+            ensurePartitions(source);
             var journal = new JdbcJournalStore(source);
             rooms.forEach(journal::createRoom);
             return;
@@ -55,10 +66,26 @@ final class RoomMain {
                 .connectionName("bzn-room-" + node).maxReconnects(-1).connectionTimeout(IO_TIMEOUT).build());
         String walletRegion = WalletMain.require("BZN_ROOM_WALLET_REGION");
         try (var pool = new HikariDataSource(poolConfig); var region = new RegionalProbe(nats, walletRegion)) {
+            ensurePartitions(pool);
             var journal = new JdbcJournalStore(pool);
             var commands = new WalletCommandClient(nats, walletRegion, IO_TIMEOUT);
-            var port = new RoundWallet(commands, game,
-                    bet -> Uuid7.timestampMillis(bet.transferId()) + Duration.ofDays(1).toMillis());
+            var sample = new RuntimeNode.RoomConfig(new RoundWallet(commands, game,
+                    bet -> Uuid7.timestampMillis(bet.transferId()) + Duration.ofDays(1).toMillis()), null, null);
+            SecureRandom random = new SecureRandom();
+            var bauCua = new RuntimeNode.RoomConfig(new RoundWallet(commands, bauCuaRoom,
+                    bet -> Math.addExact(bet.betClosesAt(), Duration.ofDays(1).plusSeconds(5).toMillis())),
+                    new BauCua(Long.parseLong(System.getenv().getOrDefault("BZN_ROOM_BAU_CUA_BET_MS", "12000")),
+                            random::nextInt), null, host -> {
+                        try {
+                            RoundRoomRoutes.publishRound(nats, host);
+                        } catch (IllegalStateException e) {
+                            // Gateway can read the committed room snapshot after reconnecting.
+                            LOG.log(System.Logger.Level.WARNING, "Chưa gửi được trạng thái ván", e);
+                        }
+                    });
+            var poker = new RuntimeNode.RoomConfig(new RoundWallet(commands, miniPokerRoom,
+                    bet -> { throw new IllegalArgumentException("MiniPoker uses an atomic spin"); }),
+                    null, new MiniPoker(random::nextInt));
             var stop = new CountDownLatch(1);
             var closed = new CountDownLatch(1);
             Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("room-stop").unstarted(() -> {
@@ -69,7 +96,8 @@ final class RoomMain {
                     Thread.currentThread().interrupt();
                 }
             }));
-            try (var runtime = new RuntimeNode(new NodeAgent.Config(node, 8_000, 200), cell, journal, port,
+            try (var runtime = new RuntimeNode(new NodeAgent.Config(node, 8_000, 200), cell, journal,
+                    id -> id == bauCuaRoom ? bauCua : id == miniPokerRoom ? poker : sample,
                     RoundRoomRoutes::reply, (from, room, reason) -> LOG.log(System.Logger.Level.INFO,
                     "Phòng {0} dừng trên {1} với trạng thái {2}", room, from, reason),
                     error -> LOG.log(System.Logger.Level.WARNING, "Lỗi runtime phòng", error), region)) {
@@ -82,7 +110,13 @@ final class RoomMain {
                     nats.flush(IO_TIMEOUT);
                     runtime.start();
                     System.out.printf("ROOM_NODE_READY rooms=%d%n", rooms.size());
-                    stop.await();
+                    while (!stop.await(1, TimeUnit.MINUTES)) {
+                        try {
+                            ensurePartitions(pool);
+                        } catch (SQLException e) {
+                            LOG.log(System.Logger.Level.WARNING, "Chưa tạo được phân vùng journal", e);
+                        }
+                    }
                 } finally {
                     for (var route : routes.reversed()) {
                         route.close();
@@ -94,5 +128,18 @@ final class RoomMain {
         } finally {
             nats.close();
         }
+    }
+    private static void ensurePartitions(DataSource source) throws SQLException {
+        try (var connection = source.getConnection(); var statement = connection.createStatement()) {
+            statement.execute("SELECT bzn_journal_maintain()");
+        }
+    }
+
+    private static long gameRoom(String name, List<Long> rooms) {
+        long room = Long.parseLong(System.getenv().getOrDefault("BZN_ROOM_" + name, "0"));
+        if (room != 0 && !rooms.contains(room)) {
+            throw new IllegalArgumentException("Phòng game phải có trong BZN_ROOM_IDS");
+        }
+        return room;
     }
 }

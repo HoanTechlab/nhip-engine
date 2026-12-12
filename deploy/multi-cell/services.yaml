@@ -23,9 +23,12 @@ data:
   BZN_ROOM_WALLET_REGION: regional
   BZN_ROOM_CELL: "__CELL__"
   BZN_ROOM_GAME: "1"
-  BZN_ROOM_IDS: "1,2,3"
+  BZN_ROOM_IDS: "1,2,3,4,5"
+  BZN_ROOM_BAU_CUA_ID: "4"
+  BZN_ROOM_MINI_POKER_ID: "5"
   BZN_GW_NATS_URL: nats://nats:4222
   BZN_GW_REGION: regional
+  BZN_GW_MANAGEMENT: "true"
   BZN_GW_JWKS_FILE: /run/jwks/jwks.json
   BZN_GW_PORT: "18082"
   BZN_GW_IO_THREADS: "2"
@@ -78,6 +81,8 @@ spec:
     metadata:
       labels:
         app: nats
+      annotations:
+        bzn.config-sha256: "__LEAF_HASH__"
     spec:
       automountServiceAccountToken: false
       containers:
@@ -110,6 +115,8 @@ spec:
     metadata:
       labels:
         app: wallet
+      annotations:
+        bzn.config-sha256: "__SETTINGS_HASH__"
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 25
@@ -146,6 +153,8 @@ spec:
     metadata:
       labels:
         app: room
+      annotations:
+        bzn.config-sha256: "__SETTINGS_HASH__"
     spec:
       automountServiceAccountToken: false
       containers:
@@ -181,6 +190,8 @@ spec:
     metadata:
       labels:
         app: gateway
+      annotations:
+        bzn.config-sha256: "__SETTINGS_HASH__"
     spec:
       automountServiceAccountToken: false
       containers:
@@ -219,6 +230,8 @@ spec:
     metadata:
       labels:
         app: identity
+      annotations:
+        bzn.config-sha256: "__SETTINGS_HASH__"
     spec:
       automountServiceAccountToken: false
       containers:

@@ -120,7 +120,9 @@ public final class NodeAgent {
         members.add(config.node());
         for (RoomHead head : toClaim) {
             long room = head.roomId();
-            if (hosted.containsKey(room)) {
+            HostHandle local = hosted.get(room);
+            if (local != null) {
+                local.observeEpoch(head.ownerEpoch());
                 continue;
             }
             String winner = Rendezvous.winner(room, members);

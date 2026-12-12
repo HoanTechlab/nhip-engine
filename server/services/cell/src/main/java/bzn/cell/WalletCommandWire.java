@@ -36,11 +36,16 @@ final class WalletCommandWire {
                     .setAmount(credit.amount()));
             case WalletRequest.Spin spin -> {
                 var operation = SpinCommand.newBuilder().setCurrency(spin.currency()).setGameId(spin.game())
-                        .setPotId(spin.pot()).setBet(spin.bet()).setWin(spin.win()).setContribution(spin.contribution());
+                        .setPotId(spin.pot()).setBet(spin.bet()).setWin(spin.win())
+                        .setContribution(spin.contribution());
                 if (spin.actionId() != null) {
                     operation.setActionId(spin.actionId().toString());
                 }
-                request.setSpin(operation);
+                if (spin.jackpot()) {
+                    request.setJackpotSpin(operation);
+                } else {
+                    request.setSpin(operation);
+                }
             }
         }
         return request.build();
@@ -65,11 +70,12 @@ final class WalletCommandWire {
                 yield new WalletRequest.Credit(txId, userId, credit.getCurrency(), canonicalId(credit.getFromAccount()),
                         credit.getAmount());
             }
-            case SPIN -> {
-                var spin = request.getSpin();
+            case SPIN, JACKPOT_SPIN -> {
+                boolean jackpot = request.getCommandCase() == WalletCommandRequest.CommandCase.JACKPOT_SPIN;
+                var spin = jackpot ? request.getJackpotSpin() : request.getSpin();
                 yield new WalletRequest.Spin(spin.hasActionId() ? canonicalId(spin.getActionId()) : null, txId, userId,
                         spin.getCurrency(), spin.getGameId(), spin.getPotId(), spin.getBet(), spin.getWin(),
-                        spin.getContribution());
+                        spin.getContribution(), jackpot);
             }
             case COMMAND_NOT_SET -> throw new IllegalArgumentException("Thiếu lệnh ví");
         };
@@ -78,7 +84,8 @@ final class WalletCommandWire {
     static WalletCommandResponse encode(WalletResult result) {
         var response = WalletCommandResponse.newBuilder()
                 .setStatus(WalletCommandStatus.valueOf(STATUS_PREFIX + result.status().name()))
-                .setAvailable(result.available()).setHeld(result.held()).setVersion(result.version());
+                .setAvailable(result.available()).setHeld(result.held()).setVersion(result.version())
+                .setJackpot(result.jackpot());
         if (result.state() != null) {
             response.setState(WalletTransactionState.valueOf(STATE_PREFIX + result.state().name()));
         }
@@ -94,7 +101,8 @@ final class WalletCommandWire {
         WalletStatus status = WalletStatus.valueOf(statusName.substring(STATUS_PREFIX.length()));
         TxState state = response.getState() == WalletTransactionState.WALLET_TRANSACTION_STATE_UNSPECIFIED
                 ? null : TxState.valueOf(stateName.substring(STATE_PREFIX.length()));
-        return new WalletResult(status, state, response.getAvailable(), response.getHeld(), response.getVersion());
+        return new WalletResult(status, state, response.getAvailable(), response.getHeld(), response.getVersion(),
+                response.getJackpot());
     }
 
     private static UUID canonicalId(String text) {

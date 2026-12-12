@@ -32,6 +32,13 @@ public interface RoomIo {
         throw new UnsupportedOperationException("settlement not supported by this room I/O");
     }
 
+    default void spin(Journaled<SpinIntent> intent) {
+        throw new UnsupportedOperationException("spin not supported by this room I/O");
+    }
+
+    default void roundChanged(RoomHost host) {
+    }
+
     /** Lưu ảnh chụp → {@link RoomHost#onSnapshotSaved}. */
     void saveSnapshot(long roomId, Snapshot snapshot);
 

@@ -61,7 +61,7 @@ public final class Gateway implements AutoCloseable {
     private final Channel serverChannel;
     private volatile boolean stopped;
 
-    private Gateway(GatewayConfig config, Clock clock, String region) throws IOException, InterruptedException {
+    private Gateway(GatewayConfig config, Clock clock, String region, boolean management) throws IOException, InterruptedException {
         this.config = config;
         this.clock = clock;
         this.verifier = new JwtVerifier(config.jwks(), config.issuer(), config.audience(), config.jwtSkewMs(), clock);
@@ -86,7 +86,7 @@ public final class Gateway implements AutoCloseable {
                     .childHandler(new ChannelInitializer<SocketChannel>() {
                         @Override
                         protected void initChannel(SocketChannel ch) {
-                            initPipeline(ch);
+                            initPipeline(ch, management);
                         }
                     });
             this.serverChannel = b.bind(config.bindHost(), config.port()).sync().channel();
@@ -101,19 +101,23 @@ public final class Gateway implements AutoCloseable {
     }
 
     public static Gateway start(GatewayConfig config, Clock clock) throws IOException, InterruptedException {
-        return start(config, clock, null);
+        return start(config, clock, null, false);
     }
 
-    static Gateway start(GatewayConfig config, Clock clock, String region)
+    static Gateway start(GatewayConfig config, Clock clock, String region, boolean management)
             throws IOException, InterruptedException {
-        return new Gateway(config, clock, region);
+        return new Gateway(config, clock, region, management);
     }
 
     boolean regionAvailable() {
         return regionalProbe == null || regionalProbe.getAsBoolean();
     }
 
-    private void initPipeline(SocketChannel ch) {
+    boolean ready() {
+        return !stopped && bus.isConnected() && regionAvailable();
+    }
+
+    private void initPipeline(SocketChannel ch, boolean management) {
         WebSocketServerProtocolConfig ws = WebSocketServerProtocolConfig.newBuilder()
                 .websocketPath(WS_PATH)
                 .checkStartsWith(false)
@@ -124,8 +128,11 @@ public final class Gateway implements AutoCloseable {
         ch.pipeline()
                 .addLast(new IdleStateHandler(config.idleTimeoutMs(), 0, 0, TimeUnit.MILLISECONDS))
                 .addLast(new HttpServerCodec(4096, 8192, 8192))
-                .addLast(new HttpObjectAggregator(16 * 1024))
-                .addLast(new WebSocketServerProtocolHandler(ws))
+                .addLast(new HttpObjectAggregator(16 * 1024));
+        if (management) {
+            ch.pipeline().addLast(new GatewayManagement(this));
+        }
+        ch.pipeline().addLast(new WebSocketServerProtocolHandler(ws))
                 .addLast(new ConnectionHandler(this));
     }
 

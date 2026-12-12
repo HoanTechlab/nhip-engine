@@ -30,6 +30,11 @@ public sealed interface WalletRequest {
 
     /** Lượt chơi tức thời: trừ cược + cộng thưởng + đóng góp hũ, một lô nguyên tử; chống trùng theo actionId. */
     record Spin(UUID actionId, UUID txId, long userId, int currency, long game, long pot, long bet, long win,
-                long contribution) implements WalletRequest {
+                long contribution, boolean jackpot) implements WalletRequest {
+
+        public Spin(UUID actionId, UUID txId, long userId, int currency, long game, long pot, long bet, long win,
+                    long contribution) {
+            this(actionId, txId, userId, currency, game, pot, bet, win, contribution, false);
+        }
     }
 }

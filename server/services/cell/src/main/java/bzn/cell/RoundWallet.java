@@ -6,6 +6,8 @@ import bzn.cluster.room.HoldOutcome;
 import bzn.cluster.room.Journaled;
 import bzn.cluster.room.SettlementDecision;
 import bzn.cluster.room.SettlementOutcome;
+import bzn.cluster.room.SpinIntent;
+import bzn.cluster.room.SpinOutcome;
 import bzn.core.id.Uuid7;
 import bzn.runtime.WalletPort;
 import bzn.wallet.api.AccountIds;
@@ -77,6 +79,25 @@ public record RoundWallet(WalletCommands wallet, long gameId, ToLongFunction<Bet
             return SettlementOutcome.EXPIRED;
         }
         return settlementOutcome(result, TxState.POSTED);
+    }
+
+    @Override
+    public SpinOutcome spin(Journaled<SpinIntent> record) {
+        SpinIntent spin = record.value();
+        var draw = spin.draw();
+        var result = submit(new WalletRequest.Spin(spin.actionId(), spin.transferId(), spin.userId(), spin.currency(),
+                gameId, gameId, spin.amount(), draw.payout(), draw.contribution(), draw.jackpot()));
+        return switch (result.status()) {
+            case OK, DUPLICATE -> switch (result.state()) {
+                case COMMITTED -> new SpinOutcome(SpinOutcome.Status.PAID, result.jackpot());
+                case REJECTED -> SpinOutcome.of(SpinOutcome.Status.REJECTED);
+                case null, default -> SpinOutcome.of(SpinOutcome.Status.UNKNOWN);
+            };
+            case INSUFFICIENT_FUNDS -> SpinOutcome.of(SpinOutcome.Status.REJECTED);
+            case MISMATCH -> SpinOutcome.of(SpinOutcome.Status.MISMATCH);
+            case ACTION_EXPIRED, TX_EXPIRED -> SpinOutcome.of(SpinOutcome.Status.EXPIRED);
+            default -> SpinOutcome.of(SpinOutcome.Status.UNKNOWN);
+        };
     }
 
     private WalletResult submit(WalletRequest request) {

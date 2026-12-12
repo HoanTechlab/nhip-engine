@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package bzn.client.v1alpha1;
+
+import "bzn/client/v1alpha1/envelope.proto";
+import "bzn/common/v1alpha1/common.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "InstantProto";
+option java_package = "bzn.protocol.client.v1alpha1";
+
+enum InstantOp {
+  option (op_block) = 3;
+  INSTANT_OP_UNSPECIFIED = 0;
+  INSTANT_OP_SPIN = 3001;
+}
+
+message SpinRequest {
+  string action_id = 1;
+  bzn.common.v1alpha1.Currency currency = 2;
+  int64 amount = 3;
+}
+
+message SpinResponse {
+  string transfer_id = 1;
+  // 0–51: suit * 13 + rank - 2, where rank is 2–14 (Ace = 14).
+  repeated uint32 cards = 2;
+  int64 payout = 3;
+  int64 jackpot = 4;
+}

@@ -6,6 +6,8 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /** Mã hoá bản ghi journal của phòng cược thử nghiệm (S1). Định dạng nhị phân cố định, có số phiên bản. */
@@ -23,6 +25,11 @@ public final class BetRoomCodec {
     public static final short SETTLEMENT = 8;
     public static final short BET_EXPIRED = 9;
     public static final short BET_SETTLED = 10;
+    public static final short ROUND_WINDOW = 11;
+    public static final short ROUND_RESULT = 12;
+    public static final short SPIN_INTENT = 13;
+    public static final short SPIN_RESOLVED = 14;
+
 
     static final byte VERSION = 1;
 
@@ -40,6 +47,10 @@ public final class BetRoomCodec {
             out.writeLong(i.userId());
             out.writeInt(i.currency());
             out.writeLong(i.amount());
+            if (i.selection() != 0) {
+                out.writeInt(i.selection());
+                out.writeLong(i.betClosesAt());
+            }
         }));
     }
 
@@ -83,8 +94,18 @@ public final class BetRoomCodec {
     }
 
     public static BetIntent readIntent(byte[] payload) {
-        return read(payload, in -> new BetIntent(uuid(in), uuid(in), in.readLong(), in.readLong(), in.readInt(),
-                in.readLong()));
+        return read(payload, in -> {
+            UUID transfer = uuid(in);
+            UUID action = uuid(in);
+            long round = in.readLong();
+            long user = in.readLong();
+            int currency = in.readInt();
+            long amount = in.readLong();
+            if (in.available() == 0) {
+                return new BetIntent(transfer, action, round, user, currency, amount);
+            }
+            return new BetIntent(transfer, action, round, user, currency, amount, in.readInt(), in.readLong());
+        });
     }
 
     /** Mã chuyển khoản trong một bản ghi kết quả của vé. */
@@ -101,6 +122,96 @@ public final class BetRoomCodec {
         return read(payload, in -> new Payout(uuid(in), in.readLong()));
     }
 
+    record Window(long round, long closesAt, int rulesVersion) {
+    }
+
+    record Result(long round, int value, long reopenAt) {
+    }
+
+    record ResolvedSpin(UUID transferId, SpinOutcome value) {
+    }
+
+    static JournalRecord window(UUID recordId, Window window) {
+        return new JournalRecord(recordId, ROUND_WINDOW, write(out -> {
+            out.writeLong(window.round());
+            out.writeLong(window.closesAt());
+            out.writeInt(window.rulesVersion());
+        }));
+    }
+
+    static Window readWindow(byte[] payload) {
+        return read(payload, in -> new Window(in.readLong(), in.readLong(), in.readInt()));
+    }
+
+    static JournalRecord result(UUID recordId, Result result) {
+        return new JournalRecord(recordId, ROUND_RESULT, write(out -> {
+            out.writeLong(result.round());
+            out.writeInt(result.value());
+            out.writeLong(result.reopenAt());
+        }));
+    }
+
+    static Result readResult(byte[] payload) {
+        return read(payload, in -> new Result(in.readLong(), in.readInt(), in.readLong()));
+    }
+
+    static JournalRecord spin(UUID recordId, SpinIntent spin) {
+        return new JournalRecord(recordId, SPIN_INTENT, write(out -> writeSpin(out, spin)));
+    }
+
+    static void writeSpin(DataOutputStream out, SpinIntent spin) throws IOException {
+        uuid(out, spin.transferId());
+        uuid(out, spin.actionId());
+        out.writeLong(spin.userId());
+        out.writeInt(spin.currency());
+        out.writeLong(spin.amount());
+        var draw = spin.draw();
+        for (int card : draw.cards()) {
+            out.writeByte(card);
+        }
+        out.writeLong(draw.payout());
+        out.writeLong(draw.contribution());
+        out.writeBoolean(draw.jackpot());
+    }
+
+    static SpinIntent readSpin(DataInputStream in) throws IOException {
+        UUID transfer = uuid(in);
+        UUID action = uuid(in);
+        long user = in.readLong();
+        int currency = in.readInt();
+        long amount = in.readLong();
+        List<Integer> cards = new ArrayList<>(5);
+        for (int i = 0; i < 5; i++) {
+            cards.add(in.readUnsignedByte());
+        }
+        var draw = new InstantRules.Draw(cards, in.readLong(), in.readLong(), in.readBoolean());
+        return new SpinIntent(transfer, action, user, currency, amount, draw);
+    }
+
+    static SpinIntent readSpin(byte[] payload) {
+        return read(payload, BetRoomCodec::readSpin);
+    }
+
+    static JournalRecord resolvedSpin(UUID recordId, UUID transferId, SpinOutcome result) {
+        return new JournalRecord(recordId, SPIN_RESOLVED, write(out -> {
+            uuid(out, transferId);
+            writeSpinOutcome(out, result);
+        }));
+    }
+
+    static void writeSpinOutcome(DataOutputStream out, SpinOutcome result) throws IOException {
+        out.writeByte(result.status().ordinal());
+        out.writeLong(result.jackpot());
+    }
+
+    static SpinOutcome readSpinOutcome(DataInputStream in) throws IOException {
+        return new SpinOutcome(SpinOutcome.Status.values()[in.readUnsignedByte()], in.readLong());
+    }
+
+    static ResolvedSpin readResolvedSpin(byte[] payload) {
+        return read(payload, in -> new ResolvedSpin(uuid(in), readSpinOutcome(in)));
+    }
+
     public static String describe(short kind, byte[] payload) {
         return switch (kind) {
             case BET_INTENT -> "BET_INTENT " + readIntent(payload);
@@ -113,6 +224,10 @@ public final class BetRoomCodec {
             case SETTLEMENT -> "SETTLEMENT " + readPayout(payload);
             case BET_EXPIRED -> "BET_EXPIRED " + readTransferId(payload);
             case BET_SETTLED -> "BET_SETTLED " + readTransferId(payload);
+            case ROUND_WINDOW -> "ROUND_WINDOW " + readWindow(payload);
+            case ROUND_RESULT -> "ROUND_RESULT " + readResult(payload);
+            case SPIN_INTENT -> "SPIN_INTENT " + readSpin(payload);
+            case SPIN_RESOLVED -> "SPIN_RESOLVED " + readResolvedSpin(payload);
             default -> "kind " + kind;
         };
     }

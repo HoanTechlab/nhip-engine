@@ -6,6 +6,7 @@ import bzn.core.money.Currency;
 import bzn.protocol.client.v1alpha1.BalanceEvent;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.EnvelopeProto;
+import bzn.protocol.client.v1alpha1.InstantProto;
 import bzn.protocol.client.v1alpha1.RoundProto;
 import bzn.protocol.client.v1alpha1.WalletOp;
 import bzn.protocol.common.v1alpha1.Balance;
@@ -55,9 +56,10 @@ class ProtocolContractTest {
     @Test
     void everyOpEnumStaysInsideItsBlockAndCodesAreGloballyUnique() {
         Map<Integer, String> seen = new HashMap<>();
-        List<EnumDescriptor> enums = java.util.stream.Stream.of(EnvelopeProto.getDescriptor(), RoundProto.getDescriptor())
-                .flatMap(file -> file.getEnumTypes().stream()).toList();
-        assertThat(enums).extracting(EnumDescriptor::getName).containsExactly("SystemOp", "WalletOp", "RoundOp");
+        List<EnumDescriptor> enums = java.util.stream.Stream
+                .of(EnvelopeProto.getDescriptor(), RoundProto.getDescriptor(), InstantProto.getDescriptor())
+                .flatMap(file -> file.getEnumTypes().stream()).filter(type -> type.getName().endsWith("Op")).toList();
+        assertThat(enums).extracting(EnumDescriptor::getName).containsExactly("SystemOp", "WalletOp", "RoundOp", "InstantOp");
         for (EnumDescriptor e : enums) {
             assertThat(e.getOptions().hasExtension(EnvelopeProto.opBlock)).as(e.getFullName()).isTrue();
             int block = e.getOptions().getExtension(EnvelopeProto.opBlock);

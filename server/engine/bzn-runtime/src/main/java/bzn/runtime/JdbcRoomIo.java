@@ -12,6 +12,8 @@ import bzn.cluster.room.RoomHost;
 import bzn.cluster.room.RoomIo;
 import bzn.cluster.room.SettlementDecision;
 import bzn.cluster.room.SettlementOutcome;
+import bzn.cluster.room.SpinIntent;
+import bzn.cluster.room.SpinOutcome;
 import bzn.journal.JournalAdmissionException;
 import bzn.journal.JournalStore;
 import bzn.journal.JournalUnavailableException;
@@ -39,11 +41,18 @@ public final class JdbcRoomIo implements RoomIo {
     private final BiConsumer<Object, RoomHost.Reply> replies;
     private final HostHandle handle;
     private final Consumer<RoomHost.Phase> onStopped;
+    private final Consumer<RoomHost> onRoundChanged;
     private RoomHost host;
 
     public JdbcRoomIo(String node, JournalStore store, WalletPort wallet, Executor blocking, Mailbox mailbox,
                       ScheduledExecutorService timer, BiConsumer<Object, RoomHost.Reply> replies, HostHandle handle,
                       Consumer<RoomHost.Phase> onStopped) {
+        this(node, store, wallet, blocking, mailbox, timer, replies, handle, onStopped, ignored -> { });
+    }
+
+    public JdbcRoomIo(String node, JournalStore store, WalletPort wallet, Executor blocking, Mailbox mailbox,
+                      ScheduledExecutorService timer, BiConsumer<Object, RoomHost.Reply> replies, HostHandle handle,
+                      Consumer<RoomHost.Phase> onStopped, Consumer<RoomHost> onRoundChanged) {
         this.node = node;
         this.store = store;
         this.wallet = wallet;
@@ -53,6 +62,7 @@ public final class JdbcRoomIo implements RoomIo {
         this.replies = replies;
         this.handle = handle;
         this.onStopped = onStopped;
+        this.onRoundChanged = onRoundChanged;
     }
 
     public void bind(RoomHost h) {
@@ -154,6 +164,25 @@ public final class JdbcRoomIo implements RoomIo {
             SettlementOutcome result = outcome;
             post(h -> h.onSettlementResult(transferId, result));
         });
+    }
+
+    @Override
+    public void spin(Journaled<SpinIntent> intent) {
+        blocking.execute(() -> {
+            SpinOutcome outcome;
+            try {
+                outcome = wallet.spin(intent);
+            } catch (RuntimeException e) {
+                outcome = SpinOutcome.of(SpinOutcome.Status.UNKNOWN);
+            }
+            SpinOutcome result = outcome;
+            post(h -> h.onSpinResult(intent.value().transferId(), result));
+        });
+    }
+
+    @Override
+    public void roundChanged(RoomHost room) {
+        onRoundChanged.accept(room);
     }
 
     @Override

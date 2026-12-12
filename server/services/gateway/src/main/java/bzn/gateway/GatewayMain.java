@@ -49,7 +49,8 @@ public final class GatewayMain {
         String statsFile = get("STATS_FILE", null);
         int reloadMs = Integer.parseInt(get("JWKS_RELOAD_MS", "1000"));
 
-        Gateway gw = Gateway.start(b.build(), Clock.system(), get("REGION", null));
+        Gateway gw = Gateway.start(b.build(), Clock.system(), get("REGION", null),
+                Boolean.parseBoolean(get("MANAGEMENT", "false")));
         var reloader = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("jwks-reload").factory());
         if (reloadMs > 0) {
             reloader.scheduleWithFixedDelay(() -> jwks.reload(gw), reloadMs, reloadMs, TimeUnit.MILLISECONDS);
