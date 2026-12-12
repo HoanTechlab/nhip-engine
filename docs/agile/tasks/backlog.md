@@ -51,8 +51,8 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | P1.2-04 | Chưa dựng bộ giao diện Cocos. |
 | P1.3 | Bầu cua server và SDK đã chơi hết ván. Kiểm hạn chốt, tiền giữ, trả thưởng và chuyển chủ trên hai cụm thử. Còn giao diện Cocos. |
 | P1.4 | MiniPoker server và SDK đã qua luồng quay, góp/trả hũ và gửi lại mã qua hai cụm. Còn sảnh, hiện diện và Admin API. |
-| P1.5 | Đã có chỉ số gateway, phân công phòng, outbox và bản sao trong lab. Đạt 10.000 phiên qua gateway một ô và cùng nhận kết quả Bầu cua. Tải xử lý hai game được đo riêng. Còn dashboard và cảnh báo đủ phạm vi. |
-| P1.6 | Còn cổng nghiệm thu MVP. Gộp hai game trên Kubernetes dev cùng kết quả đối soát, kiểm thử giao diện và rà soát trước phát hành. |
+| P1.5 | Đạt 10.000 phiên qua gateway một ô cùng nhận kết quả Bầu cua. Tải xử lý hai game được đo riêng. Hai ô đã có bảng Grafana và 9 quy tắc cảnh báo Prometheus, kiểm bằng đổi số replica và cắt liên kết NATS thật. Còn log tập trung, trace, JFR và kênh nhận cảnh báo khi lên môi trường đích. [Biên bản giám sát](../sprints/P1-MONITORING.md) |
+| P1.6 | Hai game đã chạy trên Kubernetes thử, DST xanh và đối soát đạt trong ca lỗi cục bộ. Còn kiểm giao diện Cocos, hoàn thiện sảnh và tra cứu ván, rà soát bảo mật và chốt cổng MVP. |
 
 Hợp đồng, số đo và lệnh chạy lại nằm trong [biên bản P1.1–P1.2](../sprints/P1.1-IDENTITY-ROOM.md).
 
@@ -63,7 +63,7 @@ Hợp đồng, số đo và lệnh chạy lại nằm trong [biên bản P1.1–
 | MC-01 | Đạt luồng nhiều tiến trình ví trên một máy, client tra lại chủ từ PostgreSQL và đối soát sau mất phản hồi. |
 | MC-02 | Đã kiểm tăng giảm replica, đồng nhất phiên, cập nhật gateway cuốn chiếu và chuyển chủ hai game qua hai ô. Theo dõi tải và cổng P1 trong biên bản hai game. |
 | MC-03 | Đã kiểm mất ô, đứt riêng leaf, quyền ghi và cân lại phòng theo ô, chuyển PostgreSQL chính có rào với hai bản sao. Còn kiểm miền lỗi hạ tầng độc lập. |
-| MC-04 | Đã kiểm phát lại stream từ outbox, cổng D-V2-12 với bản sao bất đồng bộ và p95 cập nhật số dư ở 48 vé/giây. Còn kiểm chuyển vùng độc lập và cổng tải dài P2. |
+| MC-04 | Đã kiểm phát lại stream từ outbox, cổng D-V2-12 với bản sao bất đồng bộ, p95 cập nhật số dư ở 48 vé/giây và giám sát hai ô theo replica. Còn kiểm chuyển vùng độc lập và cổng tải dài P2. |
 
 Phạm vi và điều kiện nghiệm thu ở [kế hoạch nhiều tiến trình và nhiều cụm](../architecture/MULTI-INSTANCE-MULTI-CLUSTER.md).
 Số đo và cách dựng lại môi trường ở [biên bản hai ô](../sprints/P1-MULTI-CELL.md).

@@ -56,3 +56,5 @@ Luồng đăng nhập, đổi khoá, phục hồi phòng và phép đo cập nh�
 Hướng dẫn cắt liên kết NATS, chuyển PostgreSQL chính, tái tạo stream, giới hạn nhận vé theo độ trễ dự phòng và đo tải thử nằm trong [biên bản phục hồi vùng](docs/agile/sprints/P2-REGIONAL-RECOVERY.md).
 
 Để thử Bầu cua và MiniPoker trên hai cụm, xem [biên bản hai game P1](docs/agile/sprints/P1-GAMES.md).
+
+Cách dựng Grafana, đọc chỉ số từng ô và kiểm cảnh báo có trong [biên bản giám sát P1](docs/agile/sprints/P1-MONITORING.md).

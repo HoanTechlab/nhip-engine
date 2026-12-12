@@ -57,8 +57,8 @@ Buf breaking đều đạt. Các phép đo kết nối, tải giao dịch và m�
 
 ## Giới hạn
 
-- P1 cần tiếp tục tích hợp giao diện và kiểm Cocos theo mốc máy dựng đã ghi, sảnh/hiện diện, Admin API tra cứu
-  cùng bảng điều khiển và cảnh báo vận hành. Các bài hiện tại vừa kiểm lớp SDK vừa kiểm server.
+- P1 cần tích hợp giao diện và kiểm Cocos theo mốc máy dựng đã ghi, sảnh/hiện diện và Admin API tra cứu.
+  Bảng điều khiển và cảnh báo của hai cụm có trong [biên bản giám sát](P1-MONITORING.md).
 - P2 còn T-P2-L1 200.000 phiên/ô, T-P2-L2 50.000 phiên một phòng tải 10.000 cược/giây, T-P2-L3 tải ví
   10.000 giao dịch/giây với p99 dưới 20 ms suốt 2 giờ, và T-P2-L4 tải hỗn hợp với p99 server dưới 50 ms.
   Chuyển vùng theo RPO/RTO cần các miền lỗi độc lập, dữ liệu thử và quy trình phê duyệt đã chốt.

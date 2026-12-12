@@ -191,6 +191,16 @@ EOF
     fi
 }
 
+function gateway_metrics() {
+    kube "$1" exec "$2" --request-timeout=4s -- bash -ec '
+        exec 3<>/dev/tcp/127.0.0.1/18082
+        printf "GET /metrics HTTP/1.0\r\n\r\n" >&3
+        IFS= read -r status <&3
+        [[ "$status" == "HTTP/1.1 200 "* ]]
+        while IFS= read -r line <&3 && [[ "$line" != $'\''\r'\'' ]]; do :; done
+        cat <&3'
+}
+
 function metrics() {
     local cell pod pods
     for cell in a b; do
@@ -199,13 +209,7 @@ function metrics() {
         while IFS= read -r pod; do
             [[ -n "$pod" ]] || continue
             printf 'cell=%s gateway=%s\n' "$cell" "$pod"
-            kube "$cell" exec "$pod" -- bash -ec '
-                exec 3<>/dev/tcp/127.0.0.1/18082
-                printf "GET /metrics HTTP/1.0\r\n\r\n" >&3
-                IFS= read -r status <&3
-                [[ "$status" == "HTTP/1.1 200 "* ]]
-                while IFS= read -r line <&3 && [[ "$line" != $'"'"'\r'"'"' ]]; do :; done
-                cat <&3'
+            gateway_metrics "$cell" "$pod"
         done <<<"$pods"
     done
     sql journal -Atc "SELECT 'live_room_nodes|' || cell || '|' || count(*) FROM node_lease
@@ -305,6 +309,7 @@ SQL
         ready "$1"
         ;;
     kill) "$vm" kill "$1" ;;
+    gateway-metrics) gateway_metrics "$@" ;;
     metrics) metrics ;;
     status)
         for cell in a b; do
