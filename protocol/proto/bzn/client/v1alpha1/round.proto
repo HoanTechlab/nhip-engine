@@ -9,11 +9,23 @@ option java_multiple_files = true;
 option java_outer_classname = "RoundProto";
 option java_package = "bzn.protocol.client.v1alpha1";
 
-// Phòng cược mẫu P0, khối 2.
+// Ván cược chung, khối 2.
 enum RoundOp {
   option (op_block) = 2;
   ROUND_OP_UNSPECIFIED = 0;
   ROUND_OP_BET = 2001;
+  // Sự kiện RoomSnapshotResponse cho thay đổi đã commit của ván.
+  ROUND_OP_STATE = 2002;
+}
+
+enum BauCuaFace {
+  BAU_CUA_FACE_UNSPECIFIED = 0;
+  BAU_CUA_FACE_GOURD = 1;
+  BAU_CUA_FACE_CRAB = 2;
+  BAU_CUA_FACE_SHRIMP = 3;
+  BAU_CUA_FACE_FISH = 4;
+  BAU_CUA_FACE_ROOSTER = 5;
+  BAU_CUA_FACE_DEER = 6;
 }
 
 message RoundBetRequest {
@@ -22,6 +34,7 @@ message RoundBetRequest {
   uint64 round = 2;
   bzn.common.v1alpha1.Currency currency = 3;
   int64 amount = 4;
+  BauCuaFace selection = 5;
 }
 
 message RoundBetResponse {
@@ -29,8 +42,11 @@ message RoundBetResponse {
   string transfer_id = 1;
 }
 
-// Thân ảnh chụp RoomSnapshotResponse của phòng cược mẫu.
+// Thân ảnh chụp RoomSnapshotResponse của ván cược chung.
 message RoundState {
   uint64 round = 1;
   bool bets_open = 2;
+  int64 bet_closes_at_ms = 3;
+  uint64 result_round = 4;
+  repeated BauCuaFace dice = 5;
 }

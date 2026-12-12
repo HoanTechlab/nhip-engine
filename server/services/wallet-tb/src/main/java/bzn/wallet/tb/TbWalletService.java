@@ -187,7 +187,7 @@ public final class TbWalletService implements WalletService {
                 case WalletRequest.Settle s -> settle(client, s);
                 case WalletRequest.Cancel c -> cancel(client, c);
                 case WalletRequest.Credit c -> credit(client, c);
-                case WalletRequest.Spin s -> spin(client, s);
+                case WalletRequest.Spin s -> s.jackpot() ? WalletResult.of(WalletStatus.INVALID) : spin(client, s);
             };
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

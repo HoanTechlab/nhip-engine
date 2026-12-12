@@ -155,8 +155,15 @@ function deploy() {
         --dry-run=client -o yaml | kube "$cell" apply -f -
     kube "$cell" create configmap gateway-jwks --from-file="$state/jwks.json" --dry-run=client -o yaml \
         | kube "$cell" apply -f -
+    local broker db_hosts leaf_hash settings_hash
+    broker="$(container_ip "$bus")"
+    db_hosts="$("$pg" hosts)"
+    leaf_hash="$(printf '%s\n' "$cell" "$broker" | sha256sum | cut -d' ' -f1)"
+    settings_hash="$( { printf '%s\n' "$cell" "$broker" "$db_hosts"; sed '/^---$/q' deploy/multi-cell/services.yaml; } \
+        | sha256sum | cut -d' ' -f1)"
     sed -e "s|__CELL__|$cell|g" -e "s|__APP_IMAGE__|$app_image|g" -e "s|__NATS_IMAGE__|$leaf_image|g" \
-        -e "s|__BUS_IP__|$(container_ip "$bus")|g" -e "s|__DB_HOSTS__|$("$pg" hosts)|g" \
+        -e "s|__BUS_IP__|$broker|g" -e "s|__DB_HOSTS__|$db_hosts|g" \
+        -e "s|__LEAF_HASH__|$leaf_hash|g" -e "s|__SETTINGS_HASH__|$settings_hash|g" \
         deploy/multi-cell/services.yaml | kube "$cell" apply -f -
 }
 
@@ -182,6 +189,35 @@ table inet bzn_lab_leaf {
 }
 EOF
     fi
+}
+
+function metrics() {
+    local cell pod pods
+    for cell in a b; do
+        pods="$(kube "$cell" get pods -l app=gateway --field-selector=status.phase=Running --request-timeout=5s -o name)"
+        [[ -n "$pods" ]] || { printf 'Ô %s chưa có gateway chạy.\n' "$cell" >&2; return 1; }
+        while IFS= read -r pod; do
+            [[ -n "$pod" ]] || continue
+            printf 'cell=%s gateway=%s\n' "$cell" "$pod"
+            kube "$cell" exec "$pod" -- bash -ec '
+                exec 3<>/dev/tcp/127.0.0.1/18082
+                printf "GET /metrics HTTP/1.0\r\n\r\n" >&3
+                IFS= read -r status <&3
+                [[ "$status" == "HTTP/1.1 200 "* ]]
+                while IFS= read -r line <&3 && [[ "$line" != $'"'"'\r'"'"' ]]; do :; done
+                cat <&3'
+        done <<<"$pods"
+    done
+    sql journal -Atc "SELECT 'live_room_nodes|' || cell || '|' || count(*) FROM node_lease
+        WHERE expires_at > clock_timestamp() GROUP BY cell ORDER BY cell"
+    sql journal -Atc "SELECT 'rooms_at_live_owner|' || p.active_cell || '|' || count(*)
+        FROM room_placement p JOIN room_head h USING (room_id) JOIN node_lease l ON l.node_id=h.owner_node
+        WHERE l.expires_at > clock_timestamp() AND l.cell=p.active_cell GROUP BY p.active_cell ORDER BY p.active_cell"
+    sql ledger -Atc "SELECT 'outbox_pending|' || count(*) FROM outbox WHERE published_at IS NULL"
+    sql ledger -Atc "SELECT 'oldest_pending_hold_seconds|' || coalesce(ceil(max(extract(epoch FROM
+        (clock_timestamp() - uuid_extract_timestamp(tx_id))))),0) FROM tx_registry WHERE state=1"
+    "$pg" status
+    deploy/multi-cell/dr.sh status
 }
 
 function ready() {
@@ -213,6 +249,11 @@ case "$action" in
         configure_identity
         migrate WALLET ledger migrate
         migrate ROOM journal room-migrate
+        sql ledger <<'SQL'
+SELECT bzn_wallet_open_aggregate(2, game, currency, true)
+  FROM unnest(ARRAY[4,5]) game CROSS JOIN unnest(ARRAY[1,2]) currency;
+SELECT bzn_wallet_open_aggregate(3, 5, currency, false) FROM unnest(ARRAY[1,2]) currency;
+SQL
         sql journal <<'SQL'
 BEGIN;
 SELECT bzn_room_create(2), bzn_room_create(3);
@@ -227,6 +268,13 @@ SQL
         done
         ready a
         ready b
+        sql journal <<'SQL'
+BEGIN;
+SELECT bzn_room_create(4), bzn_room_create(5);
+SELECT bzn_place_room(4, 'regional-round', 'a', 'b') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=4);
+SELECT bzn_place_room(5, 'regional-round', 'b', 'a') WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=5);
+COMMIT;
+SQL
         sql journal -Atc "SELECT bzn_place_room(1, 'regional-round', 'a', 'b')
             WHERE NOT EXISTS (SELECT 1 FROM room_placement WHERE room_id=1)"
         ;;
@@ -257,6 +305,7 @@ SQL
         ready "$1"
         ;;
     kill) "$vm" kill "$1" ;;
+    metrics) metrics ;;
     status)
         for cell in a b; do
             kube "$cell" get pods

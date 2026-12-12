@@ -7,6 +7,7 @@ import {
   Currency,
   EnvelopeSchema,
   file_bzn_client_v1alpha1_envelope,
+  file_bzn_client_v1alpha1_instant,
   file_bzn_client_v1alpha1_round,
   op_block,
   WalletOp,
@@ -47,8 +48,12 @@ describe("protocol contract", () => {
 
   it("keeps every op code inside its block and globally unique", () => {
     const seen = new Map<number, string>();
-    const opEnums: DescEnum[] = [...file_bzn_client_v1alpha1_envelope.enums, ...file_bzn_client_v1alpha1_round.enums];
-    expect(opEnums.map((e) => e.name)).toEqual(["SystemOp", "WalletOp", "RoundOp"]);
+    const opEnums: DescEnum[] = [
+      ...file_bzn_client_v1alpha1_envelope.enums,
+      ...file_bzn_client_v1alpha1_round.enums,
+      ...file_bzn_client_v1alpha1_instant.enums,
+    ].filter((e) => e.name.endsWith("Op"));
+    expect(opEnums.map((e) => e.name)).toEqual(["SystemOp", "WalletOp", "RoundOp", "InstantOp"]);
     for (const e of opEnums) {
       expect(hasOption(e, op_block)).toBe(true);
       const block = getOption(e, op_block);

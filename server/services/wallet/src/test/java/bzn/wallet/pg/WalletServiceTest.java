@@ -434,6 +434,44 @@ class WalletServiceTest {
         assertThat(db.violations()).isEmpty();
     }
 
+    @Test
+    void jackpotPaysTheAppliedPotOnceAcrossLanesAndLostReply() throws Exception {
+        svc.close();
+        svc = new PgWalletService(db.ds, PgWalletService.Config.defaults("jackpot").withLanes(4)
+                .withTiming(0, 0, 0), Clock.system(), publisher).start();
+        long first = newPlayer(1_000);
+        long second = newPlayer(1_000);
+        long potId = 78;
+        UUID pot = db.openAggregate(AccountIds.JACKPOT, potId, VND, false);
+        var contribution = new WalletRequest.Spin(IDS.next(), IDS.next(), first, VND, GAME, potId, 100, 0, 20);
+        assertResult(await(svc.submit(contribution)), WalletStatus.OK, TxState.COMMITTED);
+        try (Connection c = db.connect()) {
+            c.setAutoCommit(false);
+            assertThat(apply(c, pot)).containsExactly(1, 20);
+        }
+
+        var win = new WalletRequest.Spin(IDS.next(), IDS.next(), first, VND, GAME, potId, 100, 5, 1, true);
+        var other = new WalletRequest.Spin(IDS.next(), IDS.next(), second, VND, GAME, potId, 100, 5, 1, true);
+        loseFirstReplyOf(win.txId());
+        var a = svc.submit(win);
+        var b = svc.submit(other);
+        assertThat(await(a).status()).isEqualTo(WalletStatus.OUTCOME_UNKNOWN);
+        var bResult = await(b);
+        var retry = await(svc.submit(win));
+        assertResult(retry, WalletStatus.DUPLICATE, TxState.COMMITTED);
+        assertThat(retry.jackpot() + bResult.jackpot()).isEqualTo(20);
+        try (Connection c = db.connect()) {
+            c.setAutoCommit(false);
+            assertThat(apply(c, pot)).containsExactly(2, 2);
+        }
+        assertThat(await(svc.submit(win)).jackpot()).isEqualTo(retry.jackpot());
+        assertThat(await(svc.submit(other)).jackpot()).isEqualTo(bResult.jackpot());
+        assertThat(db.balance(first, VND)).containsExactly(805 + retry.jackpot(), 0);
+        assertThat(db.balance(second, VND)).containsExactly(905 + bResult.jackpot(), 0);
+        assertThat(db.balance(pot)).containsExactly(2, 0);
+        assertThat(db.count("SELECT count(*) FROM ledger_entry WHERE account_id=? AND amount < 0", pot)).isOne();
+    }
+
     private static int rawSpin(Connection c, UUID tx, long user, UUID pot, long contribution) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("SELECT result FROM bzn_wallet_spin(?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
             ps.setObject(1, null);

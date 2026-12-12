@@ -15,3 +15,5 @@ dependencies {
     testImplementation(project(":server:engine:bzn-testkit"))
     testImplementation(libs.postgresql)
 }
+
+tasks.test { inputs.property("gameReturnSimulation", providers.environmentVariable("BZN_P1_RTP").orElse("0")) }

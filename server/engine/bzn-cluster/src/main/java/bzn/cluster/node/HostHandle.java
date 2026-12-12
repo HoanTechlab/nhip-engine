@@ -49,6 +49,15 @@ public final class HostHandle {
         submit(h -> h.claim(seenEpoch));
     }
 
+    /** A moved room may have stayed idle and never attempted an append with its old epoch. */
+    void observeEpoch(long epoch) {
+        submit(h -> {
+            if (h.epoch() > 0 && h.epoch() < epoch) {
+                h.stop(RoomHost.Phase.STOPPED);
+            }
+        });
+    }
+
     void tryHandOff() {
         submit(RoomHost::handOff);
     }

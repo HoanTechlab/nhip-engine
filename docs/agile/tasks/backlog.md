@@ -31,7 +31,7 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | S4 | `@bzn/net` + `@bzn/state` trên Cocos 3.8.8 | T-S4-1, T-S4-2 | Lõi không phụ thuộc engine xong, đã gộp vào trunk `integration/p0.2` ([báo cáo](../sprints/P0.3-S4.md)): T-S4-1 và T-S4-2 đạt trên gateway giả và trên gateway Java thật; bundle lõi 31 KB gzip; đã chạy T-S4-1/T-S4-2 trên Chromium, Firefox, WebKit (Playwright) và JavaScriptCore (Bun) với gateway thật; ADR-0015 (int64 = bigint, đề xuất). **Phần Cocos hoãn** (quyết định 05/12/2026): không build Cocos trên máy dev; project Cocos 3.8.8 và thử native Android/iOS làm sau trên máy Windows/macOS |
 | S5 | Một ô Kubernetes 1.36 + CloudNativePG 1.30 + PostgreSQL 18.7 | T-S5-1..6 | [Đã triển khai máy đích P0](../sprints/P0.3-SINGLE-HOST.md). [Đợt diễn tập đầu](../sprints/P0.3-S5.md) ghi kết quả T-S5-1/2/3 và phạm vi T-S5-4. T-S5-5 chưa đạt mục tiêu; T-S5-6 chờ môi trường có vùng dự phòng. |
 | P0-09 | Tổng hợp, chốt D-V2-2/4/11/12/13 và lớp cụm | Biên bản cổng P0 | Tạm chấp nhận để triển khai P1 trên một máy với ví PostgreSQL Q1. Mục tiêu T-S5-5 thuộc đợt đo khi tăng tải. [ADR-0017](../architecture/decisions/0017-p0-conditional-acceptance.md) |
-| P0-10 | Backlog P1.1–P1.2 đủ điều kiện bắt đầu | Mỗi việc đạt Definition of Ready | Đã có kết quả, phạm vi, phụ thuộc và phép kiểm. P1.1 đã nghiệm thu cục bộ và P1.2 đang triển khai. [Danh sách P1.1–P1.2](P1.1-P1.2.md) |
+| P0-10 | Backlog P1.1–P1.2 đủ điều kiện bắt đầu | Mỗi việc đạt Definition of Ready | Đã có kết quả, phạm vi, phụ thuộc và phép kiểm. P1.1 và phần server/SDK của P1.2 đã nghiệm thu cục bộ. [Danh sách P1.1–P1.2](P1.1-P1.2.md) |
 | P0-11 | Nối SDK, gateway, phòng cược mẫu và ví PostgreSQL | Đăng nhập, vào phòng, giữ tiền, mất phản hồi, đổi chủ và gateway, lấy lại số dư, gửi lại cùng vé, đối soát journal và ví | Xong trên một ô cục bộ. [Kịch bản và cách chạy](../sprints/P0.3-ROUND-SLICE.md) |
 | T-S3-3 | Chốt cược đua với hết hạn | Một trạng thái cuối của khoản giữ. Phòng ghi sự cố và trả đúng phần thắng ròng khi hết hạn | Đạt ở ví và phòng mẫu trên PostgreSQL. Đã kiểm thắng, hoà, thua, mất phản hồi sau khi bù, đổi chủ và phục hồi ảnh chụp. [Kết quả](../sprints/P0.3-ROUND-SETTLEMENT.md) |
 | T-S5-2 | Từ chối nâng bản sao thiếu dữ liệu | Ví dừng ghi khi mất bản chính và bản sao nhanh, rồi ghi lại khi bản sao nhanh trở lại | Đạt trên một máy. 0 lệnh được xác nhận trong cửa sổ chỉ còn bản sao chậm, đối soát 116.499 mã. [Biên bản chuyển dự phòng](../sprints/P0.3-S5-RECOVERY.md) |
@@ -49,6 +49,10 @@ Nguồn: kế hoạch bản 2.1 mục 13.1. Trạng thái: `Xong`, `Đang làm`,
 | P1.2-02 | Hai phiên qua hai gateway đã nhận số dư VIN và XU của ví thật. Kiểm mất sự kiện và đồng bộ lại trong phòng mẫu. |
 | P1.2-03 | Lõi web kiểm chữ ký cấu hình, đọc danh mục phiên bản và sử dụng phiên Identity. Khung ứng dụng Cocos còn mở. |
 | P1.2-04 | Chưa dựng bộ giao diện Cocos. |
+| P1.3 | Bầu cua server và SDK đã chơi hết ván. Kiểm hạn chốt, tiền giữ, trả thưởng và chuyển chủ trên hai cụm thử. Còn giao diện Cocos. |
+| P1.4 | MiniPoker server và SDK đã qua luồng quay, góp/trả hũ và gửi lại mã qua hai cụm. Còn sảnh, hiện diện và Admin API. |
+| P1.5 | Đã có chỉ số gateway, phân công phòng, outbox và bản sao trong lab. Đạt 10.000 phiên qua gateway một ô và cùng nhận kết quả Bầu cua. Tải xử lý hai game được đo riêng. Còn dashboard và cảnh báo đủ phạm vi. |
+| P1.6 | Còn cổng nghiệm thu MVP. Gộp hai game trên Kubernetes dev cùng kết quả đối soát, kiểm thử giao diện và rà soát trước phát hành. |
 
 Hợp đồng, số đo và lệnh chạy lại nằm trong [biên bản P1.1–P1.2](../sprints/P1.1-IDENTITY-ROOM.md).
 
@@ -57,7 +61,7 @@ Hợp đồng, số đo và lệnh chạy lại nằm trong [biên bản P1.1–
 | ID | Trạng thái |
 | --- | --- |
 | MC-01 | Đạt luồng nhiều tiến trình ví trên một máy, client tra lại chủ từ PostgreSQL và đối soát sau mất phản hồi. |
-| MC-02 | Đã kiểm tăng giảm replica, đồng nhất phiên, cập nhật gateway cuốn chiếu và tải mẫu qua hai ô. Còn nghiệm thu tải đủ mức với hai game P1. |
+| MC-02 | Đã kiểm tăng giảm replica, đồng nhất phiên, cập nhật gateway cuốn chiếu và chuyển chủ hai game qua hai ô. Theo dõi tải và cổng P1 trong biên bản hai game. |
 | MC-03 | Đã kiểm mất ô, đứt riêng leaf, quyền ghi và cân lại phòng theo ô, chuyển PostgreSQL chính có rào với hai bản sao. Còn kiểm miền lỗi hạ tầng độc lập. |
 | MC-04 | Đã kiểm phát lại stream từ outbox, cổng D-V2-12 với bản sao bất đồng bộ và p95 cập nhật số dư ở 48 vé/giây. Còn kiểm chuyển vùng độc lập và cổng tải dài P2. |
 
@@ -65,3 +69,5 @@ Phạm vi và điều kiện nghiệm thu ở [kế hoạch nhiều tiến trìn
 Số đo và cách dựng lại môi trường ở [biên bản hai ô](../sprints/P1-MULTI-CELL.md).
 
 [Biên bản phục hồi vùng](../sprints/P2-REGIONAL-RECOVERY.md) ghi kết quả MC-02 đến MC-04 trên lab.
+
+Các ca Bầu cua, MiniPoker và tải P1 nằm trong [biên bản hai game](../sprints/P1-GAMES.md).

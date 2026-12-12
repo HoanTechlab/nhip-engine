@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import bzn.cluster.node.HostHandle;
 import bzn.cluster.room.BetRoomCodec;
 import bzn.cluster.room.RoomHost;
+import bzn.cluster.room.RoundRules;
 import bzn.cluster.room.RoomHost.BetReply;
 import bzn.cluster.room.RoomHost.BetStatus;
 import bzn.cluster.room.RoomHost.PlaceBet;
@@ -13,6 +14,7 @@ import bzn.cluster.room.RoomHost.SettlementStatus;
 import bzn.core.id.Uuid7;
 import bzn.core.id.Uuid7Generator;
 import bzn.core.time.Clock;
+import bzn.games.BauCua;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalEntry;
 import bzn.journal.JournalSchema;
@@ -36,6 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -165,6 +168,50 @@ class RoundSettlementTest {
         }
     }
 
+    @Test
+    void bauCuaOnlyPaysAcknowledgedHoldsAndCancelsAReplyLostAtTheDeadline() throws Exception {
+        try (var rig = new Rig()) {
+            var time = new AtomicLong(Clock.system().millis());
+            var lateCommitted = new CompletableFuture<WalletResult>();
+            var lateTransfer = new CompletableFuture<UUID>();
+            var withheld = new CompletableFuture<WalletResult>();
+            var delayed = rig.walletThrough(request -> {
+                if (request instanceof WalletRequest.Hold hold && hold.userId() == 2) {
+                    lateTransfer.complete(hold.txId());
+                    return rig.wallet.submit(request).thenCompose(result -> {
+                        lateCommitted.complete(result);
+                        return withheld;
+                    });
+                }
+                return rig.wallet.submit(request);
+            });
+            HostHandle host = rig.claim("A", 0, delayed, time::get, new BauCua(1_000, bound -> 0));
+            try {
+                until(() -> read(host, RoomHost::betsOpen));
+                UUID winning = putBet(host, new PlaceBet(IDS.next(), 1, 1, VIN, BET, 1));
+                var late = new CompletableFuture<BetReply>();
+                var cmd = new PlaceBet(IDS.next(), 1, 2, VIN, BET, 1);
+                host.submit(h -> h.placeBet(cmd, (RoundRoomRoutes.ReplyTo) r -> late.complete((BetReply) r)));
+                assertThat(await(lateCommitted).state()).isEqualTo(TxState.PENDING);
+                time.addAndGet(1_100);
+                until(() -> !read(host, h -> h.ledger().open()));
+                withheld.complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+                assertThat(await(late).status()).isEqualTo(BetStatus.EXCLUDED);
+                until(() -> read(host, h -> h.ledger().settlement(winning)
+                        .map(b -> b.stage() == bzn.cluster.room.BetLedger.SettlementStage.FINISHED).orElse(false)));
+                assertThat(rig.transaction(await(lateTransfer)).state()).isEqualTo(TxState.VOIDED);
+                assertThat(rig.transaction(Uuid7.derive(winning, "win"))).isEqualTo(new Tx(TxState.COMMITTED, 394));
+                assertThat(rig.events()).filteredOn(entry -> entry.kind() == BetRoomCodec.ROUND_RESULT).hasSize(1);
+                rig.assertBalance(1, 1_294);
+                rig.assertBalance(2, 1_000);
+                rig.assertBalancedLedger();
+                assertThat(rig.errors).isEmpty();
+            } finally {
+                withheld.complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+            }
+        }
+    }
+
     private static UUID putBet(HostHandle handle, PlaceBet bet) throws Exception {
         var reply = new CompletableFuture<BetReply>();
         handle.submit(host -> host.placeBet(bet, (RoundRoomRoutes.ReplyTo) r -> reply.complete((BetReply) r)));
@@ -242,12 +289,16 @@ class RoundSettlementTest {
         }
 
         HostHandle claim(String node, long epoch, WalletService service) throws Exception {
+            return claim(node, epoch, service, Clock.system(), null);
+        }
+
+        HostHandle claim(String node, long epoch, WalletService service, Clock clock, RoundRules rules) throws Exception {
             var mailbox = new Mailbox(io, errors::add);
             var handle = new HostHandle(ROOM, mailbox);
             var port = RoundWallet.withSettlementDeadlines(service, GAME, round -> deadline);
             JdbcRoomIo adapter = new JdbcRoomIo(node, journal, port, io, mailbox, timer, RoundRoomRoutes::reply,
                     handle, state -> { });
-            var host = new RoomHost(ROOM, adapter, IDS);
+            var host = new RoomHost(ROOM, adapter, IDS, clock, rules, null);
             adapter.bind(host);
             handle.bind(host);
             handle.submit(h -> h.claim(epoch));

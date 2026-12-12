@@ -210,6 +210,23 @@ export async function roomOwner(roomId = room) {
   return { node: node ?? "", epoch: Number(epoch) };
 }
 
+export async function moveRoom(roomId: bigint, cell: Cell) {
+  await until(
+    `node của ô ${cell} có lease`,
+    () => sql("journal", `SELECT count(*) FROM node_lease WHERE cell='${cell}' AND expires_at > clock_timestamp()`),
+    (count) => Number(count) > 0,
+  );
+  const epoch = await sql("journal", `SELECT placement_epoch FROM room_placement WHERE room_id=${roomId}`);
+  const started = performance.now();
+  await command("move-room", String(roomId), epoch, cell, cell === "a" ? "b" : "a");
+  await until(
+    `ô ${cell} nhận phòng ${roomId}`,
+    () => roomOwner(roomId),
+    (head) => head.node.startsWith(`room-${cell}-`),
+  );
+  return Math.round(performance.now() - started);
+}
+
 export async function registerPlayer(idA: number, idB: number) {
   const registration = await identityPost(idA, "register", {
     username: `mc-${randomBytes(8).toString("hex")}`,

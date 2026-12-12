@@ -261,6 +261,7 @@ final class Lane implements Runnable {
 
     private WalletResult run(Op op, BalanceEvents events) throws SQLException {
         PreparedStatement p;
+        boolean jackpot = false;
         switch (op.request()) {
             case WalletRequest.Hold h -> {
                 p = ps("SELECT * FROM bzn_wallet_hold(?, ?, ?, ?, ?, ?)");
@@ -291,7 +292,9 @@ final class Lane implements Runnable {
                 p.setBytes(5, op.hash());
             }
             case WalletRequest.Spin s -> {
-                p = ps("SELECT * FROM bzn_wallet_spin(?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                jackpot = s.jackpot();
+                p = ps(jackpot ? "SELECT * FROM bzn_wallet_spin_jackpot(?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                        : "SELECT * FROM bzn_wallet_spin(?, ?, ?, ?, ?, ?, ?, ?, ?)");
                 p.setObject(1, s.actionId());
                 p.setObject(2, s.txId());
                 p.setObject(3, AccountIds.player(s.userId(), s.currency()));
@@ -309,7 +312,7 @@ final class Lane implements Runnable {
             int state = rs.getInt(2);
             TxState st = rs.wasNull() ? null : TxState.ofCode(state);
             WalletResult r = new WalletResult(status(code, op.request(), st), st, rs.getLong(3), rs.getLong(4),
-                    rs.getLong(5));
+                    rs.getLong(5), jackpot ? rs.getLong(8) : 0);
             if (code == 0 && st != TxState.CANCELLED) { // số dư người chơi đã đổi (bia mộ không đổi gì)
                 events.add(op.partition(), op.request().userId(), rs.getInt(7), r.available(), r.held(),
                         rs.getLong(6), r.version());

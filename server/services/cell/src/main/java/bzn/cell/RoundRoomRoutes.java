@@ -2,17 +2,21 @@ package bzn.cell;
 
 import bzn.cluster.room.RoomHost;
 import bzn.core.id.Uuid7;
+import bzn.games.BauCua;
 import bzn.gateway.bus.NatsHeaders;
 import bzn.gateway.bus.Subjects;
 import bzn.journal.JournalStore;
 import bzn.journal.JournalUnavailableException;
 import bzn.journal.RoomHead;
 import bzn.protocol.client.v1alpha1.Envelope;
+import bzn.protocol.client.v1alpha1.InstantOp;
 import bzn.protocol.client.v1alpha1.RoomSnapshotResponse;
 import bzn.protocol.client.v1alpha1.RoundBetRequest;
 import bzn.protocol.client.v1alpha1.RoundBetResponse;
 import bzn.protocol.client.v1alpha1.RoundOp;
 import bzn.protocol.client.v1alpha1.RoundState;
+import bzn.protocol.client.v1alpha1.SpinRequest;
+import bzn.protocol.client.v1alpha1.SpinResponse;
 import bzn.protocol.client.v1alpha1.SystemOp;
 import bzn.protocol.common.v1alpha1.Currency;
 import bzn.protocol.common.v1alpha1.Error;
@@ -77,17 +81,22 @@ public final class RoundRoomRoutes implements AutoCloseable {
             }
             long user = RequestUser.parse(message);
             int op = request.getOp();
+            if ((op == RoundOp.ROUND_OP_BET_VALUE || op == InstantOp.INSTANT_OP_SPIN_VALUE)
+                    && !Long.toUnsignedString(roomId).equals(message.getHeaders().getFirst(NatsHeaders.JOINED_ROOM))) {
+                error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                return;
+            }
             switch (op) {
                 case RoundOp.ROUND_OP_BET_VALUE -> {
-                    String joined = message.getHeaders().getFirst(NatsHeaders.JOINED_ROOM);
-                    if (!Long.toUnsignedString(roomId).equals(joined)) {
-                        error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
-                        return;
-                    }
-                    route(inbox, op, parseBet(request, user));
+                    var bet = parseBet(request, user);
+                    route(inbox, host -> host.placeBet(bet, (ReplyTo) reply -> respondToBet(inbox, (RoomHost.BetReply) reply)));
                 }
-                case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE, SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE ->
-                    route(inbox, op, null);
+                case InstantOp.INSTANT_OP_SPIN_VALUE -> {
+                    var spin = parseSpin(request, user);
+                    route(inbox, host -> host.playSpin(spin, (ReplyTo) reply -> respondToSpin(inbox, (RoomHost.SpinReply) reply)));
+                }
+                case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> route(inbox, host -> respond(inbox, Envelope.getDefaultInstance()));
+                case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> route(inbox, host -> snapshot(inbox, host));
                 case SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE -> respond(inbox, Envelope.getDefaultInstance());
                 default -> error(inbox, ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
             }
@@ -100,16 +109,35 @@ public final class RoundRoomRoutes implements AutoCloseable {
 
     private static RoomHost.PlaceBet parseBet(Envelope request, long user) throws InvalidProtocolBufferException {
         RoundBetRequest bet = RoundBetRequest.parseFrom(request.getBody());
-        UUID action = UUID.fromString(bet.getActionId());
-        if (!Uuid7.isV7(action) || !action.toString().equalsIgnoreCase(bet.getActionId())
-                || bet.getRound() <= 0 || bet.getAmount() <= 0
-                || (bet.getCurrency() != Currency.CURRENCY_VIN && bet.getCurrency() != Currency.CURRENCY_XU)) {
-            throw new IllegalArgumentException("invalid round bet");
+        validateMoneyRequest(bet.getCurrency(), bet.getAmount());
+        if (bet.getRound() <= 0) {
+            throw new IllegalArgumentException("invalid round number");
         }
-        return new RoomHost.PlaceBet(action, bet.getRound(), user, bet.getCurrencyValue(), bet.getAmount());
+        return new RoomHost.PlaceBet(actionId(bet.getActionId()), bet.getRound(), user, bet.getCurrencyValue(),
+                bet.getAmount(), bet.getSelectionValue());
     }
 
-    private void route(String inbox, int op, RoomHost.PlaceBet bet) {
+    private static RoomHost.PlaySpin parseSpin(Envelope request, long user) throws InvalidProtocolBufferException {
+        var spin = SpinRequest.parseFrom(request.getBody());
+        validateMoneyRequest(spin.getCurrency(), spin.getAmount());
+        return new RoomHost.PlaySpin(actionId(spin.getActionId()), user, spin.getCurrencyValue(), spin.getAmount());
+    }
+
+    private static UUID actionId(String text) {
+        UUID action = UUID.fromString(text);
+        if (!Uuid7.isV7(action) || !action.toString().equalsIgnoreCase(text)) {
+            throw new IllegalArgumentException("invalid action ID");
+        }
+        return action;
+    }
+
+    private static void validateMoneyRequest(Currency currency, long amount) {
+        if (amount <= 0 || (currency != Currency.CURRENCY_VIN && currency != Currency.CURRENCY_XU)) {
+            throw new IllegalArgumentException("invalid game amount or currency");
+        }
+    }
+
+    private void route(String inbox, java.util.function.Consumer<RoomHost> action) {
         RoomHead head = journal.head(roomId).orElse(null);
         if (head == null) {
             error(inbox, ErrorCode.ERROR_CODE_NOT_FOUND);
@@ -126,34 +154,58 @@ public final class RoundRoomRoutes implements AutoCloseable {
             } else if (handle.isEmpty()) {
                 error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);
             } else {
-                handle.get().submit(host -> execute(inbox, op, bet, head.ownerEpoch(), host));
+                handle.get().submit(host -> {
+                    if (host.phase() == RoomHost.Phase.SERVING && host.epoch() == head.ownerEpoch()) {
+                        action.accept(host);
+                    } else {
+                        error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);
+                    }
+                });
             }
         });
     }
 
-    private void execute(String inbox, int op, RoomHost.PlaceBet bet, long ownerEpoch, RoomHost host) {
-        if (host.phase() != RoomHost.Phase.SERVING || host.epoch() != ownerEpoch) {
-            error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);
+    private void snapshot(String inbox, RoomHost host) {
+        respond(inbox, Envelope.newBuilder().setBody(roundSnapshot(host).toByteString()).build());
+    }
+
+    static void publishRound(Connection nats, RoomHost host) {
+        var event = Envelope.newBuilder().setOp(RoundOp.ROUND_OP_STATE_VALUE).setRoom(host.roomId())
+                .setBody(roundSnapshot(host).toByteString()).build();
+        nats.publish(Subjects.roomOut(host.roomId()), event.toByteArray());
+    }
+
+    private static RoomSnapshotResponse roundSnapshot(RoomHost host) {
+        var ledger = host.ledger();
+        var state = RoundState.newBuilder().setRound(ledger.round()).setBetsOpen(host.betsOpen())
+                .setBetClosesAtMs(ledger.closesAt()).setResultRound(ledger.resultRound());
+        if (ledger.resultRound() > 0) {
+            BauCua.dice(ledger.resultValue()).forEach(state::addDiceValue);
+        }
+
+        return RoomSnapshotResponse.newBuilder().setRoomId(host.roomId()).setVersion(host.lastSeq())
+                .setState(state.build().toByteString()).build();
+    }
+
+    private void respondToSpin(String inbox, RoomHost.SpinReply reply) {
+        if (reply.status() == RoomHost.SpinStatus.COMMITTED) {
+            var intent = reply.intent();
+            var result = SpinResponse.newBuilder().setTransferId(intent.transferId().toString())
+                    .addAllCards(intent.draw().cards()).setPayout(Math.addExact(intent.draw().payout(), reply.jackpot()))
+                    .setJackpot(reply.jackpot()).build();
+            respond(inbox, Envelope.newBuilder().setBody(result.toByteString()).build());
             return;
         }
-        switch (op) {
-            case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> respond(inbox, Envelope.getDefaultInstance());
-            case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> {
-                var state = RoundState.newBuilder()
-                        .setRound(host.ledger().round())
-                        .setBetsOpen(host.ledger().open())
-                        .build();
-                var snapshot = RoomSnapshotResponse.newBuilder()
-                        .setRoomId(roomId)
-                        .setVersion(host.lastSeq())
-                        .setState(state.toByteString())
-                        .build();
-                respond(inbox, Envelope.newBuilder().setBody(snapshot.toByteString()).build());
-            }
-            case RoundOp.ROUND_OP_BET_VALUE ->
-                host.placeBet(bet, (ReplyTo) reply -> respondToBet(inbox, (RoomHost.BetReply) reply));
-            default -> error(inbox, ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
-        }
+        error(inbox, switch (reply.status()) {
+            case REJECTED -> ErrorCode.ERROR_CODE_INSUFFICIENT_FUNDS;
+            case MOVED -> ErrorCode.ERROR_CODE_ROOM_MOVED;
+            case MISMATCH -> ErrorCode.ERROR_CODE_DUPLICATE_ACTION_MISMATCH;
+            case INVALID -> ErrorCode.ERROR_CODE_INVALID_ARGUMENT;
+            case UNAVAILABLE -> ErrorCode.ERROR_CODE_UNAVAILABLE;
+            case RATE_LIMITED -> ErrorCode.ERROR_CODE_RATE_LIMITED;
+            case EXPIRED -> ErrorCode.ERROR_CODE_ACTION_EXPIRED;
+            case COMMITTED -> throw new IllegalStateException("committed spin needs a receipt");
+        });
     }
 
     private void respondToBet(String inbox, RoomHost.BetReply reply) {

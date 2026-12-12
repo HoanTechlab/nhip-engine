@@ -33,6 +33,9 @@ final class RequestHash {
                 uuid(b, s.txId());
                 b.putLong(s.userId()).putInt(s.currency()).putLong(s.game()).putLong(s.pot()).putLong(s.bet())
                         .putLong(s.win()).putLong(s.contribution());
+                if (s.jackpot()) {
+                    b.put((byte) 1);
+                }
             }
             case WalletRequest.Settle s -> {
                 b.put((byte) 2);

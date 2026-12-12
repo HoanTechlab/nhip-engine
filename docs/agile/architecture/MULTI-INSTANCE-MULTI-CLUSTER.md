@@ -108,6 +108,9 @@ phòng có điều phối, cập nhật gateway cuốn chiếu và kiểm cổng
 [ADR-0019](decisions/0019-regional-placement-and-recovery.md) và
 [biên bản vùng](../sprints/P2-REGIONAL-RECOVERY.md).
 
+Bầu cua và MiniPoker dùng chung gateway và ví đang chạy trên hai ô. Đã diễn tập chuyển quyền hai loại phòng
+và gửi lại cùng mã qua ô kia. Kiểm số dư, tải và phạm vi còn mở ở [biên bản hai game P1](../sprints/P1-GAMES.md).
+
 ## Trình tự lên hạ tầng nhiều máy
 
 1. Hoàn tất MC-02 trên hai game P1. Chốt ngân sách kết nối PostgreSQL theo số worker tối đa, tăng giảm số
