@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +37,10 @@ import java.util.logging.Logger;
 final class Lane implements Runnable {
 
     private static final Logger LOG = Logger.getLogger(Lane.class.getName());
+    static final String CHECK_VIOLATION = "23514";
+    static final String UNIQUE_VIOLATION = "23505";
+    private static final long OLDEST_REFRESH_NANOS = 1_000_000_000L;
+    private static final long WARN_EVERY_NANOS = 10_000_000_000L;
 
     private final PgWalletService service;
     private final int index;
@@ -45,6 +50,11 @@ final class Lane implements Runnable {
     private Connection conn;
     private final Map<String, PreparedStatement> statements = new HashMap<>();
     private long nextExpiryMillis;
+    private boolean oldestRead;
+    private long oldestReadAt;
+    private boolean warned;
+    private long warnedAt;
+    private long warningsSuppressed;
 
     Lane(PgWalletService service, int index, int[] partitions) {
         this.service = service;
@@ -173,7 +183,7 @@ final class Lane implements Runnable {
                     closeQuietly();
                 } catch (SQLException single) {
                     resetAfter(single);
-                    op.future().complete(WalletResult.of(mapError(single)));
+                    op.future().complete(WalletResult.of(failure(op, single)));
                 }
             }
             return;
@@ -386,6 +396,11 @@ final class Lane implements Runnable {
             service.metrics().expired.add(n);
         } catch (SQLException e) {
             resetAfter(e);
+            if (CHECK_VIOLATION.equals(e.getSQLState())) {
+                // Hết hạn ghi sự kiện số dư vào outbox theo thời điểm hiện tại: thường là thiếu phân vùng tháng này.
+                service.metrics().checkViolations.increment();
+                service.requestMaintenance();
+            }
             LOG.log(Level.FINE, "expire", e);
         }
     }
@@ -438,14 +453,77 @@ final class Lane implements Runnable {
         return s == null || s.startsWith("08") || s.startsWith("57") || s.equals("XX000");
     }
 
-    static WalletStatus mapError(SQLException e) {
-        String s = e.getSQLState();
-        if ("23514".equals(s)) {
-            return WalletStatus.TX_EXPIRED; // không có phân vùng cho mã này (cũ hơn phân vùng trực tuyến cũ nhất)
+    /**
+     * Một lệnh chạy riêng bị lỗi: transaction đã rollback nên chưa ghi gì. Khi 23514 có thể do mốc trực tuyến trong bộ
+     * nhớ đã cũ (phân vùng vừa chuyển ra kho), nên đọc lại mốc trước khi quyết định. Mọi trường hợp khác cần bên gọi
+     * gửi lại cùng mã; nếu là thiếu phân vùng thì gọi bảo trì ngay để lần gửi lại thành công.
+     */
+    private WalletStatus failure(Op op, SQLException e) {
+        String state = e.getSQLState();
+        boolean check = CHECK_VIOLATION.equals(state);
+        if (check) {
+            service.metrics().checkViolations.increment();
+            readOldestOnline();
+        } else if (UNIQUE_VIOLATION.equals(state)) {
+            service.metrics().uniqueViolations.increment();
+            warn(op, e);
         }
-        if ("23505".equals(s)) {
-            return WalletStatus.DUPLICATE;
+        WalletStatus status = classify(state, op.request(), service.oldestOnline());
+        if (check && status == WalletStatus.OUTCOME_UNKNOWN) {
+            service.requestMaintenance();
+            warn(op, e);
+        }
+        return status;
+    }
+
+    /**
+     * Phân loại lỗi của một lệnh đã rollback (W0b). Chỉ trả kết quả cuối khi chắc chắn: 23514 với mã cũ hơn phân vùng
+     * trực tuyến cũ nhất là hết hạn, cùng quy tắc với kiểm tra đầu vào (ADR-0009). 23514 với mã còn trong cửa sổ có thể
+     * là thiếu phân vùng tháng hoặc vi phạm CHECK khác; 23505 thô là hai lệnh cùng mã đua từ hai phân vùng. Cả hai trả
+     * {@code OUTCOME_UNKNOWN}: gửi lại cùng mã sẽ chạy đúng một lần, hoặc nhận DUPLICATE/MISMATCH kèm trạng thái.
+     */
+    static WalletStatus classify(String sqlState, WalletRequest request, UUID oldestOnline) {
+        if (CHECK_VIOLATION.equals(sqlState)) {
+            WalletStatus expired = PgWalletService.expiredBefore(request, oldestOnline);
+            if (expired != null) {
+                return expired;
+            }
         }
         return WalletStatus.OUTCOME_UNKNOWN;
+    }
+
+    /** Đọc mốc trực tuyến cũ nhất trên kết nối của làn, tối đa một lần mỗi giây. */
+    private void readOldestOnline() {
+        long now = service.clock().nanos();
+        if (oldestRead && now - oldestReadAt < OLDEST_REFRESH_NANOS) {
+            return;
+        }
+        oldestRead = true;
+        oldestReadAt = now;
+        try {
+            try (ResultSet rs = ps("SELECT bzn_wallet_oldest_online()").executeQuery()) {
+                if (rs.next() && rs.getObject(1) != null) {
+                    service.noteOldestOnline(rs.getObject(1, UUID.class));
+                }
+            }
+            conn().rollback();
+        } catch (SQLException e) {
+            resetAfter(e);
+            LOG.log(Level.FINE, "oldest online", e);
+        }
+    }
+
+    private void warn(Op op, SQLException e) {
+        long now = service.clock().nanos();
+        if (warned && now - warnedAt < WARN_EVERY_NANOS) {
+            warningsSuppressed++;
+            return;
+        }
+        LOG.log(Level.WARNING, "lane " + index + ": lệnh " + op.request().txId() + " lỗi " + e.getSQLState()
+                + ", trả OUTCOME_UNKNOWN" + (warningsSuppressed > 0 ? " (bỏ qua " + warningsSuppressed
+                + " lỗi tương tự)" : ""), e);
+        warned = true;
+        warnedAt = now;
+        warningsSuppressed = 0;
     }
 }

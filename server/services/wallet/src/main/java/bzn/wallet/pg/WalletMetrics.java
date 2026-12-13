@@ -17,6 +17,14 @@ public final class WalletMetrics {
     final LongAdder entriesApplied = new LongAdder();
     final LongAdder applierMicros = new LongAdder();
     final LongAdder outboxPublished = new LongAdder();
+    /** Lệnh lỗi 23514 (thiếu phân vùng tháng hoặc vi phạm CHECK khác) và lỗi trùng khoá 23505 chưa qua hàm SQL. */
+    final LongAdder checkViolations = new LongAdder();
+    final LongAdder uniqueViolations = new LongAdder();
+    /** Bảo trì phân vùng (W0a): số bảng đã tạo, số lần lỗi, mốc hết phân vùng liên tục, số tháng cũ còn hổng. */
+    final LongAdder partitionsCreated = new LongAdder();
+    final LongAdder partitionMaintenanceFailures = new LongAdder();
+    volatile long partitionsCoveredUntilMillis;
+    volatile int partitionGaps;
     /** Số lô theo kích thước: 1, 2–3, 4–7, 8–15, 16–31, 32–63, ≥ 64. */
     final AtomicLongArray batchSizes = new AtomicLongArray(7);
     /** Thời gian chạy lô (khoá epoch → commit xong) và riêng bước commit, theo ms: 0, 1, 2–3, …, 128–255, ≥ 256. */
@@ -71,6 +79,31 @@ public final class WalletMetrics {
         return outboxPublished.sum();
     }
 
+    public long checkViolations() {
+        return checkViolations.sum();
+    }
+
+    public long uniqueViolations() {
+        return uniqueViolations.sum();
+    }
+
+    public long partitionsCreated() {
+        return partitionsCreated.sum();
+    }
+
+    public long partitionMaintenanceFailures() {
+        return partitionMaintenanceFailures.sum();
+    }
+
+    /** Mốc (ms UTC) hết khoảng phân vùng liên tục theo lần bảo trì gần nhất; 0 nếu chưa bảo trì thành công. */
+    public long partitionsCoveredUntilMillis() {
+        return partitionsCoveredUntilMillis;
+    }
+
+    public int partitionGaps() {
+        return partitionGaps;
+    }
+
     public long[] batchSizeHistogram() {
         return copy(batchSizes);
     }
@@ -97,11 +130,13 @@ public final class WalletMetrics {
         return String.format("batches=%d ops=%d avgBatch=%s fallbacks=%d notOwner=%d expired=%d applierRuns=%d "
                         + "entriesApplied=%d applierMs=%d outboxPublished=%d batchSizes[1,2-3,4-7,8-15,16-31,32-63,64+]=%s"
                         + " batchMs[0,1,2-3,4-7,8-15,16-31,32-63,64-127,128-255,256+]=%s commitMs=%s"
-                        + " expiryProbes=%d expiryLockBatches=%d",
+                        + " expiryProbes=%d expiryLockBatches=%d checkViolations=%d uniqueViolations=%d"
+                        + " partitionsCreated=%d partitionFailures=%d partitionsCoveredUntil=%d partitionGaps=%d",
                 b, ops(), b == 0 ? "0" : (ops() * 10 / b) / 10 + "." + (ops() * 10 / b) % 10,
                 batchFallbacks(), notOwner(), expired(), applierRuns(), entriesApplied(), applierMicros() / 1000,
                 outboxPublished(), java.util.Arrays.toString(batchSizeHistogram()),
                 java.util.Arrays.toString(batchMillisHistogram()), java.util.Arrays.toString(commitMillisHistogram()),
-                expiryProbes.sum(), expiryLockBatches.sum());
+                expiryProbes.sum(), expiryLockBatches.sum(), checkViolations(), uniqueViolations(),
+                partitionsCreated(), partitionMaintenanceFailures(), partitionsCoveredUntilMillis, partitionGaps);
     }
 }

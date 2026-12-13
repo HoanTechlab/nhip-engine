@@ -15,8 +15,8 @@ Thứ tự gộp khi chỉ có một luồng: W0a → W0b → E1 → C0 → O1 �
 
 | ID | Phụ trách | Tiêu chí chấp nhận | Trạng thái |
 | --- | --- | --- | --- |
-| W0a | Ví | `T-W0`: tự tạo phân vùng tháng UTC cho bốn bảng ví lúc khởi động và hằng ngày, có khoá bảo trì; qua tháng 2, năm mới, hai tiến trình cùng chạy; báo khi còn dưới 45 ngày. | Chưa bắt đầu |
-| W0b | Ví | `T-W0-ERR`: lỗi thiếu phân vùng, vi phạm ràng buộc khác và trùng khoá thô không thành `TX_EXPIRED`/`DUPLICATE` sai; sửa hạ tầng rồi gửi lại cùng mã, một hiệu lực. | Chưa bắt đầu |
+| W0a | Ví | `T-W0`: tự tạo phân vùng tháng UTC cho bốn bảng ví lúc khởi động và hằng ngày, có khoá bảo trì; qua tháng 2, năm mới, hai tiến trình cùng chạy; báo khi còn dưới 45 ngày. | Xong ([biên bản](../sprints/W0-WALLET-PARTITIONS.md)) |
+| W0b | Ví | `T-W0-ERR`: lỗi thiếu phân vùng, vi phạm ràng buộc khác và trùng khoá thô không thành `TX_EXPIRED`/`DUPLICATE` sai; sửa hạ tầng rồi gửi lại cùng mã, một hiệu lực. | Xong ([biên bản](../sprints/W0-WALLET-PARTITIONS.md)) |
 | E1 | Lõi | `T-FAULT`: luật ném lỗi khi rút kết quả hoặc tính thưởng thì phòng bị cô lập có báo động, không treo âm thầm, không huỷ phần đã chốt, phòng khác vẫn chạy. | Chưa bắt đầu |
 | C0 | Client | `T-ACCOUNT`: kho lệnh chờ tách theo tài khoản đã xác thực; B đăng nhập cùng máy không đọc hay gửi lại lệnh của A; A trở lại nhận đúng kết quả cũ. | Chưa bắt đầu |
 | O1 | Đo lường | `T-MEASURE`: tách thời gian xếp hàng, chờ khoá, xử lý, ghi bền, trả lời; bật đo không chậm quá 5%. | Chưa bắt đầu |
