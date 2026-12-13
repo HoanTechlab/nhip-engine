@@ -766,9 +766,45 @@ class WalletServiceTest {
     // Gom commit và outbox.
 
     @Test
+    void concurrentHistoryHasASequentialOrderRespectingCompletionTimes() throws Exception {
+        long user = newPlayer(100_000);
+        var ticks = new AtomicLong();
+        record Entry(long start, long end, int debit, WalletResult result) { }
+        List<Entry> history = new ArrayList<>();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var jobs = new ArrayList<Future<Entry>>();
+            for (int i = 1; i <= 128; i++) {
+                int debit = i;
+                jobs.add(pool.submit(() -> {
+                    long start = ticks.incrementAndGet();
+                    var result = await(svc.submit(spin(IDS.next(), user, debit, 0, 0)));
+                    return new Entry(start, ticks.incrementAndGet(), debit, result);
+                }));
+            }
+            for (var job : jobs) {
+                history.add(job.get(10, TimeUnit.SECONDS));
+            }
+        }
+        history.sort(java.util.Comparator.comparingLong(e -> e.result().version()));
+        long version = 1;
+        long balance = 100_000;
+        long latestStart = 0;
+        for (var event : history) {
+            assertThat(event.end()).isGreaterThan(latestStart);
+            latestStart = Math.max(latestStart, event.start());
+            balance -= event.debit();
+            assertThat(event.result().status()).isEqualTo(WalletStatus.OK);
+            assertThat(event.result().version()).isEqualTo(++version);
+            assertThat(event.result().available()).isEqualTo(balance);
+        }
+        assertBalance(user, balance, 0);
+    }
+
+    @Test
     void groupCommitBatchesConcurrentRequests() throws Exception {
         svc.close();
-        svc = service("node-a", 1).start();
+        // Phép thử gom 3.200 lệnh cùng lúc, dùng hạn mức riêng để không đo nhầm đường từ chối W2.
+        svc = service("node-a", 1).queueLimits(4096, 128).start();
         int users = 256;
         long first = NEXT_USER.getAndAdd(users);
         db.openPlayers(first, first + users - 1, VND, 1_000_000);
