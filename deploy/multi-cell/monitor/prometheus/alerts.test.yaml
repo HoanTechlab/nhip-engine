@@ -105,3 +105,20 @@ tests:
             exp_annotations: {summary: "Có tháng phân vùng ví bị hổng, lệnh của tháng đó chờ người vận hành"}
       - eval_time: 45s
         alertname: BznWalletPartitionGap
+
+  - interval: 5s
+    input_series:
+      - series: bzn_lab_snapshot_unixtime_seconds{job="bzn-lab",instance="metrics:9100"}
+        values: 0+5x12
+      - series: bzn_rooms_faulted{job="bzn-lab",instance="metrics:9100"}
+        values: '0 1 1 1 1 0+0x7'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: BznRoomFaulted
+      - eval_time: 15s
+        alertname: BznRoomFaulted
+        exp_alerts:
+          - exp_labels: {job: bzn-lab, instance: "metrics:9100", severity: critical}
+            exp_annotations: {summary: "Có phòng bị cô lập vì luật hoặc bất biến lỗi, đang giữ quyền chủ chờ sửa"}
+      - eval_time: 30s
+        alertname: BznRoomFaulted

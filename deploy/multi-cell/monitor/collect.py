@@ -44,6 +44,7 @@ FROM room_head h JOIN room_placement p USING (room_id)
 LEFT JOIN node_lease n ON n.node_id = h.owner_node AND n.cell = p.active_cell
                       AND n.expires_at > statement_timestamp()
 WHERE n.node_id IS NULL;
+SELECT count(*) FROM room_faulted;
 """
 
 LEDGER_SQL = """
@@ -79,8 +80,8 @@ def sql(database, query):
 
 
 def room_samples():
-    cell_a, cell_b, unowned = sql("journal", ROOM_SQL)
-    samples = [("bzn_rooms_unowned", {}, int(unowned))]
+    cell_a, cell_b, unowned, faulted = sql("journal", ROOM_SQL)
+    samples = [("bzn_rooms_unowned", {}, int(unowned)), ("bzn_rooms_faulted", {}, int(faulted))]
     for cell_row in (cell_a, cell_b):
         cell, nodes, owners = cell_row.split("|")
         samples += [

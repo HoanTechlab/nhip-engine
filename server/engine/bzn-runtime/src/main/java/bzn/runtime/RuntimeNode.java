@@ -17,8 +17,10 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -141,6 +143,15 @@ public final class RuntimeNode implements AutoCloseable {
         blocking.shutdown();
     }
 
+    /** Gửi kết quả việc nền về agent; việc nền xong sau khi node đã tắt thì bỏ qua, không thành lỗi không ai bắt. */
+    private void toAgent(Runnable task) {
+        try {
+            agentBox.execute(task);
+        } catch (RejectedExecutionException e) {
+            // node đang tắt
+        }
+    }
+
     private final class Io implements NodeAgent.NodeIo {
         @Override
         public void renew(long sentAtMillis) {
@@ -154,7 +165,7 @@ public final class RuntimeNode implements AutoCloseable {
                     ok = false;
                 }
                 boolean result = ok;
-                agentBox.execute(() -> agent.onRenewed(result, sentAtMillis));
+                toAgent(() -> agent.onRenewed(result, sentAtMillis));
             });
         }
 
@@ -166,7 +177,7 @@ public final class RuntimeNode implements AutoCloseable {
                     List<RoomHead> candidates = store.roomsToClaim(node);
                     List<RoomHead> toClaim = acceptedRooms == null ? candidates
                             : candidates.stream().filter(head -> acceptedRooms.contains(head.roomId())).toList();
-                    agentBox.execute(() -> agent.onScanned(live, toClaim));
+                    toAgent(() -> agent.onScanned(live, toClaim));
                 } catch (JournalUnavailableException e) {
                     // lần quét sau
                 }
@@ -175,14 +186,28 @@ public final class RuntimeNode implements AutoCloseable {
 
         @Override
         public HostHandle open(long roomId) {
-            Mailbox box = new Mailbox(blocking, errors);
+            var room = new AtomicReference<RoomHost>();
+            // Lỗi không ai bắt trong hộp thư của phòng (luật, bất biến, lỗi lập trình): cô lập đúng phòng đó (E1),
+            // không để phòng tiếp tục với trạng thái nửa vời. Hộp thư chạy onError trên luồng của chính phòng.
+            Mailbox box = new Mailbox(blocking, failure -> {
+                RoomHost h = room.get();
+                if (h != null) {
+                    try {
+                        h.fault("room.unhandled", failure);
+                    } catch (RuntimeException | Error isolation) {
+                        failure.addSuppressed(isolation);
+                    }
+                }
+                errors.accept(failure);
+            });
             HostHandle h = new HostHandle(roomId, box);
             RoomConfig game = roomConfig.apply(roomId);
             JdbcRoomIo io = new JdbcRoomIo(node, store, game.wallet(), blocking, box, timer, replies, h,
-                    reason -> stops.onStopped(node, roomId, reason), game.events());
+                    reason -> stops.onStopped(node, roomId, reason), game.events(), clock);
             RoomHost host = new RoomHost(roomId, io, ids, clock, game.rules());
             io.bind(host);
             h.bind(host);
+            room.set(host);
             return h;
         }
 
@@ -199,8 +224,10 @@ public final class RuntimeNode implements AutoCloseable {
 
         @Override
         public void later(long delayMillis, Runnable action) {
-            if (!timer.isShutdown()) {
-                timer.schedule(() -> agentBox.execute(action), delayMillis, TimeUnit.MILLISECONDS);
+            try {
+                timer.schedule(() -> toAgent(action), delayMillis, TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException e) {
+                // node đang tắt
             }
         }
     }

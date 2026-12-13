@@ -45,6 +45,8 @@ public final class RoundRoomRoutes implements AutoCloseable {
         ((ReplyTo) target).accept(reply);
     }
 
+    private static final System.Logger LOG = System.getLogger(RoundRoomRoutes.class.getName());
+
     private final Connection nats;
     private final JournalStore journal;
     private final long roomId;
@@ -167,6 +169,9 @@ public final class RoundRoomRoutes implements AutoCloseable {
                 handle.get().submit(host -> {
                     if (host.phase() == RoomHost.Phase.SERVING && host.epoch() == head.ownerEpoch()) {
                         action.accept(host);
+                    } else if (host.phase() == RoomHost.Phase.FAULTED) {
+                        // Phòng bị cô lập vẫn ở node này: báo chưa phục vụ được để client giữ lệnh, không đổi tuyến mãi.
+                        error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
                     } else {
                         error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);
                     }
@@ -175,8 +180,17 @@ public final class RoundRoomRoutes implements AutoCloseable {
         });
     }
 
+    /** Chỉ đọc: view hoặc outcome của luật lỗi thì trả "chưa phục vụ được", không cô lập phòng đang chạy đúng. */
     private void snapshot(String inbox, RoomHost host) {
-        respond(inbox, Envelope.newBuilder().setBody(roomSnapshot(host).toByteString()).build());
+        RoomSnapshotResponse snapshot;
+        try {
+            snapshot = roomSnapshot(host);
+        } catch (RuntimeException e) {
+            host.snapshotPresentationFailed(e);
+            error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
+            return;
+        }
+        respond(inbox, Envelope.newBuilder().setBody(snapshot.toByteString()).build());
     }
 
     static void publishState(Connection nats, RoomHost host) {
@@ -254,8 +268,13 @@ public final class RoundRoomRoutes implements AutoCloseable {
         respond(inbox, Envelope.newBuilder().setError(Error.newBuilder().setCode(code)).build());
     }
 
+    /** Trả lời mất thì client gửi lại cùng mã; lỗi gửi không được làm hỏng việc của phòng đang chạy trên hộp thư. */
     private void respond(String inbox, Envelope reply) {
-        nats.publish(inbox, reply.toByteArray());
+        try {
+            nats.publish(inbox, reply.toByteArray());
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "Không gửi được trả lời phòng " + roomId, e);
+        }
     }
 
     @Override

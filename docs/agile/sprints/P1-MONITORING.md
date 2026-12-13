@@ -56,5 +56,9 @@ ra ngoài, log tập trung, truy vết và JFR thuộc triển khai quan sát �
 Từ W0, bộ lấy số đo đọc thêm số ngày còn phân vùng ví và số tháng hổng. Ba cảnh báo mới báo khi còn dưới
 45 ngày, khi thiếu tháng hiện tại và khi có tháng hổng. Xem [biên bản W0](W0-WALLET-PARTITIONS.md).
 
+Từ E1, bộ lấy số đo đếm phòng bị cô lập vì luật hoặc kho journal lỗi (`bzn_rooms_faulted`, đọc view `room_faulted`
+của journal). Cảnh báo `BznRoomFaulted` bật khi có phòng bị cô lập trong 10 giây. Xem
+[biên bản E1](E1-ROOM-FAULT-ISOLATION.md).
+
 [Cấu hình quy tắc Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/),
 [cấp cấu hình Grafana từ file](https://grafana.com/docs/grafana/latest/administration/provisioning/).

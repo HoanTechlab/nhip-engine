@@ -145,6 +145,14 @@ final class StateRoom {
         }
     }
 
+    /** Bỏ lệnh đang chờ ghi (phòng bị cô lập): trả {@code status}, không kết luận gì về lệnh. */
+    void abandon(RoomHost.CommandStatus status) {
+        pending = null;
+        var targets = List.copyOf(waiters);
+        waiters.clear();
+        targets.forEach(target -> reject(target, status));
+    }
+
     private void reject(Object target, RoomHost.CommandStatus status) {
         io.reply(target, new RoomHost.CommandReply(status, version, new byte[0]));
     }

@@ -23,7 +23,8 @@ import java.util.UUID;
 
 /**
  * Chủ của một phòng trên một node (kế hoạch bản 2.1 mục 4.3, 5.2; ADR-0004..0006). Đơn luồng: mọi phương thức chạy
- * trên hộp thư của phòng. Vòng đời: rào → phục hồi → giải quyết việc dở → phục vụ; mất quyền thì dừng ngay.
+ * trên hộp thư của phòng. Vòng đời: rào → phục hồi → giải quyết việc dở → phục vụ; mất quyền thì dừng ngay. Lỗi bất ngờ
+ * của luật hoặc của chính phòng thì cô lập ({@link Phase#FAULTED}, E1): ngừng nhận lệnh, báo động, giữ quyền chủ.
  * <ul>
  *   <li>Chỉ ghi được khi {@code owner_epoch} trong DB bằng đúng thế hệ của mình (kiểm tại nơi commit).</li>
  *   <li>Ghi journal trước, gọi ví sau: {@code hold} chỉ cho BET_INTENT đã commit, {@code cancel} chỉ cho vé mà
@@ -35,7 +36,12 @@ import java.util.UUID;
  */
 public final class RoomHost {
 
-    public enum Phase { NEW, FENCING, RECOVERING, SERVING, HANDING_OFF, STOPPED, HANDED_OFF }
+    /**
+     * {@code FAULTED}: bị cô lập sau lỗi bất ngờ (E1). Không nhận lệnh, trả "chưa phục vụ được" để client gửi lại cùng
+     * mã sau; vẫn giữ quyền chủ để không node nào nhận lại rồi lặp lỗi. Chỉ ra khỏi trạng thái này bằng {@link #stop}
+     * (node dừng hoặc mất quyền); chủ sau phục hồi từ journal.
+     */
+    public enum Phase { NEW, FENCING, RECOVERING, SERVING, HANDING_OFF, STOPPED, HANDED_OFF, FAULTED }
 
     /**
      * Kết quả cho người đặt cược. Cuối cùng: HELD, REJECTED, EXCLUDED (vé bị loại khi khoá cược), CLOSED (ván đã
@@ -72,7 +78,7 @@ public final class RoomHost {
     public record RoundReply(boolean moved, long round, boolean open) implements Reply {
     }
 
-    public enum SettlementStatus { FINISHED, MOVED, INVALID, MISMATCH, REJECTED }
+    public enum SettlementStatus { FINISHED, MOVED, INVALID, MISMATCH, REJECTED, UNAVAILABLE }
 
     public record SettlementReply(UUID transferId, SettlementStatus status) implements Reply {
     }
@@ -84,6 +90,8 @@ public final class RoomHost {
     }
 
     static final long RETRY_MS = 200;
+    /** Lưu ảnh chụp lúc trao phòng lỗi liên tiếp quá số lần này thì trả phòng không kèm ảnh (journal vẫn đủ). */
+    static final int HANDOFF_SNAPSHOT_ATTEMPTS = 10;
 
     private final long roomId;
     private final RoomIo io;
@@ -110,6 +118,10 @@ public final class RoomHost {
     private final Set<UUID> outcomeQueued = new HashSet<>();
     private boolean closing;
     private boolean opening;
+    private int handoffSnapshotFailures;
+    private String ruleStage = "round.tick";
+    private String faultStage;
+    private Throwable faultCause;
 
     public RoomHost(long roomId, RoomIo io, Uuid7Generator ids) {
         this(roomId, io, ids, null, null, null);
@@ -131,7 +143,8 @@ public final class RoomHost {
     }
 
     public boolean betsOpen() {
-        return stateRoom == null && instantRules == null && ledger.open() && !closing && (roundRules == null
+        return phase == Phase.SERVING && stateRoom == null && instantRules == null && ledger.open() && !closing
+                && (roundRules == null
                 || ledger.closesAt() > clock.millis() && ledger.rulesVersion() == roundRules.version());
     }
 
@@ -149,6 +162,19 @@ public final class RoomHost {
 
     public long lastSeq() {
         return lastSeq;
+    }
+
+    /** Bước gây cô lập phòng; {@code null} nếu phòng chưa bị cô lập. */
+    public String faultStage() {
+        return faultStage;
+    }
+
+    public void snapshotPresentationFailed(RuntimeException cause) {
+        io.presentationFailed(roomId, "snapshot", cause);
+    }
+
+    public Throwable faultCause() {
+        return faultCause;
     }
 
     /** Trạng thái đã commit (chỉ đọc; dùng cho test và báo cáo). */
@@ -177,11 +203,20 @@ public final class RoomHost {
 
     public void command(UUID actionId, long user, long expectedVersion, int command, byte[] payload, Object replyTo) {
         if (stateRoom == null || phase != Phase.SERVING) {
-            var status = stateRoom == null ? CommandStatus.INVALID : CommandStatus.MOVED;
+            var status = stateRoom == null ? CommandStatus.INVALID
+                    : phase == Phase.FAULTED ? CommandStatus.BUSY : CommandStatus.MOVED;
             io.reply(replyTo, new CommandReply(status, stateVersion(), new byte[0]));
             return;
         }
-        JournalRecord record = stateRoom.prepare(ids.next(), actionId, user, expectedVersion, command, payload, replyTo);
+        JournalRecord record;
+        try {
+            record = stateRoom.prepare(ids.next(), actionId, user, expectedVersion, command, payload, replyTo);
+        } catch (RuntimeException ruleError) {
+            // Luật lỗi khi tính trạng thái mới từ lệnh này: chưa ghi gì, chỉ từ chối lệnh (IllegalArgument đã là INVALID).
+            io.ruleRejected(roomId, "state.apply", ruleError);
+            io.reply(replyTo, new CommandReply(CommandStatus.BUSY, stateVersion(), new byte[0]));
+            return;
+        }
         if (record != null) {
             enqueue(record);
         }
@@ -300,6 +335,10 @@ public final class RoomHost {
                 io.reply(replyTo, moved(cmd));
                 return;
             }
+            case FAULTED -> {
+                io.reply(replyTo, unavailable(cmd));
+                return;
+            }
             case SERVING -> {
                 // xử lý dưới đây
             }
@@ -325,8 +364,24 @@ public final class RoomHost {
             }
             return;
         }
-        if (instantRules != null || stateRoom != null || cmd.amount() <= 0 || (roundRules == null ? cmd.selection() != 0
-                : !roundRules.accepts(cmd.selection(), cmd.amount()))) {
+        boolean valid;
+        if (instantRules != null || stateRoom != null || cmd.amount() <= 0) {
+            valid = false;
+        } else if (roundRules == null) {
+            valid = cmd.selection() == 0;
+        } else {
+            try {
+                valid = roundRules.accepts(cmd.selection(), cmd.amount());
+            } catch (IllegalArgumentException invalid) {
+                valid = false;
+            } catch (RuntimeException ruleError) {
+                // Lỗi của luật khi xét đầu vào một lệnh chỉ từ chối lệnh đó; phòng vẫn phục vụ người khác.
+                io.ruleRejected(roomId, "round.accepts", ruleError);
+                io.reply(replyTo, unavailable(cmd));
+                return;
+            }
+        }
+        if (!valid) {
             io.reply(replyTo, new BetReply(cmd.actionId(), BetStatus.INVALID, null, ledger.round()));
             return;
         }
@@ -378,7 +433,10 @@ public final class RoomHost {
         }
     }
 
-    /** Đồng hồ lấy từ runtime. Hạn và kết quả được ghi trước khi các bước sau đọc được. */
+    /**
+     * Đồng hồ lấy từ runtime. Hạn và kết quả được ghi trước khi các bước sau đọc được. Luật ném lỗi trong nhịp ván thì
+     * cô lập phòng (E1), không để nhịp ván dừng âm thầm trong khi phòng vẫn báo đang phục vụ.
+     */
     private void scheduleRound() {
         if (roundRules == null || tickScheduled || phase != Phase.SERVING) {
             return;
@@ -386,17 +444,25 @@ public final class RoomHost {
         tickScheduled = true;
         io.later(100, () -> {
             tickScheduled = false;
-            if (phase == Phase.SERVING) {
-                tickRound();
-                scheduleRound();
+            if (phase != Phase.SERVING) {
+                return;
             }
+            try {
+                tickRound();
+            } catch (RuntimeException | Error failure) {
+                fault(ruleStage, failure);
+                return;
+            }
+            scheduleRound();
         });
     }
 
     private void tickRound() {
         long now = clock.millis();
+        ruleStage = "round.tick";
         if (ledger.closesAt() == 0) {
             if (inFlight == null && queue.isEmpty()) {
+                ruleStage = "round.bettingMillis";
                 var window = new BetRoomCodec.Window(ledger.round(), now + roundRules.bettingMillis(),
                         roundRules.version());
                 enqueue(BetRoomCodec.window(ids.next(), window));
@@ -416,14 +482,23 @@ public final class RoomHost {
             return;
         }
         if (ledger.resultRound() != ledger.round()) {
+            ruleStage = "round.draw";
             var result = new BetRoomCodec.Result(ledger.round(), roundRules.draw(), now + 1_500);
             enqueue(BetRoomCodec.result(ids.next(), result));
             return;
         }
         var unsettled = ledger.currentRoundHeldToSettle();
         for (Bet bet : unsettled) {
-            settleBet(bet.intent().transferId(), roundRules.payout(bet.intent(), ledger.resultValue()), null);
+            ruleStage = "round.payout";
+            long payout = roundRules.payout(bet.intent(), ledger.resultValue());
+            if (payout < 0) {
+                // Chốt tự động không có người nhận INVALID: bỏ qua sẽ khiến vé chờ vô hạn.
+                throw new IllegalStateException("Luật trả tiền thưởng âm cho vé " + bet.intent().transferId());
+            }
+            ruleStage = "round.settle";
+            settleBet(bet.intent().transferId(), payout, null);
         }
+        ruleStage = "round.tick";
         if (unsettled.isEmpty() && now >= ledger.reopenAt()) {
             advanceRound(null);
         }
@@ -432,7 +507,8 @@ public final class RoomHost {
     /** Lệnh nội bộ của game sau khi chốt kết quả. Payout là tổng tiền trả, tính theo đơn vị tiền nhỏ nhất. */
     public void settleBet(UUID transferId, long payout, Object replyTo) {
         if (phase != Phase.SERVING) {
-            replySettlement(replyTo, new SettlementReply(transferId, SettlementStatus.MOVED));
+            var status = phase == Phase.FAULTED ? SettlementStatus.UNAVAILABLE : SettlementStatus.MOVED;
+            replySettlement(replyTo, new SettlementReply(transferId, status));
             return;
         }
         var recorded = ledger.settlement(transferId).orElse(null);
@@ -469,10 +545,20 @@ public final class RoomHost {
 
     public void playSpin(PlaySpin cmd, Object replyTo) {
         if (phase != Phase.SERVING) {
-            io.reply(replyTo, new SpinReply(SpinStatus.MOVED, null, 0));
+            io.reply(replyTo, new SpinReply(phase == Phase.FAULTED ? SpinStatus.UNAVAILABLE : SpinStatus.MOVED, null, 0));
             return;
         }
-        if (instantRules == null || cmd.amount() <= 0 || !instantRules.accepts(cmd.amount())) {
+        boolean accepted;
+        try {
+            accepted = instantRules != null && cmd.amount() > 0 && instantRules.accepts(cmd.amount());
+        } catch (IllegalArgumentException invalid) {
+            accepted = false;
+        } catch (RuntimeException ruleError) {
+            io.ruleRejected(roomId, "instant.accepts", ruleError);
+            io.reply(replyTo, new SpinReply(SpinStatus.UNAVAILABLE, null, 0));
+            return;
+        }
+        if (!accepted) {
             io.reply(replyTo, new SpinReply(SpinStatus.INVALID, null, 0));
             return;
         }
@@ -504,6 +590,11 @@ public final class RoomHost {
             draw = instantRules.draw(cmd.currency(), cmd.amount());
         } catch (IllegalArgumentException invalid) {
             io.reply(replyTo, new SpinReply(SpinStatus.INVALID, null, 0));
+            return;
+        } catch (RuntimeException ruleError) {
+            // Chưa ghi gì: chỉ lượt này không chơi được, client gửi lại cùng mã sau.
+            io.ruleRejected(roomId, "instant.draw", ruleError);
+            io.reply(replyTo, new SpinReply(SpinStatus.UNAVAILABLE, null, 0));
             return;
         }
         var spin = new SpinIntent(ids.next(), cmd.actionId(), cmd.userId(), cmd.currency(), cmd.amount(), draw);
@@ -662,7 +753,8 @@ public final class RoomHost {
         if (phase != Phase.HANDING_OFF) {
             return; // ảnh chụp định kỳ: lỗi không sao, lần sau chụp lại
         }
-        if (ok) {
+        if (ok || ++handoffSnapshotFailures >= HANDOFF_SNAPSHOT_ATTEMPTS) {
+            // Ảnh chụp chỉ giúp chủ sau phục hồi nhanh; journal vẫn đủ. Không treo ở HANDING_OFF vì kho ảnh lỗi.
             io.release(roomId, epoch);
         } else {
             io.later(RETRY_MS, () -> {
@@ -951,9 +1043,51 @@ public final class RoomHost {
         return new BetReply(cmd.actionId(), BetStatus.MOVED, null, ledger.round());
     }
 
+    private BetReply unavailable(PlaceBet cmd) {
+        return new BetReply(cmd.actionId(), BetStatus.UNAVAILABLE, null, ledger.round());
+    }
+
     private static boolean sameContent(BetIntent i, PlaceBet c) {
         return i.round() == c.round() && i.userId() == c.userId() && i.currency() == c.currency()
                 && i.amount() == c.amount() && i.selection() == c.selection();
+    }
+
+    /**
+     * Cô lập phòng sau một lỗi bất ngờ của luật hoặc của chính phòng (E1). Phòng ngừng nhận lệnh nhưng GIỮ quyền chủ:
+     * nếu trả phòng, node khác sẽ nhận lại, chạy lại đúng chỗ hỏng và lặp lỗi mãi. Mọi người đang chờ nhận trả lời
+     * "chưa phục vụ được" (không phải kết quả cuối) để gửi lại cùng mã sau. Phần đã commit giữ nguyên; bản ghi đang ghi
+     * dở và kết quả ví đến sau bị bỏ qua, chủ sau đọc lại journal và hỏi lại ví với cùng mã. Gọi nhiều lần không sao.
+     */
+    public void fault(String stage, Throwable cause) {
+        if (phase == Phase.STOPPED || phase == Phase.HANDED_OFF || phase == Phase.FAULTED) {
+            return;
+        }
+        phase = Phase.FAULTED;
+        faultStage = stage;
+        faultCause = cause;
+        queue.clear();
+        inFlight = null;
+        uncommittedActions.clear();
+        uncommittedSpins.clear();
+        if (stateRoom != null) {
+            stateRoom.abandon(CommandStatus.BUSY);
+        }
+        for (var e : waiters.entrySet()) {
+            BetReply r = new BetReply(e.getKey(), BetStatus.UNAVAILABLE, null, ledger.round());
+            e.getValue().forEach(w -> io.reply(w, r));
+        }
+        waiters.clear();
+        List.copyOf(spinWaiters.keySet())
+                .forEach(id -> answerSpin(id, new SpinReply(SpinStatus.UNAVAILABLE, null, 0)));
+        List.copyOf(settlementWaiters.keySet()).forEach(t -> answerSettlement(t, SettlementStatus.UNAVAILABLE));
+        deferred.forEach(d -> io.reply(d.replyTo(), unavailable(d.cmd())));
+        deferred.clear();
+        io.faulted(roomId, epoch, stage, cause);
+        try {
+            notifyRoundChanged(); // cửa cược hiện là đóng: không báo sẵn sàng giả
+        } catch (RuntimeException presentation) {
+            cause.addSuppressed(presentation);
+        }
     }
 
     /** Dừng phòng: trả MOVED cho mọi người đang chờ; client gửi lại cùng actionId tới chủ mới. */

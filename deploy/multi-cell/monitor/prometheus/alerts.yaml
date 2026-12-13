@@ -29,6 +29,13 @@ groups:
           severity: critical
         annotations:
           summary: Có phòng chưa được node còn lease phục vụ
+      - alert: BznRoomFaulted
+        expr: bzn_rooms_faulted > 0
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: Có phòng bị cô lập vì luật hoặc bất biến lỗi, đang giữ quyền chủ chờ sửa
       - alert: BznWalletPartitionsUnowned
         expr: bzn_wallet_partitions_unowned > 0
         for: 20s
