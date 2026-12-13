@@ -18,10 +18,22 @@ Thứ tự gộp khi chỉ có một luồng: W0a → W0b → E1 → C0 → O1 �
 | W0a | Ví | `T-W0`: tự tạo phân vùng tháng UTC cho bốn bảng ví lúc khởi động và hằng ngày, có khoá bảo trì; qua tháng 2, năm mới, hai tiến trình cùng chạy; báo khi còn dưới 45 ngày. | Xong ([biên bản](../sprints/W0-WALLET-PARTITIONS.md)) |
 | W0b | Ví | `T-W0-ERR`: lỗi thiếu phân vùng, vi phạm ràng buộc khác và trùng khoá thô không thành `TX_EXPIRED`/`DUPLICATE` sai; sửa hạ tầng rồi gửi lại cùng mã, một hiệu lực. | Xong ([biên bản](../sprints/W0-WALLET-PARTITIONS.md)) |
 | E1 | Lõi | `T-FAULT`: luật ném lỗi khi rút kết quả hoặc tính thưởng thì phòng bị cô lập có báo động, không treo âm thầm, không huỷ phần đã chốt, phòng khác vẫn chạy. | Xong ([biên bản](../sprints/E1-ROOM-FAULT-ISOLATION.md)) |
-| C0 | Client | `T-ACCOUNT`: kho lệnh chờ tách theo tài khoản đã xác thực; B đăng nhập cùng máy không đọc hay gửi lại lệnh của A; A trở lại nhận đúng kết quả cũ. | Chưa bắt đầu |
-| O1 | Đo lường | `T-MEASURE`: tách thời gian xếp hàng, chờ khoá, xử lý, ghi bền, trả lời; bật đo không chậm quá 5%. | Chưa bắt đầu |
-| W2 | Ví, phòng | `T-BOUND`: giới hạn hàng đợi làn ví và phòng, chừa chỗ cho chốt/huỷ, không đảo thứ tự một tài khoản. | Chưa bắt đầu |
-| E2 | QC | DST thêm chốt đua hết hạn, mất phản hồi sau bù, lượt tức thời, trạng thái không tiền, đổi cổng. | Chưa bắt đầu |
+| C0 | Client | `T-ACCOUNT`: kho lệnh chờ tách theo tài khoản đã xác thực; B đăng nhập cùng máy không đọc hay gửi lại lệnh của A; A trở lại nhận đúng kết quả cũ. | Xong ([biên bản](../sprints/C0-CLIENT-ACCOUNT-STORE.md)) |
+| O1 | Đo lường | `T-MEASURE`: tách thời gian xếp hàng, chờ khoá, xử lý, ghi bền, trả lời; bật đo không chậm quá 5%. | Đạt thông lượng cục bộ. Còn kiểm độ trễ khi bão hoà |
+| W2 | Ví, phòng | `T-BOUND`: giới hạn hàng đợi làn ví và phòng, chừa chỗ cho chốt/huỷ, không đảo thứ tự một tài khoản. | Đạt T-BOUND cục bộ và đối chứng gom lệnh |
+| E2 | QC | DST thêm chốt đua hết hạn, mất phản hồi sau bù, lượt tức thời, trạng thái không tiền, đổi cổng. | Đạt trên bộ mô phỏng và PostgreSQL cục bộ |
+
+Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-01](../sprints/E10-01.md).
+
+### Các phần làm tiếp từ đợt I
+
+| ID | Điều kiện nghiệm thu | Kết quả |
+| --- | --- | --- |
+| B1 | Khôi phục tới điểm trước huỷ và khớp nhật ký, sổ, mã, thông báo chờ | Đạt bài thử tách thư mục dữ liệu. Chưa diễn tập trên cụm dự phòng |
+| W1 | Mở VIN và XU một lần trước khi cấp phiên. Mất phản hồi hoặc mở đồng thời không đặt lại tiền | Đạt trong môi trường tích hợp cục bộ. Còn nghiệm thu trên nhiều cụm |
+| S1 | Danh mục có chữ ký, hiện diện, bảo trì, thông báo, trò chuyện | Có danh mục phòng phân trang, số người theo tài khoản và quyền theo phòng. Còn kiểm xuyên vùng và gắn lịch sử H1 |
+| C2 | Sảnh mẫu dùng một kết nối cho nhiều trò, hai màn hình chung ví, tự sửa khi lỡ sự kiện cuối | Có khung ứng dụng, thành phần hiển thị và sảnh web. Chưa nghiệm thu hũ và toàn bộ bộ trò theo kế hoạch |
+| E3 | Biên nhận bền và giới hạn lịch sử trong ảnh chụp | Chưa nghiệm thu 1.000 và 10.000 ván |
 
 ### Engine nạp luật (đã xong)
 
