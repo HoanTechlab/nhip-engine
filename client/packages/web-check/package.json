@@ -6,14 +6,17 @@
   "type": "module",
   "scripts": {
     "typecheck": "pnpm --dir ../protocol generate && tsc -p tsconfig.json",
+    "demo:lobby": "pnpm --dir ../protocol generate && node demo.mjs",
     "test:browser": "pnpm --dir ../protocol generate && playwright test",
     "test:jsc": "pnpm --dir ../protocol generate && bun run jsc/run.ts"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
+    "@bzn/app-shell": "workspace:*",
     "@bzn/net": "workspace:*",
     "@bzn/protocol": "workspace:*",
-    "@bzn/state": "workspace:*"
+    "@bzn/state": "workspace:*",
+    "@bzn/ui-kit": "workspace:*"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

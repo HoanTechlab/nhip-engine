@@ -10,6 +10,7 @@ export default async function globalSetup(): Promise<void> {
     logLevel: "warn",
     build: {
       outDir: fileURLToPath(new URL("../dist/page", import.meta.url)),
+      rolldownOptions: { input: [`${root}/index.html`, `${root}/lobby.html`] },
       emptyOutDir: true,
       target: "es2020",
       minify: false,

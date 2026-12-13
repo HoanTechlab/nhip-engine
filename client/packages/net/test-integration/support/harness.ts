@@ -145,12 +145,15 @@ export class Harness {
 
   /** Đóng stdin để harness tự dừng, chờ thoát, rồi kiểm không còn container nào mang nhãn bzn.testcontainers. */
   async stop(): Promise<void> {
-    this.proc.stdin?.end();
-    const exited = new Promise<void>((resolve) => this.proc.once("exit", () => resolve()));
-    const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 90_000));
-    if ((await Promise.race([exited.then(() => "ok" as const), timeout])) === "timeout") {
-      killTree(this.proc);
-      await exited;
+    if (this.proc.exitCode === null && this.proc.signalCode === null) {
+      const exited = new Promise<void>((resolve) => this.proc.once("exit", () => resolve()));
+      const timeout = setTimeout(() => killTree(this.proc), 90_000);
+      this.proc.stdin?.end();
+      try {
+        await exited;
+      } finally {
+        clearTimeout(timeout);
+      }
     }
     assertNoContainersLeft();
   }
