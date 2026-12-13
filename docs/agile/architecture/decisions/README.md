@@ -30,3 +30,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0023 | Giới hạn tiếp nhận lệnh phòng và ví | Áp dụng W2 | [0023-bounded-admission.md](0023-bounded-admission.md) |
 | 0024 | Mở ví cho người chơi đã xác minh | Áp dụng W1 | [0024-player-wallet.md](0024-player-wallet.md) |
 | 0025 | Sảnh, thành viên phòng và chế độ bảo trì | Áp dụng thử | [0025-lobby-membership.md](0025-lobby-membership.md) |
+| 0026 | Biên nhận bền khi thu gọn phòng | E3 | [0026-room-receipts.md](0026-room-receipts.md) |

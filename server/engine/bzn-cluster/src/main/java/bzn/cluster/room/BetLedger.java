@@ -1,6 +1,7 @@
 package bzn.cluster.room;
 
 import bzn.journal.JournalEntry;
+import bzn.journal.StoredReceipt;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -57,6 +58,7 @@ public final class BetLedger {
     private final Map<UUID, Spin> spins = new LinkedHashMap<>();
     private final Map<UUID, UUID> spinActions = new LinkedHashMap<>();
     private final Set<UUID> spinning = new LinkedHashSet<>();
+    private final Set<UUID> finished = new LinkedHashSet<>();
     private BetRoomCodec.Window window;
     private BetRoomCodec.Result result;
     private long round = 1;
@@ -147,6 +149,7 @@ public final class BetLedger {
                     + ", unresolved " + (pending.size() + unsettled.size()));
         }
         round = r;
+        roundBets.forEach(this::markFinished);
         roundBets.clear();
         window = null;
         open = true;
@@ -207,6 +210,7 @@ public final class BetLedger {
         if (spin == null || !spinning.remove(resolved.transferId())) {
             throw new IllegalStateException("unexpected spin outcome " + resolved.transferId());
         }
+        finished.add(resolved.transferId());
         spins.put(resolved.transferId(), new Spin(spin.intent(), spin.seq(), spin.epoch(), resolved.value()));
     }
 
@@ -278,6 +282,45 @@ public final class BetLedger {
         settlements.put(transfer, new Settlement(from.payout(), to, entry.seq(), entry.epoch()));
         if (to == SettlementStage.FINISHED) {
             unsettled.remove(transfer);
+            markFinished(transfer);
+        }
+    }
+
+    private void markFinished(UUID transfer) {
+        var bet = byTransfer.get(transfer);
+        if (bet.intent().round() >= round || !bet.status().resolved()) {
+            return;
+        }
+        var settlement = settlements.get(transfer);
+        if (bet.status() != Status.HELD || settlement != null && settlement.stage() == SettlementStage.FINISHED) {
+            finished.add(transfer);
+        }
+    }
+
+    int finishedCount() {
+        return finished.size();
+    }
+
+    List<StoredReceipt> terminalReceipts(int limit) {
+        return finished.stream().limit(limit).map(transfer -> {
+            Spin spin = spins.get(transfer);
+            return spin != null ? ReceiptCodec.spin(spin)
+                    : ReceiptCodec.bet(byTransfer.get(transfer), settlements.get(transfer));
+        }).toList();
+    }
+
+    void forget(StoredReceipt row) {
+        var transfer = row.transferId();
+        if (!finished.remove(transfer)) {
+            throw new IllegalStateException("Không được bỏ vé chưa xong");
+        }
+        if (row.kind() == BetRoomCodec.SPIN_INTENT) {
+            spins.remove(transfer);
+            spinActions.remove(row.actionId());
+        } else {
+            byTransfer.remove(transfer);
+            byAction.remove(row.actionId());
+            settlements.remove(transfer);
         }
     }
 
@@ -411,6 +454,12 @@ public final class BetLedger {
                     l.addSpin(new Spin(intent, seq, epoch, in.readBoolean() ? BetRoomCodec.readSpinOutcome(in) : null));
                 }
             }
+            l.byTransfer.keySet().forEach(l::markFinished);
+            l.spins.forEach((id, spin) -> {
+                if (spin.outcome() != null) {
+                    l.finished.add(id);
+                }
+            });
             return l;
         });
     }

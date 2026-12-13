@@ -33,7 +33,7 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | W1 | Mở VIN và XU một lần trước khi cấp phiên. Mất phản hồi hoặc mở đồng thời không đặt lại tiền | Đạt trong môi trường tích hợp cục bộ. Còn nghiệm thu trên nhiều cụm |
 | S1 | Danh mục có chữ ký, hiện diện, bảo trì, thông báo, trò chuyện | Có danh mục phòng phân trang, số người theo tài khoản và quyền theo phòng. Còn kiểm xuyên vùng và gắn lịch sử H1 |
 | C2 | Sảnh mẫu dùng một kết nối cho nhiều trò, hai màn hình chung ví, tự sửa khi lỡ sự kiện cuối | Có khung ứng dụng, thành phần hiển thị và sảnh web. Chưa nghiệm thu hũ và toàn bộ bộ trò theo kế hoạch |
-| E3 | Biên nhận bền và giới hạn lịch sử trong ảnh chụp | Chưa nghiệm thu 1.000 và 10.000 ván |
+| E3 | Biên nhận bền và giới hạn lịch sử trong ảnh chụp | Đạt 1.000 và 10.000 ván, gồm đổi chủ trên PostgreSQL. [Biên bản E10-02](../sprints/E10-02.md) |
 
 ### Engine nạp luật (đã xong)
 

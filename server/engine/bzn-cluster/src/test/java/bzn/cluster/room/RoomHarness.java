@@ -26,6 +26,10 @@ final class RoomHarness implements RoomIo {
     long epoch;
     JournalRecord pending;
     Snapshot snapshot;
+    ReceiptIo receipts;
+    int releases;
+
+    @Override public ReceiptIo receipts() { return receipts; }
 
     RoomHarness(long seed) {
         ids = new Uuid7Generator(clock, new Random(seed));
@@ -60,7 +64,7 @@ final class RoomHarness implements RoomIo {
     }
     @Override public void fence(long room, long seen) { }
     @Override public void recover(long room, long after) { }
-    @Override public void release(long room, long owner) { }
+    @Override public void release(long room, long owner) { releases++; }
     @Override public void stopped(long room, RoomHost.Phase reason) { }
     @Override public void hold(Journaled<BetIntent> intent) { holds.add(intent.value()); }
     @Override public void cancel(Journaled<ExcludeDecision> decision) { cancels.add(decision.value()); }
