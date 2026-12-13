@@ -117,7 +117,8 @@ public final class WalletMain {
         var membership = managed ? new WalletPlacement(placement, nodeId) : null;
         try (var wallet = new PgWalletService(pool, settings, Clock.system(),
                 WalletBalanceRoutes.publisher(nats.jetStream(), stream),
-                Boolean.parseBoolean(setting("RETAIN_BALANCE_EVENTS", "false")))) {
+                Boolean.parseBoolean(setting("RETAIN_BALANCE_EVENTS", "false")))
+                .measureEvery(Integer.parseInt(setting("MEASURE_EVERY", "0")))) {
             if (managed) {
                 wallet.startManaged();
             } else {
@@ -147,7 +148,16 @@ public final class WalletMain {
     private static void run(java.sql.Connection placement, Connection nats, CountDownLatch stop,
                             WalletPlacement membership, PgWalletService wallet) throws Exception {
         long interval = membership == null ? 1_000 : WalletPlacement.REFRESH_MS;
+        long lastReport = Clock.system().nanos();
         while (!stop.await(interval, TimeUnit.MILLISECONDS)) {
+            long now = Clock.system().nanos();
+            if (now - lastReport >= TimeUnit.MINUTES.toNanos(1)) {
+                lastReport = now;
+                System.out.println("WALLET_METRICS " + wallet.metrics());
+                if (wallet.metrics().stages().count(bzn.wallet.pg.WalletStages.Stage.TOTAL) > 0) {
+                    System.out.println("WALLET_STAGES " + wallet.metrics().stages());
+                }
+            }
             if (!placement.isValid(2)) {
                 throw new IllegalStateException("Mất kết nối giữ phân vùng, cần khởi động lại tiến trình ví");
             }

@@ -224,7 +224,7 @@ public final class CellDrill {
             }
             WalletResult res;
             try {
-                res = service.submit(r).get(Math.min(timeLeft, TimeUnit.SECONDS.toNanos(30)), TimeUnit.NANOSECONDS);
+                res = service.submitScheduled(r, t0).get(Math.min(timeLeft, TimeUnit.SECONDS.toNanos(30)), TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
                 res = WalletResult.of(WalletStatus.OUTCOME_UNKNOWN);
             }
@@ -331,7 +331,7 @@ public final class CellDrill {
         // Không relay outbox (publisher null): diễn tập chỉ đo đường ghi tiền.
         return new PgWalletService(db.ds,
                 PgWalletService.Config.defaults("cell-drill-" + ProcessHandle.current().pid()).withLanes(lanes),
-                Clock.system(), null).start();
+                Clock.system(), null).measureEvery(Integer.getInteger("bzn.measureEvery", 0)).start();
     }
 
     private void run(int seconds, int clients, int lanes, int verifyTimeoutS, int rate, int maxInFlight)
@@ -358,6 +358,7 @@ public final class CellDrill {
             service.close();
         }
         out("DRILL_METRICS " + service.metrics());
+        out("DRILL_STAGES " + service.metrics().stages());
         verify(seconds, rate > 0 ? 0 : clients, lanes, runSeconds, stall[0], stall[1], verifyTimeoutS, fixed);
     }
 

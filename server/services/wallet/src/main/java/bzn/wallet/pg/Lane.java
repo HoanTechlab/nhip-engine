@@ -106,14 +106,14 @@ final class Lane implements Runnable {
                 break;
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "lane " + index, e);
-                batch.forEach(o -> o.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)));
+                batch.forEach(o -> service.finish(o, WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)));
                 batch.clear();
             }
         }
         if (!running) {
             Op o;
             while ((o = queue.poll()) != null) {
-                o.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+                service.finish(o, WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
             }
         }
         closeQuietly();
@@ -163,12 +163,18 @@ final class Lane implements Runnable {
     }
 
     private void execute(List<Op> batch) {
+        long started = service.clock().nanos();
+        for (Op op : batch) {
+            if (op.sample() != null) {
+                op.sample().started = started;
+            }
+        }
         List<WalletResult> results;
         try {
             results = runInTransaction(batch);
         } catch (CommitUnknown e) {
             // Có thể đã commit: bên gọi gửi lại cùng mã để biết kết quả (mọi lệnh idempotent theo mã).
-            batch.forEach(o -> o.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)));
+            batch.forEach(o -> service.finish(o, WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)));
             closeQuietly();
             return;
         } catch (SQLException e) {
@@ -180,11 +186,11 @@ final class Lane implements Runnable {
                 try {
                     complete(op, runInTransaction(List.of(op)).getFirst());
                 } catch (CommitUnknown single) {
-                    op.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+                    service.finish(op, WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
                     closeQuietly();
                 } catch (SQLException single) {
                     resetAfter(single);
-                    op.future().complete(WalletResult.of(failure(op, single)));
+                    service.finish(op, WalletResult.of(failure(op, single)));
                 }
             }
             return;
@@ -198,9 +204,9 @@ final class Lane implements Runnable {
     private void complete(Op op, WalletResult r) {
         Fault fault = service.fault();
         if (fault != null && r.status() != WalletStatus.NOT_OWNER && fault.loseReply(op.request())) {
-            op.future().complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)); // đã commit, mất phản hồi
+            service.finish(op, WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)); // đã commit, mất phản hồi
         } else {
-            op.future().complete(r);
+            service.finish(op, r);
         }
     }
 
@@ -213,10 +219,12 @@ final class Lane implements Runnable {
 
     private List<WalletResult> runInTransaction(List<Op> batch) throws SQLException, CommitUnknown {
         Connection c = conn();
-        long started = service.clock().millis();
+        long started = service.clock().nanos();
         TreeSet<Integer> parts = new TreeSet<>();
         batch.forEach(o -> parts.add(o.partition()));
+        long locking = service.clock().nanos();
         Map<Integer, Long> epochs = lockEpochs(parts);
+        long locked = service.clock().nanos();
         List<WalletResult> out = new ArrayList<>(batch.size());
         BalanceEvents events = new BalanceEvents(batch.size());
         for (Op op : batch) {
@@ -239,15 +247,25 @@ final class Lane implements Runnable {
             p.setBytes(2, events.payload());
             p.executeUpdate();
         }
-        long committing = service.clock().millis();
+        long committing = service.clock().nanos();
         try {
             c.commit();
         } catch (SQLException e) {
             throw new CommitUnknown(e);
         }
-        long done = service.clock().millis();
-        WalletMetrics.timing(service.metrics().batchMillis, done - started);
-        WalletMetrics.timing(service.metrics().commitMillis, done - committing);
+        long done = service.clock().nanos();
+        WalletMetrics.timing(service.metrics().batchMillis, (done - started) / 1_000_000);
+        WalletMetrics.timing(service.metrics().commitMillis, (done - committing) / 1_000_000);
+        for (Op op : batch) {
+            WalletStages.Sample sample = op.sample();
+            if (sample != null) {
+                sample.locking = locking;
+                sample.locked = locked;
+                sample.committing = committing;
+                sample.committed = done;
+                sample.confirmed = true;
+            }
+        }
         return out;
     }
 

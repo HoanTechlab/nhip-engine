@@ -138,6 +138,10 @@ unslow_all() {
 
 
 cmd_lag() {
+  # Chụp riêng thời gian chờ bản sao và đĩa. CellDrill lấy mẫu bằng BZN_DRILL_JAVA_OPTS=-Dbzn.measureEvery=1.
+  "$CELL" psql "SELECT wait_event_type, wait_event, count(*) FROM pg_stat_activity
+    WHERE wait_event = 'SyncRep' OR wait_event_type = 'IO' GROUP BY 1, 2 ORDER BY 1, 2"
+  "$CELL" psql "SELECT sum(fsyncs), sum(fsync_time) FROM pg_stat_io WHERE object = 'wal'"
   "$CELL" psql "SELECT application_name, state, sync_state, pg_wal_lsn_diff(sent_lsn, flush_lsn) AS unflushed_bytes,
     pg_wal_lsn_diff(pg_current_wal_lsn(), flush_lsn) AS behind_bytes,
     coalesce(extract(epoch FROM flush_lag) * 1000, 0)::int AS flush_lag_ms,

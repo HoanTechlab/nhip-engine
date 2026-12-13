@@ -26,7 +26,7 @@ tasks.register<Test>("loadTest") {
     outputs.upToDateWhen { false }
     maxHeapSize = "3g"
     testLogging { showStandardStreams = true }
-    listOf("players", "seconds", "clients", "rate", "lanes", "maxBatch", "lingerMicros", "crash", "pgCpus", "fsync", "pglog").forEach { k ->
+    listOf("players", "seconds", "clients", "rate", "lanes", "maxBatch", "lingerMicros", "crash", "pgCpus", "fsync", "pglog", "measureEvery").forEach { k ->
         providers.gradleProperty("load.$k").orNull?.let { systemProperty("load.$k", it) }
     }
     systemProperty("load.report", layout.buildDirectory.file("reports/wallet-load/result.txt").get().asFile.path)

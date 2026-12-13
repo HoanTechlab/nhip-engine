@@ -2,7 +2,7 @@ package bzn.gateway.load;
 
 import bzn.gateway.Transport;
 import bzn.gateway.GatewayConfig;
-import bzn.gateway.metrics.LatencyHistogram;
+import bzn.core.metrics.LatencyHistogram;
 import bzn.gateway.support.TestKeys;
 import bzn.protocol.client.v1alpha1.AuthRequest;
 import bzn.protocol.client.v1alpha1.Envelope;
