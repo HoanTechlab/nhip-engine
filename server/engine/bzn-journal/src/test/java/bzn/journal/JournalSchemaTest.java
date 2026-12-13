@@ -137,6 +137,38 @@ class JournalSchemaTest {
     }
 
     @Test
+    void maintenanceDeniesNewIntentsButAllowsRecoveryAndResume() throws SQLException {
+        try (var c = connect(); var s = c.createStatement()) {
+            c.setAutoCommit(false);
+            long epoch = fence(c, 5088, "manual-pause", 0);
+            assertThat(append(c, 5088, epoch, 0, "accepted")).isEqualTo(1);
+            s.execute("""
+                    INSERT INTO room_module(room_id, module_id, rules_version, archetype, game_id, betting_ms, accepting)
+                    VALUES (5088, 'manual', 1, 'manual', 1, 0, false)
+                    """);
+            try (var cmd = c.prepareStatement("""
+                    SELECT bzn_journal_append(5088, 1, 1, gen_random_uuid(), ?::smallint, ''::bytea)
+                    """)) {
+                for (int kind : List.of(1, 13, 15)) {
+                    var save = c.setSavepoint();
+                    cmd.setInt(1, kind);
+                    assertThatThrownBy(cmd::execute)
+                            .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("BZ001"));
+                    c.rollback(save);
+                }
+                cmd.setInt(1, 2);
+                try (var result = cmd.executeQuery()) {
+                    assertThat(result.next()).isTrue();
+                    assertThat(result.getLong(1)).isEqualTo(2);
+                }
+            }
+            s.execute("UPDATE room_module SET accepting=true WHERE room_id=5088");
+            assertThat(append(c, 5088, epoch, 2, "resumed")).isEqualTo(3);
+            c.rollback();
+        }
+    }
+
+    @Test
     void delayedOrWrongTimelineRejectsNewIntentWithoutBlockingCommittedBet() throws SQLException {
         long room = 5004;
         try (var c = connect(); var s = c.createStatement()) {

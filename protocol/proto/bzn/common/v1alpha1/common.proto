@@ -21,6 +21,8 @@ message Balance {
   int64 amount = 2;
   uint64 epoch = 3;
   uint64 version = 4;
+  // Khoản đang giữ, không cộng vào amount khi kiểm tra tiền có thể dùng.
+  int64 held = 5;
 }
 
 // Mã lỗi chuẩn. Nhóm 20+ là lỗi tiền.

@@ -27,6 +27,7 @@ dependencies {
 
     testImplementation(project(":server:engine:bzn-testkit"))
     testImplementation(project(":server:services:cell"))
+    testImplementation(project(":server:examples:test-games"))
     testImplementation(project(":server:services:identity"))
     // T-S1-7: chỉ nối phòng và ví thật trong bài kiểm thử giao tiếp xuyên suốt.
     testImplementation(project(":server:engine:bzn-runtime"))

@@ -78,6 +78,7 @@ public final class WalletBalanceRoutes implements AutoCloseable {
         return Balance.newBuilder()
                 .setCurrencyValue(balance.currency())
                 .setAmount(balance.available())
+                .setHeld(balance.held())
                 .setEpoch(balance.epoch())
                 .setVersion(balance.version())
                 .build();

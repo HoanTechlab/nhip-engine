@@ -5,6 +5,7 @@ import { batch, computed, type ReadSignal, type Signal, signal } from "./signal.
 export interface BalanceLike {
   currency: number;
   amount: Int64Like;
+  held?: Int64Like;
   epoch: Int64Like;
   version: Int64Like;
 }
@@ -13,6 +14,7 @@ export interface BalanceEntry {
   readonly currency: number;
   /** Đơn vị nhỏ nhất, số nguyên (ADR-0015: bigint). */
   readonly amount: bigint;
+  readonly held: bigint;
   readonly epoch: bigint;
   readonly version: bigint;
   /** Có thể đã cũ: mất kết nối hoặc resume thất bại mà chưa lấy lại số dư. */
@@ -123,9 +125,14 @@ export class BalanceStore {
     const amount = toBigInt(balance.amount);
     const epoch = toBigInt(balance.epoch);
     const version = toBigInt(balance.version);
+    const held = toBigInt(balance.held ?? 0);
     const slot = this.slot(balance.currency);
     const old = slot.peek();
-    if (old && old.amount !== amount && compareVersion(epoch, version, old.epoch, old.version) === 0) {
+    if (
+      old &&
+      (old.amount !== amount || old.held !== held) &&
+      compareVersion(epoch, version, old.epoch, old.version) === 0
+    ) {
       // Cùng (epoch, version) mà khác số tiền: dữ liệu mâu thuẫn, không biết bản nào đúng. Giữ bản cũ, đánh dấu cần
       // đồng bộ lại (kể cả khi đây là ảnh chụp) thay vì ghi đè lặng lẽ.
       if (!old.needsSync) slot.set(Object.freeze({ ...old, needsSync: true }));
@@ -137,14 +144,21 @@ export class BalanceStore {
       return false;
     }
     const needsSync = clearFlag ? false : (old?.needsSync ?? false);
-    if (old && old.amount === amount && old.epoch === epoch && old.version === version && old.needsSync === needsSync) {
+    if (
+      old &&
+      old.amount === amount &&
+      old.held === held &&
+      old.epoch === epoch &&
+      old.version === version &&
+      old.needsSync === needsSync
+    ) {
       return true;
     }
     batch(() => {
       if (!old) {
         this.order.set([...this.order.peek(), balance.currency].sort((x, y) => x - y));
       }
-      slot.set(Object.freeze({ currency: balance.currency, amount, epoch, version, needsSync }));
+      slot.set(Object.freeze({ currency: balance.currency, amount, held, epoch, version, needsSync }));
     });
     return true;
   }

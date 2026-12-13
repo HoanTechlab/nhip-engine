@@ -48,6 +48,10 @@ public final class NatsBus implements AutoCloseable {
         return connection.requestWithTimeout(m, timeout).orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
+    public void presence(byte[] payload) {
+        connection.publish(Subjects.PRESENCE, payload);
+    }
+
     public void subscribe(int shard, String subject) {
         dispatchers[Math.floorMod(shard, dispatchers.length)].subscribe(subject);
     }

@@ -68,3 +68,43 @@ message RoomSnapshotResponse {
   // Trạng thái phòng đã mã hoá theo schema của từng game.
   bytes state = 3;
 }
+
+message LobbyListRequest {
+  uint64 after_room_id = 1;
+}
+
+enum RoomAvailability {
+  ROOM_AVAILABILITY_UNSPECIFIED = 0;
+  ROOM_AVAILABILITY_ONLINE = 1;
+  ROOM_AVAILABILITY_MAINTENANCE = 2;
+  ROOM_AVAILABILITY_OFFLINE = 3;
+  ROOM_AVAILABILITY_FAULTED = 4;
+  ROOM_AVAILABILITY_LIMITED = 5;
+}
+
+message LobbyRoom {
+  uint64 room_id = 1;
+  string module_id = 2;
+  uint64 game_id = 3;
+  string archetype = 4;
+  uint32 rules_version = 5;
+  RoomAvailability availability = 6;
+  uint32 online_players = 7;
+  string notice = 8;
+}
+
+message LobbyListResponse {
+  repeated LobbyRoom rooms = 1;
+  uint32 online_players = 2;
+  uint64 next_after_room_id = 3;
+}
+
+message RoomChatRequest {
+  string text = 1;
+}
+
+message RoomChatEvent {
+  uint64 room_id = 1;
+  uint64 user_id = 2;
+  string text = 3;
+}

@@ -62,7 +62,11 @@ public final class EventRouter {
             return;
         }
         for (Session s : f.sessions) {
-            s.emit(base);
+            if (subject.startsWith("user.")) {
+                s.emit(base);
+            } else {
+                s.emitRoom(id, base);
+            }
         }
     }
 

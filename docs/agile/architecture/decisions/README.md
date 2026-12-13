@@ -29,3 +29,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0022 | Phạm vi và điều kiện phát hành engine 1.0; thiết bị ảo thay thiết bị vật lý trong 0013/0015 | Định hướng triển khai, bổ sung 0021 | [0022-engine-release-boundary.md](0022-engine-release-boundary.md) |
 | 0023 | Giới hạn tiếp nhận lệnh phòng và ví | Áp dụng W2 | [0023-bounded-admission.md](0023-bounded-admission.md) |
 | 0024 | Mở ví cho người chơi đã xác minh | Áp dụng W1 | [0024-player-wallet.md](0024-player-wallet.md) |
+| 0025 | Sảnh, thành viên phòng và chế độ bảo trì | Áp dụng thử | [0025-lobby-membership.md](0025-lobby-membership.md) |

@@ -12,6 +12,8 @@ import bzn.gateway.session.SessionRegistry;
 import bzn.gateway.wire.Frames;
 import bzn.protocol.client.v1alpha1.SystemOp;
 import bzn.protocol.common.v1alpha1.ErrorCode;
+import bzn.protocol.internal.lobby.v1alpha1.GatewayPresence;
+import bzn.protocol.internal.lobby.v1alpha1.OnlineSession;
 import com.nimbusds.jose.jwk.JWKSet;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.Channel;
@@ -51,6 +53,8 @@ public final class Gateway implements AutoCloseable {
     private final Transport transport;
     private final GatewayMetrics metrics = new GatewayMetrics();
     private final SessionRegistry registry = new SessionRegistry();
+    private final String instance = java.util.UUID.randomUUID().toString();
+    private long generation;
     private final JwtVerifier verifier;
     private final ChannelGroup channels = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
     private final NatsBus bus;
@@ -212,14 +216,29 @@ public final class Gateway implements AutoCloseable {
         if (!registry.remove(s)) {
             return;
         }
+        Outbound o = s.close();
         router.unsubscribeUser(s);
         for (long room : s.rooms()) {
             router.unsubscribeRoom(room, s);
         }
-        Outbound o = s.close();
         if (o != null) {
             o.close();
         }
+    }
+
+    /** Gửi ảnh hiện diện theo phần. Chỉ tính phiên còn kết nối, không tính phiên đang chờ nối lại. */
+    private void publishPresence(long nowMs) {
+        var batch = GatewayPresence.newBuilder().setInstance(instance).setGeneration(++generation);
+        for (Session s : registry.all()) {
+            if (s.isAttached() && s.tokenExpiryMs() >= nowMs) {
+                batch.addSessions(OnlineSession.newBuilder().setUserId(s.userId).addAllRooms(s.rooms()));
+                if (batch.getSessionsCount() == 512) {
+                    bus.presence(batch.build().toByteArray());
+                    batch.clearSessions().setPart(batch.getPart() + 1);
+                }
+            }
+        }
+        bus.presence(batch.setLast(true).build().toByteArray());
     }
 
     private void sweepSafely() {
@@ -245,6 +264,7 @@ public final class Gateway implements AutoCloseable {
                     }
                 }
             }
+            publishPresence(nowMs);
         } catch (RuntimeException e) {
             log.warn("sweep lỗi", e);
         }

@@ -1,5 +1,6 @@
 package bzn.gateway.dev;
 
+import bzn.cell.LobbyRoutes;
 import bzn.cell.RoundRoomRoutes;
 import bzn.cell.RoundWallet;
 import bzn.cell.WalletBalanceRoutes;
@@ -16,6 +17,7 @@ import bzn.cluster.room.Journaled;
 import bzn.cluster.room.RoomHost;
 import bzn.core.id.Uuid7;
 import bzn.core.time.Clock;
+import bzn.games.CounterFixture;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
 import bzn.runtime.RuntimeNode;
@@ -64,6 +66,8 @@ final class RoundFixture implements AutoCloseable {
     private RuntimeNode a;
     private RuntimeNode b;
     private RoundRoomRoutes roomRoutes;
+    private RoundRoomRoutes counterRoutes;
+    private LobbyRoutes lobbyRoutes;
     private WalletBalanceRoutes balanceRoutes;
     private WalletCommandRoutes walletCommands;
     private WalletOwnerRoutes walletDirectory;
@@ -77,6 +81,16 @@ final class RoundFixture implements AutoCloseable {
         JournalSchema.migrate(journalDs);
         journal = new JdbcJournalStore(journalDs);
         journal.createRoom(room);
+        journal.createRoom(room + 100);
+        try (var c = journalDs.getConnection(); var sql = c.prepareStatement("""
+                INSERT INTO room_module(room_id, module_id, rules_version, archetype, game_id, betting_ms)
+                VALUES (?, 'manual', 1, 'manual', 1, 0), (?, 'test-counter', 1, 'state', 0, 0)
+                """)) {
+            sql.setLong(1, room);
+            sql.setLong(2, room + 100);
+            sql.executeUpdate();
+        }
+        lobbyRoutes = new LobbyRoutes(nats, journalDs, clock);
         walletDs = dataSource("round_wallet");
         WalletSchema.migrate(walletDs);
         seedWallet();
@@ -97,6 +111,7 @@ final class RoundFixture implements AutoCloseable {
         a = node(A, pauseHoldResult(walletPort));
         b = node(B, walletPort);
         roomRoutes = new RoundRoomRoutes(nats, journal, room, Map.of(A, a, B, b));
+        counterRoutes = new RoundRoomRoutes(nats, journal, room + 100, Map.of(A, a, B, b));
         balanceRoutes = new WalletBalanceRoutes(nats, wallet);
         nats.flush(Duration.ofSeconds(5));
         a.start();
@@ -186,8 +201,9 @@ final class RoundFixture implements AutoCloseable {
     }
 
     private RuntimeNode node(String name, WalletPort port) {
-        return new RuntimeNode(new NodeAgent.Config(name, 8_000, 150), "round-cell", journal, port,
-                RoundRoomRoutes::reply, (node, room, phase) -> { }, failures::add);
+        return new RuntimeNode(new NodeAgent.Config(name, 8_000, 150), "round-cell", journal,
+                id -> new RuntimeNode.RoomConfig(id == room ? null : new CounterFixture(), port, host -> { }),
+                RoundRoomRoutes::reply, (node, room, phase) -> { }, failures::add, () -> true);
     }
 
     private WalletPort pauseHoldResult(WalletPort delegate) {
@@ -243,7 +259,7 @@ final class RoundFixture implements AutoCloseable {
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
         try (var db = pg; var service = wallet; var nodeA = a; var nodeB = b;
              var commands = walletCommands; var directory = walletDirectory;
-             var rooms = roomRoutes; var balances = balanceRoutes) {
+             var rooms = roomRoutes; var extra = counterRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes) {
             // Các tài nguyên tự đóng ở cuối khối.
         }
     }

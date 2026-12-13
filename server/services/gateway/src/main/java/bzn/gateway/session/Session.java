@@ -28,6 +28,30 @@ public final class Session {
     /** Phòng đã tham gia (đã đăng ký nhận sự kiện) qua ROOM_JOIN. */
     private final Set<Long> rooms = ConcurrentHashMap.newKeySet();
 
+    private final java.util.Map<Long, Object> joining = new java.util.HashMap<>();
+
+    /** Đang chờ JOIN không cấp quyền gửi lệnh, nhận chat hoặc tính vào hiện diện. */
+    public synchronized boolean beginJoin(long room, Object token, int limit) {
+        if (closed || joining.containsKey(room) || !rooms.contains(room) && rooms.size() + joining.size() >= limit) {
+            return false;
+        }
+        joining.put(room, token);
+        return true;
+    }
+
+    public synchronized void finishJoin(long room, Object token, boolean ok, Runnable subscribe) {
+        if (joining.remove(room, token) && !closed && ok && rooms.add(room)) {
+            subscribe.run();
+        }
+    }
+
+    public synchronized void leave(long room, Runnable unsubscribe) {
+        joining.remove(room);
+        if (rooms.remove(room)) {
+            unsubscribe.run();
+        }
+    }
+
     private long seq;
     private Outbound out;
     private long detachedAtNanos;
@@ -78,6 +102,12 @@ public final class Session {
     }
 
     /** Nhận một sự kiện (khung chưa có seq): cấp seq, lưu bộ đệm, gửi nếu đang có kết nối. */
+    public synchronized void emitRoom(long room, byte[] event) {
+        if (rooms.contains(room)) {
+            emit(event);
+        }
+    }
+
     public synchronized void emit(byte[] baseEvent) {
         if (closed) {
             return;
@@ -133,6 +163,7 @@ public final class Session {
     /** Đóng phiên (hết hạn lưu hoặc bị đá); sự kiện đến sau đó bị bỏ. */
     public synchronized Outbound close() {
         closed = true;
+        joining.clear();
         Outbound o = out;
         out = null;
         return o;

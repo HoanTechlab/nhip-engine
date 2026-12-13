@@ -1,0 +1,72 @@
+import { ErrorCode, RoomAvailability } from "@bzn/protocol";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { Lobby, StateRoom } from "../src/index.js";
+import { Harness, makeClient, waitFor } from "./support/harness.js";
+
+let h: Harness;
+beforeAll(async () => {
+  h = await Harness.start("round");
+});
+afterAll(async () => {
+  await h?.stop();
+});
+
+it("đếm theo tài khoản trên hai cổng, chơi ở hai phòng và chỉ chat trong phòng đã vào", async () => {
+  const room = await h.roundRoom();
+  const a = makeClient(h, 21, [h.url("A")]).conn;
+  const b = makeClient(h, 21, [h.url("B")]).conn;
+  const config = {
+    version: 1,
+    expiresAtMs: Date.now() + 600_000,
+    gatewayUrls: [h.url("A"), h.url("B")],
+    games: [
+      { id: "manual", name: "Theo ván" },
+      { id: "test-counter", name: "Bộ đếm" },
+    ],
+  };
+  const lobby = new Lobby(a, config);
+  const other = new Lobby(b, config);
+  const counter = new StateRoom(a, room + 100n);
+  const chat: string[] = [];
+  const stop = other.watchChat(room, (event) => chat.push(`${event.userId}|${event.text}`));
+  try {
+    a.start();
+    b.start();
+    await Promise.all([a.whenReady(), b.whenReady()]);
+    await expect(lobby.chat(room, "chưa vào")).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    await expect
+      .poll(async () => (await lobby.list()).rooms.map((r) => r.availability), { timeout: 10_000 })
+      .toEqual([RoomAvailability.ONLINE, RoomAvailability.ONLINE]);
+    const partial = new Lobby(a, { ...config, games: config.games.slice(1) });
+    expect((await partial.list()).rooms.map((r) => r.gameName)).toEqual(["Bộ đếm"]);
+    await Promise.all([a.joinRoom(room), b.joinRoom(room)]);
+    const snapshot = await counter.join();
+    await counter.command("019ae9a4-3c00-7000-8000-000000000045", BigInt(snapshot.version), 1, Uint8Array.of(4));
+    const next = await counter.state();
+    expect(new DataView(next.state.buffer, next.state.byteOffset).getBigInt64(0)).toBe(4n);
+    await expect
+      .poll(async () => (await lobby.list()).rooms.map((r) => r.onlinePlayers), { timeout: 10_000 })
+      .toEqual([1, 1]);
+    expect((await other.list()).onlinePlayers).toBe(1);
+    await expect(lobby.chat(room, "a\nb")).rejects.toMatchObject({ code: ErrorCode.INVALID_ARGUMENT });
+    await lobby.chat(room, "  Xin chào  ");
+    await expect(other.chat(room, "gửi quá nhanh")).rejects.toMatchObject({ code: ErrorCode.RATE_LIMITED });
+    await waitFor("tin nhắn tới cổng bên kia", () => chat.length === 1);
+    expect(chat).toEqual(["21|Xin chào"]);
+    await a.leaveRoom(room);
+    await expect(lobby.chat(room, "đã rời")).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    await counter.leave();
+    await expect
+      .poll(async () => (await lobby.list()).rooms.map((r) => r.onlinePlayers), { timeout: 10_000 })
+      .toEqual([1, 0]);
+    await b.leaveRoom(room);
+    await expect
+      .poll(async () => (await lobby.list()).rooms.map((r) => r.onlinePlayers), { timeout: 10_000 })
+      .toEqual([0, 0]);
+    expect((await h.roundLedger()).intents).toBe(0);
+  } finally {
+    stop();
+    a.stop();
+    b.stop();
+  }
+});
