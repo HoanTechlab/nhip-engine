@@ -249,14 +249,20 @@ export async function registerPlayer(idA: number, idB: number) {
   const user = accessClaims(token).sub;
   expect(user).toMatch(/^\d+$/);
   expect(user).toBe(accessClaims(verified.accessToken).sub);
-  await sql(
-    "ledger",
-    "SELECT bzn_wallet_open_aggregate(2, 1, 1, true), bzn_wallet_open_aggregate(6, 1, 1, true); " +
-      "SELECT bzn_wallet_open_players(" +
-      user +
-      ", " +
-      user +
-      ", 1, 1000, bzn_wallet_account_id(6, 1, 1));",
-  );
+  // Identity đã mở hai tài khoản rỗng. Chỉ nạp dữ liệu thử vào VIN bằng bút toán cân.
+  expect(
+    await sql(
+      "ledger",
+      `SELECT count(*) FROM account WHERE kind=1 AND owner_ref='${user}' AND currency IN (1,2) AND available=0 AND held=0`,
+    ),
+  ).toBe("2");
+  await sql("ledger", "SELECT bzn_wallet_open_aggregate(2, 1, 1, true), bzn_wallet_open_aggregate(6, 1, 1, true)");
+  const seed = actionId();
+  expect(
+    await sql(
+      "ledger",
+      `SELECT result FROM bzn_wallet_credit('${seed}', bzn_wallet_account_id(6,1,1), bzn_wallet_account_id(1,${user},1), 1000, sha256(convert_to('${seed}', 'UTF8')))`,
+    ),
+  ).toBe("0");
   return { token, user, refreshCookie };
 }

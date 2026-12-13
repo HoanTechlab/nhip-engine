@@ -371,6 +371,63 @@ public final class PgWalletService implements WalletService {
         };
     }
 
+    /** Mở hai tài khoản rỗng cùng lúc. Không bao giờ cập nhật số dư khi nhận lại yêu cầu mở ví. */
+    public boolean ensurePlayer(long userId) throws SQLException {
+        if (userId <= 0 || !running) {
+            return false;
+        }
+        int part = AccountIds.partition(userId);
+        long expected = epoch(part);
+        if (expected == 0) {
+            return false;
+        }
+        try (var c = ds.getConnection()) {
+            c.setAutoCommit(false);
+            try (var fence = c.prepareStatement("SELECT h.owner_epoch FROM " + ownershipRows()
+                    + " WHERE h.partition_id=? AND h.owner_node=? FOR SHARE OF h");
+                 var insert = c.prepareStatement("""
+                        INSERT INTO account(account_id, kind, owner_ref, currency, partition_id, aggregate, version)
+                        SELECT bzn_wallet_account_id(1, ?, currency), 1, ?, currency, ?, false, 1
+                        FROM (VALUES (1),(2)) AS types(currency) ORDER BY currency
+                        ON CONFLICT (kind, owner_ref, currency) DO NOTHING
+                        """);
+                 var verify = c.prepareStatement("""
+                        SELECT count(*) FROM account WHERE kind=1 AND owner_ref=? AND currency IN (1,2)
+                        AND account_id=bzn_wallet_account_id(1, ?, currency) AND partition_id=?
+                        AND NOT aggregate AND NOT allow_negative
+                        """)) {
+                fence.setQueryTimeout(2);
+                fence.setInt(1, part);
+                fence.setString(2, config.node());
+                try (var row = fence.executeQuery()) {
+                    if (!row.next() || row.getLong(1) != expected) {
+                        c.rollback();
+                        return false;
+                    }
+                }
+                insert.setQueryTimeout(2);
+                insert.setLong(1, userId);
+                insert.setString(2, Long.toString(userId));
+                insert.setInt(3, part);
+                insert.executeUpdate();
+                verify.setString(1, Long.toString(userId));
+                verify.setLong(2, userId);
+                verify.setInt(3, part);
+                try (var row = verify.executeQuery()) {
+                    if (!row.next() || row.getInt(1) != 2 || expected != epoch(part) || !running) {
+                        c.rollback();
+                        return false;
+                    }
+                }
+                c.commit();
+                return true;
+            } catch (SQLException | RuntimeException e) {
+                c.rollback();
+                throw e;
+            }
+        }
+    }
+
     @Override
     public CompletableFuture<List<Balance>> balances(long userId) {
         return CompletableFuture.supplyAsync(() -> {

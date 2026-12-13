@@ -33,6 +33,8 @@ data:
   BZN_GW_TRANSPORT: NIO
   BZN_ID_DB_URL: "jdbc:postgresql://__DB_HOSTS__/identity?targetServerType=primary&hostRecheckSeconds=1"
   BZN_ID_DB_USER: bzn
+  BZN_ID_WALLET_REGION: regional
+  BZN_ID_WALLET_NATS_URLS: nats://nats:4222
   BZN_ID_DB_PASSWORD_FILE: /run/pg/password
   BZN_ID_OTP_KEY_FILE: /run/identity/otp-key
   BZN_ID_KEYS_FILE: /run/identity/keys.json

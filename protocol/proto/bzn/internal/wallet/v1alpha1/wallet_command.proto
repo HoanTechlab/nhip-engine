@@ -99,3 +99,13 @@ message WalletOwnerResponse {
   string node_id = 2;
   int64 owner_epoch = 3;
 }
+
+// Chỉ Identity gọi sau xác minh. Không có tham số cấp tiền.
+message OpenPlayerRequest {
+  int64 user_id = 1;
+}
+
+message OpenPlayerResponse {
+  int64 user_id = 1;
+  bool ready = 2;
+}

@@ -79,9 +79,16 @@ public final class IdentityService {
     private final PasswordHashes passwords = new PasswordHashes(random);
     private final String unknownUserHash = passwords.hash(UUID.randomUUID().toString());
     private final IdentityTokens tokens;
+    private final java.util.function.LongConsumer ensureWallet;
 
     public IdentityService(DataSource source, Clock clock, OtpSink otpSink, byte[] otpSecret, JWKSet keys,
                            String activeKid, String issuer, String audience) {
+        this(source, clock, otpSink, otpSecret, keys, activeKid, issuer, audience, user -> { });
+    }
+
+    public IdentityService(DataSource source, Clock clock, OtpSink otpSink, byte[] otpSecret, JWKSet keys,
+                           String activeKid, String issuer, String audience, java.util.function.LongConsumer ensureWallet) {
+        this.ensureWallet = Objects.requireNonNull(ensureWallet);
         if (otpSecret.length < 32) {
             throw new IllegalArgumentException("Khoá HMAC của OTP phải dài ít nhất 32 byte");
         }
@@ -204,6 +211,8 @@ public final class IdentityService {
     }
 
     private Grant grant(Connection conn, IdentityStore.Session session, long now) throws SQLException {
+        // Nếu mất ACK, toàn bộ giao dịch OTP hoặc refresh được hoàn tác. Lần sau mở lại cùng chủ.
+        ensureWallet.accept(session.userId());
         byte[] secret = new byte[32];
         random.nextBytes(secret);
         String refresh = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
