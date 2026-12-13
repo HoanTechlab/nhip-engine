@@ -80,10 +80,21 @@ class WalletServiceTest {
     void openTwoCurrenciesOnceWithoutResetAndRefuseFencedCreator() throws Exception {
         long user = newPlayer(129);
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            var a = pool.submit(() -> svc.ensurePlayer(user));
-            var b = pool.submit(() -> svc.ensurePlayer(user));
-            assertThat(a.get()).isTrue();
-            assertThat(b.get()).isTrue();
+            for (int i = 0; i < 8; i++) {
+                long id = i == 0 ? user : NEXT_USER.getAndIncrement();
+                var start = new java.util.concurrent.CyclicBarrier(8);
+                var results = new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+                for (int caller = 0; caller < 8; caller++) {
+                    results.add(pool.submit(() -> {
+                        start.await(5, TimeUnit.SECONDS);
+                        return svc.ensurePlayer(id);
+                    }));
+                }
+                for (var result : results) {
+                    assertThat(result.get(5, TimeUnit.SECONDS)).isTrue();
+                }
+                assertThat(svc.balances(id).get()).hasSize(2);
+            }
         }
         assertBalance(user, 129, 0);
         assertThat(db.balance(user, CHIP)).containsExactly(0, 0);
@@ -95,6 +106,28 @@ class WalletServiceTest {
             assertThat(svc.balances(fresh).get()).isEmpty();
             assertThat(replacement.ensurePlayer(fresh)).isTrue();
             assertThat(replacement.balances(fresh).get()).hasSize(2);
+        }
+    }
+
+    @Test
+    void conflictingPlayerKeyWithoutMatchingOwnerRollsBackBothCurrencies() throws Exception {
+        long user = NEXT_USER.getAndIncrement();
+        try (var c = db.connect(); var add = c.prepareStatement("""
+                INSERT INTO account(account_id,kind,owner_ref,currency,partition_id,aggregate)
+                VALUES (?,1,'incorrect-owner',?,?,false)
+                """); var remove = c.prepareStatement("DELETE FROM account WHERE account_id=?")) {
+            add.setObject(1, AccountIds.player(user, CHIP));
+            add.setInt(2, CHIP);
+            add.setInt(3, AccountIds.partition(user));
+            add.executeUpdate();
+            try {
+                assertThat(svc.ensurePlayer(user)).isFalse();
+                assertThat(svc.balances(user).get()).isEmpty();
+            } finally {
+                remove.setObject(1, AccountIds.player(user, CHIP));
+                remove.executeUpdate();
+            }
+            assertThat(svc.ensurePlayer(user)).isTrue();
         }
     }
 
