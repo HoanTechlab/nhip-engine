@@ -59,6 +59,7 @@ public final class JdbcRoomIo implements RoomIo {
     private RoomHost host;
     private final Throttle ruleLog = new Throttle();
     private final Throttle walletLog = new Throttle();
+    private final Throttle rejectedSettlementLog = new Throttle();
     private final Throttle presentationLog = new Throttle();
 
     public JdbcRoomIo(String node, JournalStore store, WalletPort wallet, Executor blocking, Mailbox mailbox,
@@ -231,7 +232,7 @@ public final class JdbcRoomIo implements RoomIo {
             if (outcome == SettlementOutcome.REJECTED) {
                 // Chốt đã ghi journal mà ví từ chối dứt khoát: ván không đi tiếp được. Phòng chưa tự cô lập vì cổng ví
                 // diễn tập trả REJECTED cho mọi lệnh chốt; ít nhất không để việc này âm thầm.
-                long skipped = walletLog.admit(clock.nanos());
+                long skipped = rejectedSettlementLog.admit(clock.nanos());
                 if (skipped >= 0) {
                     LOG.log(Level.ERROR, "Ví từ chối chốt " + transferId + " ở phòng " + handle.roomId()
                             + "; vé chưa chốt được, cần kiểm sổ ví và journal" + suppressed(skipped));
@@ -264,10 +265,15 @@ public final class JdbcRoomIo implements RoomIo {
         } catch (RuntimeException e) {
             // Phần trình bày (NATS, view hoặc outcome của luật) lỗi không được cô lập một phòng đang chạy đúng: client
             // đọc lại ảnh chụp khi cần, lần phát sau sẽ đúng.
-            long skipped = presentationLog.admit(clock.nanos());
-            if (skipped >= 0) {
-                LOG.log(Level.ERROR, "Không phát được trạng thái phòng " + room.roomId() + suppressed(skipped), e);
-            }
+            presentationFailed(room.roomId(), "publish", e);
+        }
+    }
+
+    @Override
+    public void presentationFailed(long roomId, String stage, RuntimeException cause) {
+        long skipped = presentationLog.admit(clock.nanos());
+        if (skipped >= 0) {
+            LOG.log(Level.ERROR, "Lỗi trình bày phòng " + roomId + " ở bước " + stage + suppressed(skipped), cause);
         }
     }
 
@@ -372,7 +378,8 @@ public final class JdbcRoomIo implements RoomIo {
         for (int i = 0; i < Math.min(5, frames.length); i++) {
             out.append("\n  at ").append(frames[i]);
         }
-        return out.length() <= DETAIL_LIMIT ? out.toString() : out.substring(0, DETAIL_LIMIT);
+        // PostgreSQL không nhận ký tự NUL trong text. Dữ liệu lỗi không được làm mất cảnh báo cô lập.
+        return out.substring(0, Math.min(out.length(), DETAIL_LIMIT)).replace('\0', '�');
     }
 
     @Override

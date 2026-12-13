@@ -39,6 +39,10 @@ public interface RoomIo {
     default void roundChanged(RoomHost host) {
     }
 
+    /** Lỗi trình bày không làm hỏng trạng thái đã ghi. Giới hạn báo lỗi chung cho cả ảnh chụp và sự kiện. */
+    default void presentationFailed(long roomId, String stage, RuntimeException cause) {
+    }
+
     /** Thông báo trạng thái đã ghi. Giữ callback cũ cho các cổng I/O đã triển khai. */
     default void stateChanged(RoomHost host) {
         roundChanged(host);

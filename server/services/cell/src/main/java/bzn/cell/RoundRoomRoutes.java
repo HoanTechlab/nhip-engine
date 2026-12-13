@@ -186,7 +186,7 @@ public final class RoundRoomRoutes implements AutoCloseable {
         try {
             snapshot = roomSnapshot(host);
         } catch (RuntimeException e) {
-            LOG.log(System.Logger.Level.ERROR, "Không dựng được ảnh chụp phòng " + roomId, e);
+            host.snapshotPresentationFailed(e);
             error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
             return;
         }

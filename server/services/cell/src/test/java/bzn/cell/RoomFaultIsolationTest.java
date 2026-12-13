@@ -233,6 +233,25 @@ class RoomFaultIsolationTest {
     }
 
     @Test
+    void negativePayoutFaultsTheRoomBeforeSettlement() throws Exception {
+        long room = 79;
+        journal.createRoom(room);
+        var rules = new TestRules(3_000);
+        rules.negativePayout = true;
+        RuntimeNode a = node("negative-a", "negative", journal, Map.of(room, rules));
+        UUID ticket = held(a, room, openRound(a, room), 39, 1);
+
+        until(() -> phase(a, room) == RoomHost.Phase.FAULTED);
+        assertThat(read(a, room, RoomHost::faultStage)).isEqualTo("round.payout");
+        until(() -> !faulted(room).isEmpty());
+        assertThat(resultsInFirstRound(room)).isEqualTo(1);
+        assertThat(count(room, BetRoomCodec.SETTLEMENT)).isZero();
+        assertThat(transaction(ticket)).isEqualTo(new Tx(TxState.PENDING, BET));
+        assertThat(rules.payouts).hasValue(1);
+        assertBalancedLedger();
+    }
+
+    @Test
     void handoffSnapshotThatKeepsFailingDoesNotHangTheRoom() throws Exception {
         String from = "snap-a";
         String to = "snap-b";
@@ -314,7 +333,7 @@ class RoomFaultIsolationTest {
         var rules = Map.of(room, new TestRules(10_000));
         RuntimeNode a = node("unhandled-a", "unhandled", journal, rules);
         long round = openRound(a, room);
-        var failure = new IllegalStateException("lỗi lập trình trong phòng");
+        var failure = new IllegalStateException("lỗi lập trình\0trong phòng"); // vẫn phải ghi được room_fault
         handle(a, room).orElseThrow().submit(host -> {
             throw failure;
         });
@@ -565,6 +584,7 @@ class RoomFaultIsolationTest {
         private final long bettingMillis;
         final AtomicBoolean drawFails = new AtomicBoolean();
         final AtomicBoolean acceptsBroken = new AtomicBoolean();
+        boolean negativePayout;
         final AtomicInteger payoutFailsOnCall = new AtomicInteger();
         final AtomicInteger draws = new AtomicInteger();
         final AtomicInteger payouts = new AtomicInteger();
@@ -604,6 +624,9 @@ class RoomFaultIsolationTest {
         public long payout(BetIntent bet, int result) {
             if (payouts.incrementAndGet() == payoutFailsOnCall.get()) {
                 throw new ArithmeticException("tính thưởng hỏng ở vé thứ hai");
+            }
+            if (negativePayout) {
+                return -1;
             }
             return bet.selection() == result ? 2 * bet.amount() : 0;
         }

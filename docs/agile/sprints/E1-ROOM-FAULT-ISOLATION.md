@@ -94,9 +94,11 @@ cho cả journal và ví. Mỗi ca dùng phòng, người chơi và ô riêng. C
 | Ví trả lời giữ tiền muộn, sau khi phòng 78 đã bị cô lập: ví giữ tiền nhưng phòng không ghi `BET_HELD`. Chủ mới hỏi lại ví cùng mã, client gửi lại cùng `actionId` nhận `HELD` với cùng `transferId`; đúng một `BET_HELD`, chốt `POSTED` một lần, số dư 1100, sổ cân | Đạt |
 | Luật cảnh báo lab: `BznRoomFaulted` bật sau 10 giây có phòng bị cô lập và tắt khi hết | `promtool check rules` 13 luật; `promtool test rules` đạt |
 
-Tám ca chạy ba lần liên tiếp đều đạt, mỗi lần khoảng 36 giây, không có lỗi không ai bắt trong log.
+Tám ca ban đầu chạy ba lần liên tiếp đều đạt. Lần kiểm ngày 14/12 bổ sung ca thứ chín: luật trả thưởng âm ở
+phòng 79 thì phòng bị cô lập tại `round.payout`, có dòng giám sát, một kết quả, không có quyết định chốt,
+khoản giữ vẫn `PENDING`, sổ cân. Ca phòng 77 dùng thông điệp có ký tự NUL để kiểm tra ghi cảnh báo trên PostgreSQL.
 
-Toàn bộ: `./gradlew build` đạt, 162 test Java, 0 lỗi, 2 bỏ qua theo thiết kế (`ReplaySeedTest`,
+Toàn bộ: `./gradlew build` đạt, 163 test Java, 0 lỗi, 2 bỏ qua theo thiết kế (`ReplaySeedTest`,
 `GameReturnSimulationTest`), kể cả luật ArchUnit về đồng hồ. `corepack pnpm check`, `typecheck`, `test` (95 test) và
 `proto:lint` đều đạt.
 
@@ -129,6 +131,10 @@ không mất khoản giữ, không gọi ví cho việc chưa ghi journal. Đã 
 - Thêm ba ca kiểm: lỗi không ai bắt, lỗi phần trình bày, ví trả lời muộn sau khi cô lập. Nới cửa sổ cược và thời gian
   quan sát việc nhận lại phòng.
 - Đổi phiên bản luật khi sửa: đã có `RoomCatalog.verify` chặn tiến trình khởi động; ghi rõ ở mục thiết kế.
+- Kiểm tiếp ngày 14/12: chặn tiền thưởng âm ở bước tự chốt trước khi gọi `settleBet`; thay ký tự NUL trong
+  chi tiết lỗi trước khi ghi PostgreSQL. Ảnh chụp và sự kiện dùng chung hạn mức ghi lỗi trình bày của phòng;
+  từ chối chốt dứt khoát có hạn mức riêng, không bị lỗi ví tạm thời che mất. C0 xử lý `UNAVAILABLE` riêng
+  từng phòng để giữ kết nối cho các phòng còn lại.
 
 ## Chưa làm
 

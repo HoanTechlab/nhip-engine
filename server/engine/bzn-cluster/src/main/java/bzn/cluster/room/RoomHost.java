@@ -169,6 +169,10 @@ public final class RoomHost {
         return faultStage;
     }
 
+    public void snapshotPresentationFailed(RuntimeException cause) {
+        io.presentationFailed(roomId, "snapshot", cause);
+    }
+
     public Throwable faultCause() {
         return faultCause;
     }
@@ -487,6 +491,10 @@ public final class RoomHost {
         for (Bet bet : unsettled) {
             ruleStage = "round.payout";
             long payout = roundRules.payout(bet.intent(), ledger.resultValue());
+            if (payout < 0) {
+                // Chốt tự động không có người nhận INVALID: bỏ qua sẽ khiến vé chờ vô hạn.
+                throw new IllegalStateException("Luật trả tiền thưởng âm cho vé " + bet.intent().transferId());
+            }
             ruleStage = "round.settle";
             settleBet(bet.intent().transferId(), payout, null);
         }
