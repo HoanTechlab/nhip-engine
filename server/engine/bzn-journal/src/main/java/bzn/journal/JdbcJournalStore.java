@@ -155,6 +155,21 @@ public final class JdbcJournalStore implements JournalStore {
     }
 
     @Override
+    public void recordFault(long roomId, long epoch, String node, String stage, String detail) {
+        exec("INSERT INTO room_fault (room_id, owner_epoch, node_id, stage, detail) "
+                + "SELECT h.room_id, h.owner_epoch, h.owner_node, ?, ? FROM room_head h "
+                + "WHERE h.room_id = ? AND h.owner_node = ? AND h.owner_epoch > 0 AND (h.owner_epoch = ? OR ? = 0) "
+                + "ON CONFLICT (room_id, owner_epoch) DO NOTHING", ps -> {
+            ps.setString(1, stage);
+            ps.setString(2, detail);
+            ps.setLong(3, roomId);
+            ps.setString(4, node);
+            ps.setLong(5, epoch);
+            ps.setLong(6, epoch);
+        });
+    }
+
+    @Override
     public void saveSnapshot(long roomId, Snapshot snapshot) {
         exec("INSERT INTO room_snapshot (room_id, seq, owner_epoch, state) VALUES (?, ?, ?, ?) "
                 + "ON CONFLICT (room_id, seq) DO NOTHING", ps -> {

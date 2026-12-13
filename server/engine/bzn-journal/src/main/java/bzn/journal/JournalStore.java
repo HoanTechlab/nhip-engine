@@ -48,4 +48,12 @@ public interface JournalStore {
 
     /** Phòng cần nhận (chưa có chủ, chủ hết lease, hoặc chủ là chính {@code node}), kèm thế hệ hiện tại. */
     List<RoomHead> roomsToClaim(String node);
+
+    /**
+     * Ghi nhận phòng bị cô lập (E1) ở thế hệ {@code epoch} của {@code node}. Chỉ ghi khi node vẫn là chủ đúng thế hệ đó;
+     * {@code epoch == 0} (lỗi trước khi rào xong) nghĩa là thế hệ hiện tại nếu node đang là chủ. Mỗi thế hệ một bản
+     * ghi. Bản cài không có bảng giám sát có thể bỏ qua.
+     */
+    default void recordFault(long roomId, long epoch, String node, String stage, String detail) {
+    }
 }
