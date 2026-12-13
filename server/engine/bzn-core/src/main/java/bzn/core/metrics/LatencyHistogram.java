@@ -1,4 +1,4 @@
-package bzn.gateway.metrics;
+package bzn.core.metrics;
 
 import java.util.concurrent.atomic.AtomicLongArray;
 

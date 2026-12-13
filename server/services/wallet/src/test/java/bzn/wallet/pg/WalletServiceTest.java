@@ -77,6 +77,30 @@ class WalletServiceTest {
     }
 
     @Test
+    void measuredRetryKeepsOneEffectAndCountsBothAttempts() throws Exception {
+        long user = newPlayer(1000);
+        svc.close();
+        svc = service("measure", 1).measureEvery(1).start();
+        UUID tx = IDS.next();
+        var request = hold(tx, user, 100);
+        loseFirstReplyOf(tx);
+        long due = Clock.system().nanos() - 5_000_000;
+        assertThat(await(svc.submitScheduled(request, due)).status()).isEqualTo(WalletStatus.OUTCOME_UNKNOWN);
+        assertResult(await(svc.submit(request)), WalletStatus.DUPLICATE, TxState.PENDING);
+        assertBalance(user, 900, 100);
+        var timing = svc.metrics().stages();
+        for (var stage : WalletStages.Stage.values()) {
+            if (stage != WalletStages.Stage.PUBLISH) {
+                assertThat(timing.count(stage)).as(stage.name()).isEqualTo(2);
+            }
+        }
+        assertThat(timing.nanos(WalletStages.Stage.SCHEDULE, 990)).isGreaterThanOrEqualTo(5_000_000);
+        assertThat(timing.nanos(WalletStages.Stage.TOTAL, 990)).isGreaterThanOrEqualTo(5_000_000);
+        assertThat(svc.metrics().submitted()).isEqualTo(2);
+        assertThat(svc.metrics().finished()).isEqualTo(2);
+    }
+
+    @Test
     void cellDrillConnectionUsesDataSourceTimeout() throws SQLException {
         String url = PG.getJdbcUrl();
         url += (url.contains("?") ? "&" : "?") + "user=" + PG.getUsername() + "&password=" + PG.getPassword();

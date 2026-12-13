@@ -97,7 +97,7 @@ class WalletLoadTest {
     private WalletResult call(WalletRequest r, Samples s, long t0) throws Exception {
         while (true) {
             PgWalletService target = current;
-            WalletResult res = target.submit(r).get(60, TimeUnit.SECONDS);
+            WalletResult res = target.submitScheduled(r, t0).get(60, TimeUnit.SECONDS);
             if (res.status() != WalletStatus.OUTCOME_UNKNOWN && res.status() != WalletStatus.NOT_OWNER) {
                 long now = System.nanoTime();
                 long rel = (now / 1_000_000) - startMs;
@@ -132,9 +132,9 @@ class WalletLoadTest {
         long interval = 1_000_000_000L / rate;
         long next = System.nanoTime();
         long n = 0;
-        while (!stop.get()) {
+        while (!stop.get() && n < (long) rate * seconds) {
             long now = System.nanoTime();
-            while (next <= now) {
+            while (next <= now && n < (long) rate * seconds) {
                 long t0 = next;
                 long id = n++;
                 Samples s = stripes[(int) (id % stripes.length)];
@@ -203,7 +203,13 @@ class WalletLoadTest {
 
     private PgWalletService service(WalletDb db, String node, CapturingPublisher publisher) throws SQLException {
         return new PgWalletService(db.ds, PgWalletService.Config.defaults(node).withLanes(lanes)
-                .withBatching(maxBatch, lingerMicros).withTiming(100, 100, 20), Clock.system(), publisher).start();
+                .withBatching(maxBatch, lingerMicros).withTiming(100, 100, 20), Clock.system(), publisher)
+                .measureEvery(intProp("measureEvery", 0)).start();
+    }
+
+    private static long cpuNanos() {
+        return ((com.sun.management.OperatingSystemMXBean)
+                java.lang.management.ManagementFactory.getOperatingSystemMXBean()).getProcessCpuTime();
     }
 
     private static long scalar(WalletDb db, String sql) throws SQLException {
@@ -278,6 +284,9 @@ class WalletLoadTest {
                     + " WHERE object = 'wal'");
             AtomicBoolean stop = new AtomicBoolean();
             List<Samples> samples = new ArrayList<>();
+            long cpu0 = cpuNanos();
+            long syncWaiters = 0;
+            long ioWaiters = 0;
             long maxUnapplied = 0;
             long maxUnpublished = 0;
             String takeover = "không giết node";
@@ -331,6 +340,8 @@ class WalletLoadTest {
                         continue;
                     }
                     Thread.sleep(1_000);
+                    syncWaiters += scalar(db, "SELECT count(*) FROM pg_stat_activity WHERE wait_event='SyncRep'");
+                    ioWaiters += scalar(db, "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='IO'");
                     maxUnapplied = Math.max(maxUnapplied, db.unapplied());
                     maxUnpublished = Math.max(maxUnpublished,
                             scalar(db, "SELECT count(*) FROM outbox WHERE published_at IS NULL"));
@@ -340,6 +351,7 @@ class WalletLoadTest {
                     f.get(120, TimeUnit.SECONDS);
                 }
                 long endMs = System.nanoTime() / 1_000_000 - startMs;
+                long cpuMs = (cpuNanos() - cpu0) / 1_000_000;
                 long commits = scalar(db, "SELECT xact_commit FROM pg_stat_database WHERE datname = current_database()")
                         - commits0;
                 long walFsync = scalar(db, "SELECT coalesce(sum(fsyncs), 0) FROM pg_stat_io WHERE object = 'wal'")
@@ -412,6 +424,12 @@ class WalletLoadTest {
                         maxUnapplied, maxUnpublished, drainMs, publisher.byId.size(), publisher.deliveries));
                 out.append(String.format(Locale.ROOT, "kiểm bất biến + so %d tài khoản với mô hình: %d ms; vi phạm: "
                         + "%s; lệch mô hình: %s%n", players * 2L, verifyMs, violations, modelDiff));
+                out.append("generatorAndWalletCpuMs=").append(cpuMs).append(" syncWaiterSamples=")
+                        .append(syncWaiters).append(" ioWaiterSamples=").append(ioWaiters).append('\n');
+                out.append("stages-a ").append(a.metrics().stages()).append('\n');
+                if (b != null) {
+                    out.append("stages-b ").append(b.metrics().stages()).append('\n');
+                }
                 System.out.print(out);
                 String report = System.getProperty("load.report");
                 if (report != null) {

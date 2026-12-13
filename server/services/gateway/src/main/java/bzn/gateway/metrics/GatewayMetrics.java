@@ -1,5 +1,6 @@
 package bzn.gateway.metrics;
 
+import bzn.core.metrics.LatencyHistogram;
 import java.util.concurrent.atomic.LongAdder;
 
 /**

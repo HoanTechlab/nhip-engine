@@ -6,6 +6,22 @@ import java.util.concurrent.atomic.LongAdder;
 /** Số đếm của dịch vụ: lô gom commit, lệnh, lần chạy bộ áp dụng, sự kiện outbox. */
 public final class WalletMetrics {
 
+    private final WalletStages stages = new WalletStages();
+    final LongAdder submitted = new LongAdder();
+    final LongAdder finished = new LongAdder();
+
+    public WalletStages stages() {
+        return stages;
+    }
+
+    public long submitted() {
+        return submitted.sum();
+    }
+
+    public long finished() {
+        return finished.sum();
+    }
+
     final LongAdder batches = new LongAdder();
     final LongAdder ops = new LongAdder();
     final LongAdder batchFallbacks = new LongAdder();
@@ -135,7 +151,7 @@ public final class WalletMetrics {
     @Override
     public String toString() {
         long b = batches();
-        return String.format("batches=%d ops=%d avgBatch=%s fallbacks=%d notOwner=%d expired=%d applierRuns=%d "
+        return "submitted=" + submitted() + " finished=" + finished() + " " + String.format("batches=%d ops=%d avgBatch=%s fallbacks=%d notOwner=%d expired=%d applierRuns=%d "
                         + "entriesApplied=%d applierMs=%d outboxPublished=%d batchSizes[1,2-3,4-7,8-15,16-31,32-63,64+]=%s"
                         + " batchMs[0,1,2-3,4-7,8-15,16-31,32-63,64-127,128-255,256+]=%s commitMs=%s"
                         + " expiryProbes=%d expiryLockBatches=%d checkViolations=%d constraintViolations=%d uniqueViolations=%d"

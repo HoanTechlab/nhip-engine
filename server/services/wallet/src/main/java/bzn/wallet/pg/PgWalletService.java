@@ -24,6 +24,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLongArray;
@@ -103,6 +104,28 @@ public final class PgWalletService implements WalletService {
     private Lane[] lanes = new Lane[0];
     private final List<Future<?>> laneTasks = new ArrayList<>();
     private volatile boolean running;
+    private int sampleEvery;
+
+    /** 0 tắt, 1 đo hết, N lấy mẫu trung bình 1/N lệnh. Cấu hình trước khi khởi động. */
+    public PgWalletService measureEvery(int n) {
+        if (running || n < 0) {
+            throw new IllegalArgumentException("Cần đặt tần suất không âm trước khi chạy ví");
+        }
+        sampleEvery = n;
+        return this;
+    }
+
+    boolean sample() {
+        return sampleEvery == 1 || sampleEvery > 1 && ThreadLocalRandom.current().nextInt(sampleEvery) == 0;
+    }
+
+    void finish(Op op, WalletResult result) {
+        if (op.sample() != null) {
+            op.sample().finish(metrics.stages(), clock.nanos());
+        }
+        metrics.finished.increment();
+        op.future().complete(result);
+    }
     private boolean managed;
     private volatile long leaseUntilNanos;
     private volatile UUID oldestOnline = new UUID(0, 0);
@@ -267,23 +290,39 @@ public final class PgWalletService implements WalletService {
 
     @Override
     public CompletableFuture<WalletResult> submit(WalletRequest r) {
+        return submitScheduled(r, clock.nanos());
+    }
+
+    /** Mốc của bộ phát cùng tiến trình, không truyền mốc nano qua mạng. */
+    public CompletableFuture<WalletResult> submitScheduled(WalletRequest r, long dueNanos) {
+        metrics.submitted.increment();
+        long start = clock.nanos();
         WalletStatus invalid = validate(r);
         if (invalid != null) {
+            metrics.finished.increment();
             return CompletableFuture.completedFuture(WalletResult.of(invalid));
         }
         int p = AccountIds.partition(r.userId());
         long epoch = epoch(p);
         if (!running || epoch == 0) {
             metrics.notOwner.increment();
+            metrics.finished.increment();
             return CompletableFuture.completedFuture(WalletResult.of(WalletStatus.NOT_OWNER));
         }
         CompletableFuture<WalletResult> f = new CompletableFuture<>();
-        Op op = new Op(r, p, epoch, RequestHash.of(r), f);
+        byte[] hash = RequestHash.of(r);
+        WalletStages.Sample timing = null;
+        if (sample()) {
+            metrics.stages().record(WalletStages.Stage.SCHEDULE, start - dueNanos);
+            timing = new WalletStages.Sample(dueNanos, clock.nanos());
+            metrics.stages().record(WalletStages.Stage.ADMIT, timing.queued - start);
+        }
+        Op op = new Op(r, p, epoch, hash, f, timing);
         Lane lane = lanes[p % lanes.length];
         lane.queue.add(op);
         if (!running && lane.queue.remove(op)) {
             // Dừng đúng lúc đang thêm: làn có thể đã thoát; lệnh chưa chạy, bên gọi gửi lại.
-            f.complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+            finish(op, WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
         }
         return f;
     }
@@ -527,7 +566,12 @@ public final class PgWalletService implements WalletService {
         if (rows.isEmpty()) {
             return 0;
         }
+        boolean measure = sample();
+        long publishing = measure ? clock.nanos() : 0;
         publisher.publish(events);
+        if (measure) {
+            metrics.stages().record(WalletStages.Stage.PUBLISH, clock.nanos() - publishing);
+        }
         String markPublished = """
                 UPDATE outbox o SET published_at = clock_timestamp()
                 FROM unnest(?::uuid[], ?::bigint[]) sent(id, epoch)
