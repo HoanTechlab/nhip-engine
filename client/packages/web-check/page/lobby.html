@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sảnh thử · BitZero</title>
+    <link rel="stylesheet" href="./lobby.css" />
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <span class="brand"><i></i>BitZero</span>
+        <span class="badge" id="mode">MÔI TRƯỜNG THỬ</span>
+        <time id="time"></time>
+        <button type="button" class="quiet" id="lang">EN</button>
+        <span id="player"></span>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="heading"><div><small id="greeting"></small><h1 id="title">Sảnh trò chơi</h1></div>
+        <button type="button" id="reload" class="quiet">Làm mới</button></div>
+      <section id="wallets" class="wallets"></section>
+      <div class="heading"><h2 id="rooms-title">Danh sách phòng</h2><span id="online"></span></div>
+      <section id="catalog"></section>
+      <section id="open"></section>
+      <p id="status" role="status" aria-live="polite">Đang kết nối…</p>
+    </main>
+    <script type="module" src="./lobby.ts"></script>
+  </body>
+</html>

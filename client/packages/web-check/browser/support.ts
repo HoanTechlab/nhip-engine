@@ -15,9 +15,25 @@ const TYPES: Record<string, string> = {
 };
 
 /** Máy chủ tĩnh tối thiểu cho thư mục dist/page, chỉ bind 127.0.0.1 trên cổng do hệ điều hành chọn (port 0). */
-export async function serveDist(): Promise<{ origin: string; server: Server }> {
+export async function serveDist(demo?: Harness): Promise<{ origin: string; server: Server }> {
   const server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path === "/demo-session" && demo) {
+      const origin = `http://127.0.0.1:${req.socket.localPort}`;
+      if (req.method !== "POST" || req.headers.origin !== origin || req.headers.host !== new URL(origin).host) {
+        res.writeHead(403).end();
+        return;
+      }
+      void demo
+        .token(21)
+        .then((token) => {
+          res
+            .writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
+            .end(JSON.stringify({ token, urls: [demo.url("A"), demo.url("B")] }));
+        })
+        .catch(() => res.writeHead(503).end());
+      return;
+    }
     const rel = path === "/" ? "index.html" : path.slice(1);
     if (rel.includes("..")) {
       res.writeHead(400).end();

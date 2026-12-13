@@ -3,6 +3,13 @@
 Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm thư viện client. Luật của từng game
 được nạp bằng module. Bầu cua và MiniPoker chỉ dùng trong bộ kiểm thử.
 
+## Thử sảnh, hai phòng và ví
+
+Sau khi cài các công cụ xây dựng và Docker, chạy `pnpm install --frozen-lockfile` và
+`pnpm --filter @bzn/web-check demo:lobby`. Mở địa chỉ cục bộ do lệnh in ra. Hai thẻ trình duyệt
+dùng cùng người chơi thử. Xem [hướng dẫn vận hành sảnh](docs/LOBBY.md) về số dư đang giữ,
+cách thử lại khi nghẽn và quy trình bảo trì. Dùng Ctrl+C để dừng, dữ liệu thử sẽ được dọn.
+
 ## Dùng engine
 
 ```bash
@@ -37,7 +44,10 @@ Theo dõi tiến độ ở [backlog](docs/agile/tasks/backlog.md),
 | `server/examples/test-games` | Bộ luật mẫu và bộ đếm dùng cho kiểm thử, đóng gói thành JAR riêng |
 | `server/architecture-tests` | Quy tắc ArchUnit |
 | `client/packages/protocol` | `@bzn/protocol`: mã TypeScript sinh bằng protobuf-es |
-| `client/packages/net` | Kết nối, đồng bộ phiên, `StateRoom`, `RoundRoom`, `InstantRoom` |
+| `client/packages/net` | Kết nối, đồng bộ phiên, `Lobby`, `StateRoom`, `RoundRoom`, `InstantRoom` |
+| `client/packages/app-shell` | Chung phiên, sảnh, vòng đời phòng và đối chiếu số dư |
+| `client/packages/ui-kit` | Định dạng tiền và trạng thái phòng tiếng Việt, tiếng Anh |
+| `client/packages/web-check` | Sảnh web dùng dữ liệu thử và kiểm thử trình duyệt |
 | `deploy/dev` | Môi trường dev (PostgreSQL 18.7, NATS 2.15.3, Valkey 9.2.1), mặc định không mở port |
 | `deploy/identity-local` | Identity thử nghiệm với PostgreSQL và hộp thư OTP riêng trên loopback |
 | `deploy/multi-cell` | Hai cụm Kubernetes trên VM KVM để thử mở rộng ngang và chuyển quyền |

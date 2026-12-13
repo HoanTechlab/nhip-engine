@@ -192,6 +192,28 @@ importers:
         specifier: 1.75.0
         version: 1.75.0
 
+  client/packages/app-shell:
+    dependencies:
+      '@bzn/net':
+        specifier: workspace:*
+        version: link:../net
+      '@bzn/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@bzn/state':
+        specifier: workspace:*
+        version: link:../state
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
+
   client/packages/net:
     dependencies:
       '@bufbuild/protobuf':
@@ -251,11 +273,30 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
 
+  client/packages/ui-kit:
+    dependencies:
+      '@bzn/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
+
   client/packages/web-check:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.17.0
         version: 2.17.0
+      '@bzn/app-shell':
+        specifier: workspace:*
+        version: link:../app-shell
       '@bzn/net':
         specifier: workspace:*
         version: link:../net
@@ -265,6 +306,9 @@ importers:
       '@bzn/state':
         specifier: workspace:*
         version: link:../state
+      '@bzn/ui-kit':
+        specifier: workspace:*
+        version: link:../ui-kit
     devDependencies:
       '@playwright/test':
         specifier: 1.65.1

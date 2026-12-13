@@ -1,0 +1,271 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #0e1420;
+  color: #ebf0f8;
+  --line: #2d3a50;
+  --quiet: #a8b8ce;
+  --mint: #74efc0;
+  --panel: #171f2f;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.wrap {
+  width: min(990px, 92%);
+  margin-inline: auto;
+}
+header {
+  background: #121b2a;
+  border-bottom: 1px solid var(--line);
+}
+.bar,
+.heading,
+.row,
+.chat,
+.action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.bar {
+  height: 74px;
+}
+.brand {
+  font-size: 22px;
+  font-weight: 780;
+  letter-spacing: -1px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand i {
+  width: 16px;
+  height: 24px;
+  transform: skew(-19deg);
+  background: var(--mint);
+  box-shadow: -6px 0 #3bbdff;
+  border-radius: 2px 8px;
+  margin-left: 8px;
+}
+#time {
+  margin-left: auto;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.badge,
+small {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--mint);
+}
+.badge {
+  border: 1px solid #335854;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 0.65rem;
+}
+#player {
+  font-size: 0.89rem;
+}
+.heading,
+.row {
+  justify-content: space-between;
+}
+.heading {
+  margin: 32px 0 18px;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: clamp(1.9rem, 5vw, 2.9rem);
+  line-height: 1.23;
+  letter-spacing: -0.04em;
+}
+h2 {
+  font-size: 1.2rem;
+}
+h3 {
+  font-size: 1.04rem;
+}
+span,
+p,
+button,
+input {
+  font-size: 0.92rem;
+}
+button,
+input {
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 11px 16px;
+  font: inherit;
+}
+button {
+  cursor: pointer;
+  color: #0d2827;
+  background: var(--mint);
+  font-size: 0.9rem;
+  font-weight: 680;
+}
+button:hover {
+  filter: brightness(1.13);
+}
+button:disabled {
+  opacity: 0.53;
+  cursor: default;
+}
+button.quiet {
+  background: #212d40;
+  color: #e6effc;
+  border-color: var(--line);
+}
+#lang {
+  padding: 6px 9px;
+}
+.wallets,
+#open {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+article,
+.room {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 22px;
+}
+.wallets article {
+  background: linear-gradient(125deg, #152538, #19263b);
+  position: relative;
+  overflow: hidden;
+}
+.wallets article:after {
+  content: "";
+  position: absolute;
+  top: -65px;
+  right: -28px;
+  width: 154px;
+  height: 154px;
+  border: 1px solid #71dbf538;
+  border-radius: 100%;
+  box-shadow:
+    0 0 0 18px #71dbf508,
+    0 0 0 38px #71dbf508;
+}
+.wallets strong {
+  display: block;
+  font-size: clamp(1.65rem, 4vw, 2.4rem);
+  margin: 6px 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.wallets article:last-child small {
+  color: #ffcf72;
+}
+p,
+#online {
+  color: var(--quiet);
+}
+.room {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 10px 0;
+  padding: 17px 22px;
+}
+.room:before {
+  content: "";
+  height: 32px;
+  width: 5px;
+  flex: none;
+  background: #79bcff;
+  border-radius: 4px;
+}
+.room:first-child:before {
+  background: #c39bff;
+}
+.room p {
+  margin-top: 5px;
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+.room button {
+  margin-left: auto;
+  flex: none;
+}
+#open {
+  margin-top: 20px;
+}
+.action {
+  margin: 18px 0;
+  flex-wrap: wrap;
+}
+.action p {
+  flex: 1;
+}
+input {
+  min-width: 0;
+  background: #0e1625;
+  border-color: var(--line);
+  color: white;
+  flex: 1;
+}
+.chat {
+  gap: 8px;
+}
+.messages {
+  max-height: 150px;
+  overflow: auto;
+  margin: 12px 0;
+}
+.messages p {
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+#status {
+  padding: 22px 0 44px;
+}
+@media (max-width: 640px) {
+  .wallets,
+  #open {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .badge,
+  #time {
+    display: none;
+  }
+  #lang {
+    margin-left: auto;
+  }
+  .bar {
+    height: 60px;
+    gap: 10px;
+  }
+  .heading {
+    margin: 20px 0 13px;
+  }
+  article,
+  .room {
+    padding: 15px;
+  }
+  .room {
+    gap: 10px;
+  }
+  .room button {
+    padding: 10px;
+  }
+  .room div {
+    min-width: 0;
+  }
+}

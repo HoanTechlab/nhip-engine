@@ -1,0 +1,50 @@
+import { expect, test } from "@playwright/test";
+import { Harness, serveDist } from "./support.js";
+
+test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chạy hai phòng", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const h = await Harness.start("round");
+  let web: Awaited<ReturnType<typeof serveDist>> | undefined;
+  try {
+    web = await serveDist(h);
+    const url = `${web.origin}/lobby.html`;
+    await page.goto(url);
+    await expect(page.locator("#VIN strong")).toHaveText("1.000");
+    await expect(page.locator("#XU strong")).toHaveText("80");
+    const other = await context.newPage();
+    await other.setViewportSize({ width: 375, height: 680 });
+    await other.goto(url);
+    await expect(other.locator("#VIN strong")).toHaveText("1.000");
+    await expect(other.locator("#online")).toContainText("1 người");
+    await page.locator("#catalog button").first().click();
+    await page.locator("#catalog button").last().click();
+    await expect(page.locator("#open article")).toHaveCount(2);
+    await page.getByRole("button", { name: "Tăng 1" }).click();
+    await expect(page.locator("#open article").last().locator(".action p")).toHaveText("1");
+    await page.getByRole("button", { name: "Chơi 10 VIN" }).click();
+    for (const tab of [page, other]) {
+      await expect(tab.locator("#VIN strong")).toHaveText("990");
+      await expect(tab.locator("#VIN p")).toContainText("10");
+      await expect(tab.locator("#XU strong")).toHaveText("80");
+    }
+    await other.locator("#catalog button").first().click();
+    await expect(other.locator("#open article")).toHaveCount(1);
+    const box = page.locator("#open article").first();
+    await box.locator("input").fill("<em>Xin chào</em>");
+    await box.getByRole("button", { name: "Gửi" }).click();
+    await expect(other.locator(".messages")).toHaveText("#21 · <em>Xin chào</em>");
+    await expect(other.locator(".messages em")).toHaveCount(0);
+    await expect(page.locator("#open article").last().locator(".messages")).toBeEmpty();
+    await box.getByRole("button", { name: "Rời phòng" }).click();
+    await expect(page.locator("#open article")).toHaveCount(1);
+    await other.locator("#lang").click();
+    await expect(other.locator("h1")).toHaveText("Game lobby");
+    expect(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await h.roundLedger()).toMatchObject({ intents: 1, confirmed: 1, holds: 1, held: 10, errors: 0 });
+    await other.close();
+    await page.close();
+  } finally {
+    web?.server.close();
+    await h.stop();
+  }
+});

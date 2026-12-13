@@ -1,0 +1,266 @@
+import { AppShell, type OpenRoom } from "@bzn/app-shell";
+import { GatewayError, RoundRoom, StateRoom } from "@bzn/net";
+import { Currency, ErrorCode, RoomAvailability } from "@bzn/protocol";
+import { effect, signal } from "@bzn/state";
+import { type Locale, statusText, walletText } from "@bzn/ui-kit";
+
+const locale = signal<Locale>("vi");
+const tr = (vi: string, en: string) => (locale.get() === "vi" ? vi : en);
+const el = (id: string) => document.getElementById(id) as HTMLElement;
+function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", css = "") {
+  const n = document.createElement(tag);
+  n.textContent = text;
+  n.className = css;
+  return n;
+}
+const status = signal<readonly [string, string]>(["Đang kết nối…", "Connecting…"]);
+function message(vi: string, en: string) {
+  status.set([vi, en]);
+}
+effect(() => {
+  el("status").textContent = tr(...status.get());
+});
+function problem(e: unknown) {
+  if (e instanceof GatewayError && e.code === ErrorCode.RATE_LIMITED) {
+    message("Chờ một giây rồi gửi lại.", "Wait one second and try again.");
+  } else if (e instanceof GatewayError && e.code === ErrorCode.INSUFFICIENT_FUNDS) {
+    message("Không đủ số dư khả dụng.", "Insufficient available balance.");
+  } else message("Chưa hoàn tất. Kiểm tra kết nối và trạng thái phòng.", "Check your connection and room status.");
+}
+function button(text: string, run: () => Promise<void>, css = "") {
+  const b = node("button", text, css);
+  b.type = "button";
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      await run();
+    } catch (e) {
+      problem(e);
+    } finally {
+      b.disabled = false;
+    }
+  };
+  return b;
+}
+
+async function session(): Promise<{ token: string; urls: string[] }> {
+  const r = await fetch("/demo-session", { method: "POST", cache: "no-store" });
+  if (!r.ok) throw new Error("Cần chạy máy chủ thử");
+  return r.json();
+}
+
+// Dùng giờ đã đồng bộ với máy chủ và nguồn ngẫu nhiên của trình duyệt.
+function actionId(ms: number): string {
+  const a = crypto.getRandomValues(new Uint8Array(16));
+  let time = Math.trunc(ms);
+  for (let k = 5; k >= 0; k--) {
+    a[k] = time % 256;
+    time = Math.floor(time / 256);
+  }
+  a[6] = ((a[6] ?? 0) & 15) | 112;
+  a[8] = ((a[8] ?? 0) & 63) | 128;
+  return [...a].map((b, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + b.toString(16).padStart(2, "0")).join("");
+}
+
+async function start() {
+  const demo = await session();
+  let first: string | undefined = demo.token;
+  // Danh mục cố định chỉ ở bài chạy thử cục bộ. Ứng dụng thật dùng loadAppConfig.
+  const shell = new AppShell(
+    {
+      version: 1,
+      expiresAtMs: Date.now() + 86_400_000,
+      gatewayUrls: demo.urls,
+      games: [
+        { id: "manual", name: "Ván chung" },
+        { id: "test-counter", name: "Bộ đếm" },
+      ],
+    },
+    {
+      environment: `local-lobby-${new URL(demo.urls[0] as string).port}`,
+      storage: localStorage,
+      platform: "web",
+      clientVersion: "demo-1",
+      getToken: async () => {
+        const token = first;
+        first = undefined;
+        return token ?? (await session()).token;
+      },
+    },
+  );
+  const roomName = (state: boolean) => (state ? tr("Bộ đếm", "Counter") : tr("Ván chung", "Shared round"));
+  const actions = new Set<bigint>();
+  function panel(handle: OpenRoom) {
+    const { id, client } = handle;
+    const view = node("article");
+    view.dataset.room = String(id);
+    const top = node("div", "", "row");
+    const title = node("h3");
+    const leave = button("", () => handle.leave(), "quiet");
+    top.append(title, leave);
+    const action = node("div", "", "action");
+    const outcome = node("p");
+    const submit = button("", async () => {
+      if (actions.has(id)) return;
+      actions.add(id);
+      leave.disabled = true;
+      try {
+        const key = actionId(shell.serverNow());
+        if (client instanceof RoundRoom) {
+          const current = await client.state();
+          if (!current.betsOpen) throw new Error("Ván đã đóng");
+          await client.bet(key, BigInt(current.round), 0, BigInt(10), Currency.VIN);
+          message("Đã giữ 10 VIN cho ván này.", "10 VIN held for this round.");
+        } else if (client instanceof StateRoom) {
+          const snap = await client.state();
+          await client.command(key, BigInt(snap.version), 1, Uint8Array.of(1));
+        } else {
+          await client.spin(key, BigInt(10), Currency.VIN);
+        }
+        await update();
+      } finally {
+        actions.delete(id);
+        leave.disabled = false;
+      }
+    });
+    async function update() {
+      if (client instanceof StateRoom) {
+        const { state } = await client.state();
+        outcome.textContent = String(new DataView(state.buffer, state.byteOffset, state.byteLength).getBigInt64(0));
+      } else if (client instanceof RoundRoom) {
+        const state = await client.state();
+        outcome.textContent = `#${state.round}`;
+      }
+    }
+    action.append(outcome, submit);
+    const messages = node("div", "", "messages");
+    messages.setAttribute("aria-live", "polite");
+    const form = node("form", "", "chat");
+    const input = node("input");
+    input.required = true;
+    input.maxLength = 240;
+    const send = node("button");
+    form.append(input, send);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (send.disabled || !input.value.trim()) return;
+      const value = input.value;
+      send.disabled = true;
+      try {
+        await handle.chat(value);
+        if (input.value === value) input.value = "";
+      } catch (e) {
+        problem(e);
+      } finally {
+        send.disabled = false;
+      }
+    };
+    view.append(top, action, messages, form);
+    el("open").append(view);
+    const labels = effect(() => {
+      title.textContent = `${roomName(client instanceof StateRoom)} · ${id}`;
+      leave.textContent = tr("Rời phòng", "Leave");
+      send.textContent = tr("Gửi", "Send");
+      input.placeholder = tr("Nhắn trong phòng", "Room message");
+      input.setAttribute("aria-label", input.placeholder);
+      submit.textContent = client instanceof StateRoom ? tr("Tăng 1", "Add 1") : tr("Chơi 10 VIN", "Play 10 VIN");
+    });
+    const chat = effect(() => {
+      messages.replaceChildren(...handle.messages.get().map((m) => node("p", `#${m.userId} · ${m.text}`)));
+      messages.scrollTop = messages.scrollHeight;
+    });
+    void update().catch(problem);
+    return () => {
+      labels();
+      chat();
+      view.remove();
+    };
+  }
+  const active = new Map<bigint, () => void>();
+  const cleanup = [
+    effect(() => {
+      document.documentElement.lang = locale.get();
+      el("lang").textContent = tr("EN", "VI");
+      el("mode").textContent = tr("MÔI TRƯỜNG THỬ", "TEST ENVIRONMENT");
+      el("title").textContent = tr("Sảnh trò chơi", "Game lobby");
+      el("rooms-title").textContent = tr("Danh sách phòng", "Rooms");
+      el("reload").textContent = tr("Làm mới", "Refresh");
+      el("greeting").textContent = shell.session.online.get()
+        ? tr("ĐÃ KẾT NỐI", "CONNECTED")
+        : tr("ĐANG ĐỒNG BỘ", "SYNCING");
+      el("player").textContent = tr("Người chơi ", "Player ") + (shell.session.userId.get() ?? "…");
+      el("wallets").replaceChildren(
+        ...[Currency.VIN, Currency.XU].map((currency) => {
+          const value = walletText(shell.balances.balance(currency).get(), locale.get());
+          const card = node("article");
+          card.id = Currency[currency];
+          card.append(
+            node("small", `${Currency[currency]} · ${tr("KHẢ DỤNG", "AVAILABLE")}`),
+            node("strong", value.available),
+            node(
+              "p",
+              tr("Đang giữ  ", "Held  ") + value.held + (value.stale ? tr(" · Đang đồng bộ", " · Syncing") : ""),
+            ),
+          );
+          return card;
+        }),
+      );
+    }),
+    effect(() => {
+      const listing = shell.directory.get();
+      const joined = shell.rooms.get();
+      for (const [id, remove] of active) {
+        if (!joined.some((r) => r.id === id)) {
+          remove();
+          active.delete(id);
+        }
+      }
+      for (const handle of joined) if (!active.has(handle.id)) active.set(handle.id, panel(handle));
+      el("online").textContent = listing?.onlinePlayers
+        ? listing.onlinePlayers + tr(" người trực tuyến", " online")
+        : tr("Đang cập nhật…", "Updating…");
+      el("catalog").replaceChildren(
+        ...(listing?.rooms ?? []).map((room) => {
+          const row = node("div", "", "room");
+          const info = node("div");
+          const id = BigInt(room.roomId);
+          const count = active.has(id) && !room.onlinePlayers ? "…" : room.onlinePlayers;
+          const text = `${statusText(room.availability, locale.get())}  ·  ${count}${tr(" người", count === 1 ? " player" : " players")}`;
+          info.append(node("h3", `${roomName(room.archetype === "state")} · ${id}`), node("p", text));
+          if (room.notice) info.append(node("p", room.notice));
+          const inside = active.has(id);
+          const enter = button(inside ? tr("Đã vào", "Joined") : tr("Vào phòng", "Join"), async () => {
+            await shell.enter(id);
+            await shell.refresh();
+          });
+          enter.disabled = inside || ![RoomAvailability.ONLINE, RoomAvailability.LIMITED].includes(room.availability);
+          row.append(info, enter);
+          return row;
+        }),
+      );
+    }),
+  ];
+  el("lang").onclick = () => locale.set(locale.get() === "vi" ? "en" : "vi");
+  el("reload").onclick = () => void shell.reconcile().catch(problem);
+  const updateClock = () => {
+    el("time").textContent = new Date(shell.serverNow()).toLocaleTimeString(locale.get() === "vi" ? "vi-VN" : "en-GB");
+  };
+  updateClock();
+  const clock = setInterval(updateClock, 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void shell.onForeground().catch(problem);
+  });
+  window.addEventListener(
+    "pagehide",
+    () => {
+      clearInterval(clock);
+      for (const off of cleanup) off();
+      for (const off of active.values()) off();
+      shell.close();
+    },
+    { once: true },
+  );
+  await shell.start();
+  message("Tiền thử được đặt lại khi dừng máy chủ mẫu.", "Demo funds reset when the server stops.");
+}
+void start().catch(problem);
