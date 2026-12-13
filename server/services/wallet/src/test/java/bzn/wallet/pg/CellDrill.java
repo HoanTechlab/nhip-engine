@@ -228,7 +228,8 @@ public final class CellDrill {
             } catch (TimeoutException e) {
                 res = WalletResult.of(WalletStatus.OUTCOME_UNKNOWN);
             }
-            if (res.status() != WalletStatus.OUTCOME_UNKNOWN && res.status() != WalletStatus.NOT_OWNER) {
+            if (res.status() != WalletStatus.OUTCOME_UNKNOWN && res.status() != WalletStatus.NOT_OWNER
+                    && res.status() != WalletStatus.OVERLOADED) {
                 latency.accept(Math.max(1, (System.nanoTime() - t0) / 1_000));
                 return res;
             }

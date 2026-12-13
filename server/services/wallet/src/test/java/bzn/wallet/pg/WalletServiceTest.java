@@ -77,6 +77,43 @@ class WalletServiceTest {
     }
 
     @Test
+    void admissionReservesCompletionCapacityWithoutReordering() throws Exception {
+        long user = newPlayer(1000);
+        int partition = AccountIds.partition(user);
+        svc.close();
+        svc = service("bound", 1, partition).queueLimits(3, 1).start();
+        UUID a = IDS.next();
+        UUID b = IDS.next();
+        var rejected = hold(IDS.next(), user, 100);
+        try (Connection locker = db.connect(); var lock = locker.prepareStatement(
+                "SELECT owner_epoch FROM partition_head WHERE partition_id = ? FOR UPDATE")) {
+            locker.setAutoCommit(false);
+            lock.setInt(1, partition);
+            lock.executeQuery().close();
+            var first = svc.submit(hold(a, user, 200));
+            waitUntil(() -> svc.queueDepth(0) == 0, 5_000);
+            var second = svc.submit(hold(b, user, 300));
+            var third = svc.submit(hold(IDS.next(), user, 400));
+            assertThat(await(svc.submit(rejected)).status()).isEqualTo(WalletStatus.OVERLOADED);
+            var cancel = svc.submit(new WalletRequest.Cancel(b, user));
+            var settle = new WalletRequest.Settle(a, user, 100);
+            assertThat(await(svc.submit(settle)).status()).isEqualTo(WalletStatus.OVERLOADED);
+            assertThat(svc.queueDepth(0)).isEqualTo(3);
+            locker.rollback();
+            assertResult(await(first), WalletStatus.OK, TxState.PENDING);
+            assertResult(await(second), WalletStatus.OK, TxState.PENDING);
+            assertResult(await(third), WalletStatus.OK, TxState.PENDING);
+            assertResult(await(cancel), WalletStatus.OK, TxState.VOIDED);
+            assertThat(db.state(rejected.txId())).isNull();
+            assertResult(await(svc.submit(settle)), WalletStatus.OK, TxState.POSTED);
+            assertResult(await(svc.submit(rejected)), WalletStatus.OK, TxState.PENDING);
+            assertBalance(user, 400, 500);
+            assertThat(svc.metrics().overloaded()).isEqualTo(2);
+            assertThat(svc.metrics().finished()).isEqualTo(svc.metrics().submitted());
+        }
+    }
+
+    @Test
     void measuredRetryKeepsOneEffectAndCountsBothAttempts() throws Exception {
         long user = newPlayer(1000);
         svc.close();

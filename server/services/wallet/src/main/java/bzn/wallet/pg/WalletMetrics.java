@@ -7,6 +7,12 @@ import java.util.concurrent.atomic.LongAdder;
 public final class WalletMetrics {
 
     private final WalletStages stages = new WalletStages();
+    final LongAdder overloaded = new LongAdder();
+
+    public long overloaded() {
+        return overloaded.sum();
+    }
+
     final LongAdder submitted = new LongAdder();
     final LongAdder finished = new LongAdder();
 
@@ -151,7 +157,7 @@ public final class WalletMetrics {
     @Override
     public String toString() {
         long b = batches();
-        return "submitted=" + submitted() + " finished=" + finished() + " " + String.format("batches=%d ops=%d avgBatch=%s fallbacks=%d notOwner=%d expired=%d applierRuns=%d "
+        return "overloaded=" + overloaded() + " submitted=" + submitted() + " finished=" + finished() + " " + String.format("batches=%d ops=%d avgBatch=%s fallbacks=%d notOwner=%d expired=%d applierRuns=%d "
                         + "entriesApplied=%d applierMs=%d outboxPublished=%d batchSizes[1,2-3,4-7,8-15,16-31,32-63,64+]=%s"
                         + " batchMs[0,1,2-3,4-7,8-15,16-31,32-63,64-127,128-255,256+]=%s commitMs=%s"
                         + " expiryProbes=%d expiryLockBatches=%d checkViolations=%d constraintViolations=%d uniqueViolations=%d"

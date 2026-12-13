@@ -113,7 +113,7 @@ public record RoundWallet(WalletCommands wallet, long gameId, ToLongFunction<Bet
                 }
                 yield result.state() == expectedState ? SettlementOutcome.FINISHED : SettlementOutcome.REJECTED;
             }
-            case OUTCOME_UNKNOWN, NOT_OWNER -> SettlementOutcome.UNKNOWN;
+            case OUTCOME_UNKNOWN, NOT_OWNER, OVERLOADED -> SettlementOutcome.UNKNOWN;
             default -> SettlementOutcome.REJECTED;
         };
     }

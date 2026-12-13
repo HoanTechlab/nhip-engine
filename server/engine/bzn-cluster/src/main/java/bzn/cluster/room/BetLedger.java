@@ -222,9 +222,18 @@ public final class BetLedger {
         return Collections.unmodifiableCollection(byTransfer.values());
     }
 
+    int pendingMoney() {
+        return pending.size() + spinning.size() + unsettled.size();
+    }
+
+    int roundSize() {
+        return roundBets.size();
+    }
+
     List<Bet> currentRoundHeldToSettle() {
         return roundBets.stream().map(byTransfer::get)
-                .filter(b -> b.status() == Status.HELD && !settlements.containsKey(b.intent().transferId())).toList();
+                .filter(b -> b.status() == Status.HELD && !settlements.containsKey(b.intent().transferId()))
+                .limit(RoomHost.MAX_PENDING).toList();
     }
 
     /** Vé chưa có kết quả cuối (INTENT hoặc EXCLUDING), theo thứ tự ghi. */

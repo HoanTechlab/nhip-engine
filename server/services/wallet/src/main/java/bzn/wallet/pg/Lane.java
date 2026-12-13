@@ -46,7 +46,19 @@ final class Lane implements Runnable {
     private final PgWalletService service;
     private final int index;
     private final int[] partitions;
-    final BlockingQueue<Op> queue = new LinkedBlockingQueue<>();
+    final BlockingQueue<Op> queue;
+    private final int reserved;
+
+    /** Chỉ tuần tự hoá bên đưa vào. Bên lấy ra chỉ có thể tăng chỗ trống giữa lúc kiểm và offer. */
+    synchronized boolean offer(Op op) {
+        boolean completion = switch (op.request()) {
+            case WalletRequest.Settle s -> true;
+            case WalletRequest.Cancel c -> true;
+            case WalletRequest.Credit c -> true;
+            default -> false;
+        };
+        return (completion || queue.remainingCapacity() > reserved) && queue.offer(op);
+    }
     private volatile boolean running = true;
     private Connection conn;
     private final Map<String, PreparedStatement> statements = new HashMap<>();
@@ -57,7 +69,9 @@ final class Lane implements Runnable {
     private long warnedAt;
     private long warningsSuppressed;
 
-    Lane(PgWalletService service, int index, int[] partitions) {
+    Lane(PgWalletService service, int index, int[] partitions, int capacity, int reserved) {
+        this.queue = new LinkedBlockingQueue<>(capacity);
+        this.reserved = reserved;
         this.service = service;
         this.index = index;
         this.partitions = partitions;

@@ -98,7 +98,8 @@ class WalletLoadTest {
         while (true) {
             PgWalletService target = current;
             WalletResult res = target.submitScheduled(r, t0).get(60, TimeUnit.SECONDS);
-            if (res.status() != WalletStatus.OUTCOME_UNKNOWN && res.status() != WalletStatus.NOT_OWNER) {
+            if (res.status() != WalletStatus.OUTCOME_UNKNOWN && res.status() != WalletStatus.NOT_OWNER
+                    && res.status() != WalletStatus.OVERLOADED) {
                 long now = System.nanoTime();
                 long rel = (now / 1_000_000) - startMs;
                 s.add(rel, (now - t0) / 1_000);

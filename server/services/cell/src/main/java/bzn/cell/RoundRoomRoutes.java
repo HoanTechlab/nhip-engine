@@ -31,6 +31,7 @@ import io.nats.client.Dispatcher;
 import io.nats.client.Message;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /** Định tuyến lệnh vào hộp thư của phòng sau khi PostgreSQL xác nhận chủ và thế hệ. */
@@ -52,6 +53,8 @@ public final class RoundRoomRoutes implements AutoCloseable {
     private final long roomId;
     private final Map<String, RuntimeNode> nodes;
     private final Dispatcher dispatcher;
+    // Một suất bao gồm cả tra chủ và chờ trong hộp thư. Phản hồi ví và phục hồi không tranh suất này.
+    private final Semaphore admission = new Semaphore(256);
 
     public RoundRoomRoutes(Connection nats, JournalStore journal, long roomId, Map<String, RuntimeNode> nodes) {
         this(nats, journal, roomId, nodes, Subjects.roomIn(roomId));
@@ -160,24 +163,44 @@ public final class RoundRoomRoutes implements AutoCloseable {
             error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);
             return;
         }
-        owner.route(roomId).orTimeout(2, TimeUnit.SECONDS).whenComplete((handle, failure) -> {
-            if (failure != null) {
-                error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
-            } else if (handle.isEmpty()) {
-                error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);
-            } else {
-                handle.get().submit(host -> {
-                    if (host.phase() == RoomHost.Phase.SERVING && host.epoch() == head.ownerEpoch()) {
-                        action.accept(host);
-                    } else if (host.phase() == RoomHost.Phase.FAULTED) {
-                        // Phòng bị cô lập vẫn ở node này: báo chưa phục vụ được để client giữ lệnh, không đổi tuyến mãi.
-                        error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
-                    } else {
-                        error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);
-                    }
-                });
-            }
-        });
+        if (!admission.tryAcquire()) {
+            error(inbox, ErrorCode.ERROR_CODE_RATE_LIMITED);
+            return;
+        }
+        try {
+            owner.route(roomId).orTimeout(2, TimeUnit.SECONDS).whenComplete((handle, failure) -> {
+                if (failure != null || handle.isEmpty()) {
+                    admission.release();
+                    error(inbox, failure == null ? ErrorCode.ERROR_CODE_ROOM_MOVED : ErrorCode.ERROR_CODE_UNAVAILABLE);
+                    return;
+                }
+                try {
+                    handle.get().submit(host -> {
+                        try {
+                            dispatch(host, head, inbox, action);
+                        } finally {
+                            admission.release();
+                        }
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException e) {
+                    admission.release();
+                    error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
+                }
+            });
+        } catch (RuntimeException e) {
+            admission.release();
+            throw e;
+        }
+    }
+
+    private void dispatch(RoomHost host, RoomHead head, String inbox, java.util.function.Consumer<RoomHost> action) {
+        if (host.phase() == RoomHost.Phase.SERVING && host.epoch() == head.ownerEpoch()) {
+            action.accept(host);
+        } else if (host.phase() == RoomHost.Phase.FAULTED) {
+            error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
+        } else {
+            error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);
+        }
     }
 
     /** Chỉ đọc: view hoặc outcome của luật lỗi thì trả "chưa phục vụ được", không cô lập phòng đang chạy đúng. */
@@ -265,7 +288,8 @@ public final class RoundRoomRoutes implements AutoCloseable {
     }
 
     private void error(String inbox, ErrorCode code) {
-        respond(inbox, Envelope.newBuilder().setError(Error.newBuilder().setCode(code)).build());
+        respond(inbox, Envelope.newBuilder().setError(Error.newBuilder().setCode(code)
+                .setRetryAfterMs(code == ErrorCode.ERROR_CODE_RATE_LIMITED ? 250 : 0)).build());
     }
 
     /** Trả lời mất thì client gửi lại cùng mã; lỗi gửi không được làm hỏng việc của phòng đang chạy trên hộp thư. */
