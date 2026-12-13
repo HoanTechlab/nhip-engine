@@ -1,0 +1,109 @@
+package bzn.cell;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import bzn.core.time.Clock;
+import bzn.gateway.bus.NatsHeaders;
+import bzn.gateway.bus.Subjects;
+import bzn.journal.JournalSchema;
+import bzn.protocol.client.v1alpha1.Envelope;
+import bzn.protocol.client.v1alpha1.LobbyListRequest;
+import bzn.protocol.client.v1alpha1.LobbyListResponse;
+import bzn.protocol.client.v1alpha1.RoomAvailability;
+import bzn.protocol.client.v1alpha1.RoomChatRequest;
+import bzn.protocol.client.v1alpha1.SystemOp;
+import bzn.protocol.common.v1alpha1.ErrorCode;
+import bzn.testkit.containers.BznContainers;
+import io.nats.client.Connection;
+import io.nats.client.Nats;
+import io.nats.client.impl.Headers;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.postgresql.ds.PGSimpleDataSource;
+
+class LobbyRoutesTest {
+    @Test
+    @SuppressWarnings("try")
+    void pagesWithoutDuplicatesDistinguishesOwnersAndGuardsChat() throws Exception {
+        try (var pg = BznContainers.postgres(); var broker = BznContainers.nats()) {
+            pg.start();
+            broker.start();
+            var ds = new PGSimpleDataSource();
+            ds.setURL(pg.getJdbcUrl());
+            ds.setUser(pg.getUsername());
+            ds.setPassword(pg.getPassword());
+            JournalSchema.migrate(ds);
+            var nats = Nats.connect(BznContainers.natsUrl(broker));
+            try (var c = ds.getConnection(); var sql = c.createStatement();
+                 var lobby = new LobbyRoutes(nats, ds, Clock.system())) {
+                nats.flush(Duration.ofSeconds(3));
+                sql.execute("""
+                        INSERT INTO node_lease(node_id, cell, expires_at)
+                        VALUES ('live', 'a', clock_timestamp()+interval '1 hour'),
+                               ('gone', 'b', clock_timestamp()-interval '1 hour');
+                        INSERT INTO room_head(room_id,owner_node,owner_epoch)
+                        SELECT id, CASE WHEN id=2 THEN 'gone' ELSE 'live' END, 2 FROM generate_series(1,52) id;
+                        INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms,accepting,notice)
+                        SELECT room_id,'test',1,CASE WHEN room_id=5 THEN 'state' ELSE 'round' END,1,1000,
+                               room_id<>3,CASE WHEN room_id=3 THEN 'Bảo trì' ELSE '' END FROM room_head;
+                        INSERT INTO room_fault(room_id,owner_epoch,node_id,stage,detail)
+                        VALUES (1,1,'live','draw','old'),(4,2,'live','draw','private');
+                        """);
+                var page = list(nats, 0);
+                assertThat(page.getRoomsCount()).isEqualTo(50);
+                for (int i = 0; i < 50; i++) {
+                    assertThat(page.getRooms(i).getRoomId()).isEqualTo(i + 1L);
+                }
+                assertThat(page.getRooms(0).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_ONLINE);
+                assertThat(page.getRooms(1).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_OFFLINE);
+                assertThat(page.getRooms(2).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_MAINTENANCE);
+                assertThat(page.getRooms(2).getNotice()).isEqualTo("Bảo trì");
+                assertThat(page.getRooms(3).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_FAULTED);
+                assertThat(page.toString()).doesNotContain("private");
+                assertThat(page.getNextAfterRoomId()).isEqualTo(50);
+                var end = list(nats, page.getNextAfterRoomId());
+                assertThat(end.getRoomsList()).extracting(r -> r.getRoomId()).containsExactly(51L, 52L);
+                assertThat(end.getNextAfterRoomId()).isZero();
+                assertThat(list(nats, 52).getRoomsList()).isEmpty();
+
+                var headers = new Headers().add(NatsHeaders.USER, "15");
+                var chat = Envelope.newBuilder().setRoom(3).setOp(SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE)
+                        .setBody(RoomChatRequest.newBuilder().setText("xin chào").build().toByteString()).build();
+                assertThat(request(nats, headers, chat).getError().getCode())
+                        .isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                headers.add(NatsHeaders.JOINED_ROOM, "3");
+                assertThat(request(nats, headers, chat).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_UNAVAILABLE);
+                sql.execute("UPDATE room_module SET accepting=true,notice='' WHERE room_id=3");
+                assertThat(request(nats, headers, chat).hasError()).isFalse();
+
+                sql.execute("INSERT INTO dr_admission(reduced_bets_per_second) VALUES(1)");
+                var blocked = list(nats, 0);
+                assertThat(blocked.getRooms(0).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_MAINTENANCE);
+                assertThat(blocked.getRooms(4).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_ONLINE);
+                sql.execute("""
+                        UPDATE dr_admission SET approved=true, observed_at=clock_timestamp(),
+                          replayed_at=clock_timestamp()-interval '8 seconds',
+                          replayed_timeline=(SELECT timeline_id FROM pg_control_checkpoint())
+                        """);
+                assertThat(list(nats, 0).getRooms(0).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_LIMITED);
+            } finally {
+                nats.close();
+            }
+        }
+    }
+
+    private static LobbyListResponse list(Connection nats, long after) throws Exception {
+        var body = LobbyListRequest.newBuilder().setAfterRoomId(after).build();
+        var frame = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE).setBody(body.toByteString()).build();
+        var reply = request(nats, new Headers().add(NatsHeaders.USER, "15"), frame);
+        assertThat(reply.hasError()).isFalse();
+        return LobbyListResponse.parseFrom(reply.getBody());
+    }
+
+    private static Envelope request(Connection nats, Headers headers, Envelope frame) throws Exception {
+        var result = nats.requestWithTimeout(Subjects.LOBBY, headers, frame.toByteArray(), Duration.ofSeconds(3))
+                .get(4, TimeUnit.SECONDS);
+        return Envelope.parseFrom(result.getData());
+    }
+}
