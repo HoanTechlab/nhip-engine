@@ -80,6 +80,22 @@ class ArchitectureRulesTest {
     }
 
     @Test
+    void onlyRoomHostMayWriteRoomEventsOrDispatchMoney() {
+        String port = "bzn.cluster.room.RoomIo";
+        String journaled = "bzn.cluster.room.Journaled";
+        noClasses().that().resideInAPackage("bzn.cluster.room..")
+                .and().doNotHaveFullyQualifiedName("bzn.cluster.room.RoomHost")
+                .should().callMethod(port, "append", "long", "long", "long", "bzn.cluster.room.JournalRecord")
+                .orShould().callMethod(port, "saveSnapshot", "long", "bzn.journal.Snapshot")
+                .orShould().callMethod(port, "hold", journaled)
+                .orShould().callMethod(port, "cancel", journaled)
+                .orShould().callMethod(port, "settle", journaled)
+                .orShould().callMethod(port, "spin", journaled)
+                .because("mọi loại phòng đi qua cùng hàng ghi và chỉ gọi ví sau khi có sự kiện bền")
+                .check(classes);
+    }
+
+    @Test
     void gamesDoNotLock() {
         ArchRule noLocks = noClasses().that().resideInAPackage("bzn.games..")
                 .should().dependOnClassesThat().resideInAPackage("java.util.concurrent.locks..")

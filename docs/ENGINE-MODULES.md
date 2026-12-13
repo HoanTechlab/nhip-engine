@@ -95,6 +95,17 @@ await room.leave();
   Lệnh mới dùng phiên bản cũ vẫn bị từ chối. Khi chưa tra được biên nhận, gửi lại cùng mã.
   Xem [cách nâng và khôi phục](agile/architecture/decisions/0026-room-receipts.md).
 
+## Phục hồi khi đổi chủ phòng
+
+Khi chủ mới đang đối soát với ví, cổng có thể trả `UNAVAILABLE`. Đừng suy ra đã trừ tiền hay
+đã huỷ giao dịch từ mã này. Gửi lại lệnh với cùng mã và cùng nội dung. Với `@bzn/net`,
+`sendAction` giữ lệnh chờ và tự thử lại. Khi khôi phục phiên, mỗi phòng tự thử lại việc vào phòng
+và đọc trạng thái. Những phòng khác vẫn dùng kết nối chung.
+
+Trong bộ xử lý phía máy chủ, chỉ `SERVING` cho phép nhận lệnh mới từ cổng. `RECONCILING` là lúc
+chủ đang xử lý công việc đã có trong nhật ký. Đồng hồ và các phản hồi ví vẫn chạy.
+Xem [vòng đời chủ phòng](agile/architecture/decisions/0027-room-reconciliation.md).
+
 ## Đưa cùng module lên nhiều tiến trình
 
 Dùng cùng bộ JAR và danh sách đầy đủ cho các tiến trình chung journal. Chạy `room-migrate` một lần

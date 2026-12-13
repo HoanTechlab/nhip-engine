@@ -113,7 +113,7 @@ final class ReceiptCodec {
                     || intent.userId() != cmd.userId()) {
                 throw new IllegalStateException("Sai chủ biên nhận lượt chơi");
             }
-            return RoomHost.spinReply(new BetLedger.Spin(intent, row.intentSeq(), 0, BetRoomCodec.readSpinOutcome(in)));
+            return InstantRoom.spinReply(new BetLedger.Spin(intent, row.intentSeq(), 0, BetRoomCodec.readSpinOutcome(in)));
         });
     }
 

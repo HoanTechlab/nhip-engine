@@ -327,10 +327,14 @@ class OwnershipPostgresTest {
 
         TestWallet.Port portB = wallet.port("B");
         portB.failHolds = true; // lệnh hold của B không tới được ví
-        HostRig b = serving("B", room, 1, portB);
+        HostRig b = new HostRig("B", room, store, portB, errors);
+        b.claim(1);
+        b.awaitPhase(Phase.RECONCILING);
+        assertThat(b.call(RoomHost::betsOpen)).isFalse();
         UUID t = b.call(h -> h.ledger().byAction(y.actionId()).orElseThrow().intent().transferId());
         assertThat(b.advance().moved()).isFalse(); // khoá cược: quyết định loại vé chưa giữ được tiền
         await(() -> statuses(b).get(t) == BetLedger.Status.EXCLUDED, "B journals BET_EXCLUDED");
+        b.awaitPhase(Phase.SERVING);
         assertThat(wallet.state(t)).isEqualTo(FakeWalletBook.State.CANCELLED);
 
         portA.openGate(); // lệnh hold cũ của A tới sau bia mộ
