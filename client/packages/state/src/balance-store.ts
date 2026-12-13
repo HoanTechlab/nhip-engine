@@ -27,15 +27,16 @@ export function compareVersion(aEpoch: bigint, aVersion: bigint, bEpoch: bigint,
 }
 
 /**
- * Kho số dư, mỗi loại tiền một mục độc lập. Nhận một cập nhật khi và chỉ khi `(epoch, version)` của nó lớn hơn
- * hoặc bằng giá trị đang giữ của CHÍNH loại tiền đó (so sánh từ điển, ADR-0010); version của VIN và XU không bao
- * giờ so với nhau.
+ * Kho số dư của MỘT tài khoản, mỗi loại tiền một mục độc lập. Nhận một cập nhật khi và chỉ khi `(epoch, version)`
+ * của nó lớn hơn hoặc bằng giá trị đang giữ của CHÍNH loại tiền đó (so sánh từ điển, ADR-0010); version của VIN và XU
+ * không bao giờ so với nhau, version của hai tài khoản cũng vậy (xem `useAccount`).
  */
 export class BalanceStore {
   private readonly slots = new Map<number, Signal<BalanceEntry | undefined>>();
   private readonly order = signal<readonly number[]>([]);
   /** Cờ cấp kho: bật khi `markNeedsSync` kể cả lúc chưa có mục nào; tắt khi áp ảnh chụp. */
   private readonly storeFlag = signal(false);
+  private accountId: bigint | undefined;
   /** Mọi mục theo thứ tự loại tiền tăng dần. */
   readonly all: ReadSignal<readonly BalanceEntry[]>;
   /** Có bất kỳ số dư nào có thể đã cũ (hoặc chưa từng đồng bộ sau khi mất kết nối). */
@@ -60,6 +61,31 @@ export class BalanceStore {
       this.slots.set(currency, s);
     }
     return s;
+  }
+
+  /** Tài khoản đang giữ số dư (đặt bởi `useAccount`); `undefined` nếu chưa gắn hoặc đã đăng xuất. */
+  get account(): bigint | undefined {
+    return this.accountId;
+  }
+
+  /**
+   * Gắn kho với tài khoản vừa được gateway xác thực (`undefined`: đã đăng xuất). Số dư của hai tài khoản không so
+   * `(epoch, version)` với nhau được: giữ lại thì ảnh chụp của người sau có thể bị coi là cũ và UI tiếp tục hiện số dư
+   * của người trước. Vì vậy khi đổi tài khoản, hoặc lần gắn đầu tiên mà kho đã có số dư không rõ của ai, mọi mục bị xoá
+   * và kho bật cờ cần đồng bộ cho tới ảnh chụp kế tiếp. Cùng tài khoản thì không làm gì. Trả true nếu đã xoá.
+   */
+  useAccount(userId: Int64Like | undefined): boolean {
+    const id = userId === undefined ? undefined : toBigInt(userId);
+    if (this.accountId === id && (id !== undefined || this.order.peek().length === 0)) return false;
+    const hadAccount = this.accountId !== undefined;
+    this.accountId = id;
+    if (!hadAccount && this.order.peek().length === 0) return false;
+    batch(() => {
+      for (const slot of this.slots.values()) slot.set(undefined);
+      this.order.set([]);
+      this.storeFlag.set(true);
+    });
+    return true;
   }
 
   /** Signal của một loại tiền (undefined nếu chưa có số dư). */

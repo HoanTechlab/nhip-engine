@@ -96,4 +96,31 @@ describe("bindConnection", () => {
     conn.fire("balance", { balance: b(1, 1, 99) });
     expect(balances.current(1)?.amount).toBe(BigInt(80));
   });
+
+  it("authenticated đổi tài khoản: bỏ số dư và phòng của người trước TRƯỚC ảnh chụp của người sau; signedOut bỏ hết", () => {
+    const conn = new FakeConn();
+    const balances = new BalanceStore();
+    const session = new SessionStore();
+    const rooms = new RoomStore<string>((body) => ({ version: BigInt(body[0] ?? 0), event: "e" }));
+    bindConnection(conn as unknown as BindableConnection, { balances, rooms, session });
+
+    conn.fire("authenticated", { userId: BigInt(42), sessionId: "s1" });
+    conn.fire("resynced", {
+      balances: [b(1, 1000, 9)],
+      snapshots: [{ roomId: BigInt(7), version: BigInt(20), state: new Uint8Array() }],
+    });
+    expect(balances.current(1)?.amount).toBe(BigInt(1000));
+
+    conn.fire("authenticated", { userId: BigInt(43), sessionId: "s2" });
+    expect(balances.current(1)).toBeUndefined();
+    expect(rooms.current(7)).toBeUndefined();
+    conn.fire("resynced", { balances: [b(1, 500, 1)], snapshots: [] });
+    expect(balances.current(1)).toMatchObject({ amount: BigInt(500), needsSync: false });
+    expect(session.userId.get()).toBe(BigInt(43));
+
+    conn.fire("signedOut", { userId: BigInt(43) });
+    expect(balances.account).toBeUndefined();
+    expect(balances.current(1)).toBeUndefined();
+    expect(session.userId.get()).toBeUndefined();
+  });
 });

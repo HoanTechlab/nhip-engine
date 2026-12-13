@@ -123,11 +123,16 @@ describe("trên gateway thật", () => {
     await new Promise((r) => setTimeout(r, 2500));
     expect(settled).toEqual([]);
     expect(conn.pendingActionCount).toBe(1);
-    expect(storage.getItem("bzn.pending-actions")).toContain("act-silent");
+    // Kho tách theo môi trường + tài khoản đã xác thực (C0): khoá `bzn.pending.<môi trường>.<userId>`.
+    expect(storage.getItem(`bzn.pending.it-harness.${user}`)).toContain("act-silent");
     conn.stop();
-    // Khởi động lại app: Connection mới cùng storage thấy lại lệnh.
+    // Khởi động lại app: Connection mới cùng storage thấy lại lệnh sau khi xác thực (trước đó chưa biết tài khoản).
     const again = makeClient(h, user, [h.url("A")], {}, { storage });
+    expect(again.conn.pendingActionCount).toBe(0);
+    again.conn.start();
+    await again.conn.whenReady();
     expect(again.conn.pendingActionCount).toBe(1);
+    again.conn.stop();
   });
 
   it("đồng hồ server: độ lệch ước lượng so với Date.now của máy (cùng máy nên xấp xỉ 0)", async () => {

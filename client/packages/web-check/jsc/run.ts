@@ -95,6 +95,7 @@ try {
     getToken: () => h.token(user),
     clientVersion: "jsc-1",
     platform: "bun-jsc",
+    environment: "jsc-check",
     storage: new MemoryStorage(),
     backoffBaseMs: 40,
     backoffCapMs: 400,

@@ -11,6 +11,15 @@ export interface PendingAction {
   readonly createdAt: number;
 }
 
+/**
+ * Chủ của một kho lệnh chờ: môi trường server và tài khoản đã được gateway xác thực (`AuthResponse.user_id`). Lệnh chỉ
+ * được gửi lại trên phiên của đúng chủ này; hai môi trường hoặc hai tài khoản trên cùng máy không bao giờ dùng chung.
+ */
+export interface PendingOwner {
+  readonly environment: string;
+  readonly userId: bigint;
+}
+
 interface StoredAction {
   id: string;
   op: number;
@@ -19,9 +28,23 @@ interface StoredAction {
   at: number;
 }
 
+/** Định dạng 2: ghi rõ chủ để khi nạp chứng minh được dữ liệu thuộc đúng môi trường và tài khoản. */
 interface StoredShape {
-  v: 1;
+  v: 2;
+  env: string;
+  user: string;
   actions: StoredAction[];
+}
+
+/** Khoá mặc định của bản trước (định dạng 1, không ghi chủ, dùng chung mọi tài khoản trên máy). */
+export const LEGACY_PENDING_KEY = "bzn.pending-actions";
+
+/**
+ * Khoá lưu của một chủ: `<tiền tố>.<môi trường>.<userId>`. Môi trường được mã hoá (kể cả dấu chấm) nên phần cuối luôn
+ * là userId thập phân và hai chủ khác nhau không bao giờ trùng khoá.
+ */
+export function pendingActionsKey(prefix: string, owner: PendingOwner): string {
+  return `${prefix}.${encodeURIComponent(owner.environment).replaceAll(".", "%2E")}.${owner.userId.toString()}`;
 }
 
 const HEX = "0123456789abcdef".split("");
@@ -64,36 +87,77 @@ function parseStored(a: unknown): PendingAction {
 }
 
 /**
- * Kho lệnh đang chờ, lưu bền qua `KeyValueStorage` (một khoá, JSON). `add` ghi xuống trước khi trả về: người gọi
- * chỉ được gửi lệnh sau khi `add` thành công. `remove` chỉ gọi khi có trả lời dứt khoát. Thứ tự chèn được giữ để gửi
- * lại theo thứ tự tạo lệnh.
+ * Nối dữ liệu không dùng được vào `<key>.corrupt` (danh sách `{at, reason, raw}`), giữ các lần trước. Trả true nếu đã
+ * ghi được; khi đó người gọi mới được xoá bản gốc.
+ */
+function quarantine(
+  storage: KeyValueStorage,
+  key: string,
+  raw: string,
+  reason: string,
+  onPersistError: (error: unknown) => void,
+): boolean {
+  const corruptKey = `${key}.corrupt`;
+  try {
+    let list: unknown[];
+    try {
+      const old = storage.getItem(corruptKey);
+      const parsed: unknown = old ? JSON.parse(old) : [];
+      list = Array.isArray(parsed) ? parsed : [{ at: 0, raw: old }];
+    } catch {
+      list = [{ at: 0, raw: storage.getItem(corruptKey) }];
+    }
+    // Lần trước đã sao lưu nhưng xoá khoá chính thất bại: không nhân bản dữ liệu sau mỗi lần mở app.
+    const last = list.at(-1) as { raw?: unknown; reason?: unknown } | undefined;
+    if (last?.raw === raw && last.reason === reason) return true;
+    list.push({ at: Date.now(), reason, raw });
+    storage.setItem(corruptKey, JSON.stringify(list));
+    return true;
+  } catch (e) {
+    onPersistError(e);
+    return false;
+  }
+}
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Kho lệnh đang chờ của MỘT chủ (môi trường + tài khoản), lưu bền qua `KeyValueStorage` (một khoá, JSON). `add` ghi
+ * xuống trước khi trả về: người gọi chỉ được gửi lệnh sau khi `add` thành công. `remove` chỉ gọi khi có trả lời dứt
+ * khoát. Thứ tự chèn được giữ để gửi lại theo thứ tự tạo lệnh.
  */
 export class PendingActionStore {
   private readonly actions = new Map<string, PendingAction>();
   /**
-   * Lỗi đọc dữ liệu cũ. Mục hỏng được cách ly từng mục (các lệnh còn đọc được vẫn giữ và gửi lại); phần hỏng được
-   * NỐI THÊM vào khoá `<key>.corrupt` (danh sách `{at, raw}`), không ghi đè lần hỏng trước.
+   * Lỗi đọc dữ liệu cũ. Dữ liệu không chứng minh được thuộc chủ này (định dạng cũ, ghi chủ khác) bị cách ly nguyên
+   * khối; mục hỏng bị cách ly từng mục (các lệnh còn đọc được vẫn giữ và gửi lại). Phần cách ly được NỐI THÊM vào
+   * khoá `<key>.corrupt`, không ghi đè lần trước, rồi mới bỏ khỏi khoá chính để lần mở sau không cách ly lại.
    */
   readonly loadError: unknown;
+  private readonly writable: boolean;
 
   constructor(
     private readonly storage: KeyValueStorage,
     private readonly key: string,
-    /** Ghi xuống kho lỗi ở chỗ không ném được cho người gọi (xoá lệnh đã xong, cách ly dữ liệu hỏng). */
+    readonly owner: PendingOwner,
+    /** Ghi xuống kho lỗi ở chỗ không ném được cho người gọi (xoá lệnh đã xong, cách ly dữ liệu). */
     private readonly onPersistError: (error: unknown) => void = () => {},
   ) {
     let loadError: unknown;
+    let moved = false;
+    let movedAll = true;
     try {
       const raw = storage.getItem(key);
       if (raw) {
         let entries: unknown[] | undefined;
         try {
-          const parsed = JSON.parse(raw) as StoredShape;
-          if (parsed?.v !== 1 || !Array.isArray(parsed.actions)) throw new Error("định dạng không hỗ trợ");
-          entries = parsed.actions;
+          entries = this.entriesOf(JSON.parse(raw));
         } catch (e) {
           loadError = e;
-          this.quarantine(raw);
+          moved = true;
+          movedAll = quarantine(storage, key, raw, messageOf(e), onPersistError) && movedAll;
         }
         const bad: unknown[] = [];
         for (const a of entries ?? []) {
@@ -105,31 +169,65 @@ export class PendingActionStore {
             bad.push(a);
           }
         }
-        if (bad.length > 0) this.quarantine(JSON.stringify(bad));
+        if (bad.length > 0) {
+          moved = true;
+          movedAll = quarantine(storage, key, JSON.stringify(bad), "mục hỏng", onPersistError) && movedAll;
+        }
       }
     } catch (e) {
       loadError ??= e;
+      movedAll = false;
     }
     this.loadError = loadError;
+    // Đọc hoặc cách ly thất bại: cả lần thêm/xoá sau đó cũng không được ghi đè dữ liệu chưa sao lưu.
+    this.writable = movedAll;
+    // Chỉ viết lại khoá chính khi phần cách ly đã nằm an toàn ở `.corrupt`; ghi lỗi thì giữ nguyên để không mất gì.
+    if (moved && movedAll) {
+      try {
+        this.persist();
+      } catch (e) {
+        onPersistError(e);
+      }
+    }
   }
 
-  /** Nối dữ liệu hỏng vào `<key>.corrupt`, giữ các lần trước. */
-  private quarantine(raw: string): void {
-    const corruptKey = `${this.key}.corrupt`;
+  /**
+   * Cách ly khoá không ghi chủ (định dạng 1 của bản trước, mặc định `bzn.pending-actions`): không chứng minh được thuộc
+   * môi trường và tài khoản nào nên không bao giờ gửi lại. Chuyển nguyên văn sang `<key>.corrupt` rồi xoá khoá cũ.
+   * Trả lỗi mô tả để báo app; `undefined` nếu khoá không có dữ liệu.
+   */
+  static quarantineUnowned(
+    storage: KeyValueStorage,
+    key: string = LEGACY_PENDING_KEY,
+    onPersistError: (error: unknown) => void = () => {},
+  ): unknown {
+    let raw: string | null;
     try {
-      let list: unknown[] = [];
-      try {
-        const old = this.storage.getItem(corruptKey);
-        const parsed: unknown = old ? JSON.parse(old) : [];
-        list = Array.isArray(parsed) ? parsed : [{ at: 0, raw: old }];
-      } catch {
-        list = [{ at: 0, raw: this.storage.getItem(corruptKey) }];
-      }
-      list.push({ at: Date.now(), raw });
-      this.storage.setItem(corruptKey, JSON.stringify(list));
+      raw = storage.getItem(key);
     } catch (e) {
-      this.onPersistError(e);
+      return e;
     }
+    if (!raw) return undefined;
+    if (!quarantine(storage, key, raw, "không rõ môi trường và tài khoản", onPersistError)) {
+      return new Error(`không thể cách ly lệnh chờ ở khoá ${key}; giữ nguyên, không gửi lại`);
+    }
+    try {
+      storage.removeItem(key);
+    } catch (e) {
+      onPersistError(e);
+      return new Error(`đã sao lưu nhưng chưa xoá được khoá ${key}; không gửi lại`);
+    }
+    return new Error(`lệnh chờ ở khoá ${key} không ghi môi trường và tài khoản; đã cách ly, không gửi lại`);
+  }
+
+  private entriesOf(parsed: unknown): unknown[] {
+    const shape = parsed as { v?: unknown; env?: unknown; user?: unknown; actions?: unknown } | null;
+    if (shape?.v === 1) throw new Error("lệnh chờ định dạng 1 không ghi môi trường và tài khoản");
+    if (shape?.v !== 2 || !Array.isArray(shape.actions)) throw new Error("định dạng không hỗ trợ");
+    if (shape.env !== this.owner.environment || shape.user !== this.owner.userId.toString()) {
+      throw new Error("lệnh chờ ghi chủ khác môi trường hoặc tài khoản của khoá này");
+    }
+    return shape.actions;
   }
 
   get size(): number {
@@ -185,12 +283,15 @@ export class PendingActionStore {
   }
 
   private persist(): void {
+    if (!this.writable) throw new Error("chưa đọc hoặc cách ly được dữ liệu cũ; cần nạp lại kho");
     if (this.actions.size === 0) {
       this.storage.removeItem(this.key);
       return;
     }
     const shape: StoredShape = {
-      v: 1,
+      v: 2,
+      env: this.owner.environment,
+      user: this.owner.userId.toString(),
       actions: [...this.actions.values()].map((a) => ({
         id: a.actionId,
         op: a.op,

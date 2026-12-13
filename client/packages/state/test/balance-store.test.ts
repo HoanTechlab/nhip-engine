@@ -132,3 +132,43 @@ describe("BalanceStore: needsSync", () => {
     expect(store.current(1)).toMatchObject({ amount: BigInt(90), needsSync: false });
   });
 });
+
+describe("BalanceStore: theo tài khoản", () => {
+  it("đổi tài khoản thì bỏ số dư của người trước; ảnh chụp version nhỏ hơn của người sau vẫn được nhận", () => {
+    const s = new BalanceStore();
+    expect(s.useAccount(BigInt(42))).toBe(false); // lần gắn đầu, kho trống: không có gì để bỏ
+    s.applySnapshot([bal(VIN, 1000, 9), bal(XU, 5, 3)]);
+    expect(s.useAccount(BigInt(42))).toBe(false); // cùng tài khoản: giữ nguyên
+    expect(s.current(VIN)?.amount).toBe(BigInt(1000));
+
+    const all: number[] = [];
+    watch(s.all, (list) => all.push(list.length));
+    expect(s.useAccount(BigInt(43))).toBe(true);
+    expect(s.account).toBe(BigInt(43));
+    expect(s.current(VIN)).toBeUndefined();
+    expect(s.current(XU)).toBeUndefined();
+    expect(s.all.get()).toEqual([]);
+    expect(s.needsSync.get()).toBe(true); // chưa có số dư của người mới
+    expect(all).toEqual([0]);
+
+    s.applySnapshot([bal(VIN, 500, 1)]); // version 1 < 9 của người trước: vẫn nhận
+    expect(s.current(VIN)).toMatchObject({ amount: BigInt(500), version: BigInt(1), needsSync: false });
+    expect(s.needsSync.get()).toBe(false);
+  });
+
+  it("đăng xuất (undefined) bỏ hết; lần gắn đầu mà kho đã có số dư không rõ của ai cũng bỏ", () => {
+    const s = new BalanceStore();
+    s.applySnapshot([bal(VIN, 7, 1)]); // áp trước khi biết tài khoản
+    expect(s.useAccount(BigInt(42))).toBe(true);
+    expect(s.current(VIN)).toBeUndefined();
+    s.applySnapshot([bal(VIN, 8, 2)]);
+    expect(s.useAccount(undefined)).toBe(true);
+    expect(s.account).toBeUndefined();
+    expect(s.current(VIN)).toBeUndefined();
+    expect(s.useAccount(undefined)).toBe(false);
+    // Số dư lớn hơn 2^53 giữ nguyên từng đơn vị qua gắn tài khoản mới.
+    expect(s.useAccount("43")).toBe(false);
+    s.applySnapshot([{ currency: VIN, amount: "9007199254740993", epoch: "1", version: "1" }]);
+    expect(s.current(VIN)?.amount).toBe(BigInt("9007199254740993"));
+  });
+});

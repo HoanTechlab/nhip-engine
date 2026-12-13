@@ -7,13 +7,17 @@ import {
   type KeyValueStorage,
   MemoryStorage,
   PendingActionStore,
+  type PendingOwner,
   PersistError,
+  pendingActionsKey,
 } from "../src/index.js";
 import { betBody, OP_PLACE_BET } from "./support/fake-gateway.js";
 import { makeRig, tick } from "./support/rig.js";
 
 const USER = BigInt(42);
 const ROOM = BigInt(7);
+/** Khoá kho lệnh chờ của user 42 ở môi trường "test" (rig dùng tiền tố mặc định). */
+const KEY = "bzn.pending.test.42";
 const dec = new TextDecoder();
 
 beforeEach(() => {
@@ -148,7 +152,7 @@ describe("lệnh đang chờ (actionId lưu bền)", () => {
     await tick(15_000); // hết giờ, gửi lại, thành công
     await expect(reply).resolves.toBeDefined();
     expect(errors).toContain("pending-actions persist");
-    expect(inner.getItem("bzn.pending-actions")).not.toBeNull(); // còn trong kho: lần sau gửi lại, server dedupe
+    expect(inner.getItem(KEY)).not.toBeNull(); // còn trong kho: lần sau gửi lại, server dedupe
     conn.stop();
   });
 
@@ -263,37 +267,46 @@ describe("lệnh đang chờ (actionId lưu bền)", () => {
 
   it("khởi động lại app: Connection mới cùng storage gửi lại lệnh chưa xong, kết quả ra qua actionSettled", async () => {
     const r = makeRig();
-    r.a.up = false;
-    r.b.up = false; // đang offline khi người chơi bấm
-    const first = r.make();
-    first.start();
+    const first = await ready(r);
+    // Mất mạng khi người chơi bấm: lệnh vào kho của tài khoản đã xác thực, chưa tới server.
+    r.a.abort();
+    r.b.abort();
     await tick(100);
+    expect(first.state).not.toBe("ready");
     const lost = first.sendAction(OP_PLACE_BET, ROOM, betBody("act-1", 100), "act-1");
     const lostAssertion = expect(lost).rejects.toMatchObject({ name: "ClosedError" });
     await tick();
     expect(first.pendingActionCount).toBe(1);
+    expect(bets(r)).toBe(0);
     first.stop(); // app bị tắt
     await lostAssertion;
 
     r.a.restart();
     r.b.restart();
-    r.net.world.set(USER, Currency.VIN, 1000, false);
     const second = r.make(); // app mở lại, cùng storage
-    expect(second.pendingActionCount).toBe(1);
+    // Chưa xác thực thì chưa biết tài khoản: chưa đọc lệnh của ai.
+    expect(second.pendingActionCount).toBe(0);
+    expect(second.pendingOwner).toBeUndefined();
     const settled: ActionSettled[] = [];
     second.on("actionSettled", (e) => settled.push(e));
     second.start();
     await tick(2000);
+    expect(second.pendingOwner).toEqual({ environment: "test", userId: USER });
     expect(settled).toHaveLength(1);
     expect(settled[0]).toMatchObject({ actionId: "act-1", ok: true });
     expect(r.net.world.executions.get("act-1")).toBe(1);
     expect(second.pendingActionCount).toBe(0);
-    expect(r.storage.getItem("bzn.pending-actions")).toBeNull();
+    expect(r.storage.getItem(KEY)).toBeNull();
+    second.stop();
 
     // Lần mở sau nữa: không còn gì để gửi.
     const third = r.make();
+    third.start();
+    await tick(2000);
+    expect(third.state).toBe("ready");
     expect(third.pendingActionCount).toBe(0);
-    second.stop();
+    expect(bets(r)).toBe(1);
+    third.stop();
   });
 
   it("app tắt giữa lúc lệnh đã tới server: mở lại gửi lại, server dedupe (chạy một lần)", async () => {
@@ -315,13 +328,14 @@ describe("lệnh đang chờ (actionId lưu bền)", () => {
 
   it("gửi lại theo thứ tự tạo lệnh sau khi nối lại", async () => {
     const r = makeRig();
-    r.a.up = false;
-    r.b.up = false;
-    const conn = r.make();
-    conn.start();
+    const conn = await ready(r);
+    r.a.abort();
+    r.b.abort();
     await tick(10);
+    expect(conn.state).not.toBe("ready");
     for (const id of ["a1", "a2", "a3"]) conn.sendAction(OP_PLACE_BET, ROOM, betBody(id, 1), id).catch(() => {});
-    r.net.world.set(USER, Currency.VIN, 1000, false);
+    await tick();
+    expect(conn.pendingActionCount).toBe(3);
     r.a.restart();
     r.b.restart();
     await tick(3000);
@@ -335,13 +349,16 @@ describe("lệnh đang chờ (actionId lưu bền)", () => {
 });
 
 describe("PendingActionStore", () => {
+  const OWNER: PendingOwner = { environment: "test", userId: USER };
+
   it("dữ liệu hỏng được giữ lại ở khoá .corrupt, không mất lặng lẽ", () => {
     const storage = new MemoryStorage();
     storage.setItem("k", "{not json");
-    const store = new PendingActionStore(storage, "k");
+    const store = new PendingActionStore(storage, "k", OWNER);
     expect(store.size).toBe(0);
     expect(store.loadError).toBeDefined();
     expect(JSON.parse(storage.getItem("k.corrupt") ?? "[]")[0].raw).toBe("{not json");
+    expect(storage.getItem("k")).toBeNull();
   });
 
   it("một mục hỏng không làm mất các lệnh khác; phần hỏng được nối thêm vào .corrupt", () => {
@@ -351,11 +368,13 @@ describe("PendingActionStore", () => {
     storage.setItem(
       "k",
       JSON.stringify({
-        v: 1,
+        v: 2,
+        env: "test",
+        user: "42",
         actions: [good("a"), { id: "bad", op: 2010, room: "7", body: "zz", at: 2 }, null, good("b")],
       }),
     );
-    const store = new PendingActionStore(storage, "k");
+    const store = new PendingActionStore(storage, "k", OWNER);
     expect(store.list().map((a) => a.actionId)).toEqual(["a", "b"]);
     expect(store.loadError).toBeDefined();
     const corrupt = JSON.parse(storage.getItem("k.corrupt") ?? "[]");
@@ -364,17 +383,116 @@ describe("PendingActionStore", () => {
     expect(JSON.parse(corrupt[1].raw).map((x: { id?: string } | null) => x?.id ?? null)).toEqual(["bad", null]);
   });
 
-  it("khứ hồi qua storage giữ nguyên byte của thân, room 64 bit và thứ tự", () => {
+  it("khứ hồi qua storage giữ nguyên byte của thân, room 64 bit và thứ tự; ghi rõ chủ", () => {
     const storage = new MemoryStorage();
-    const a = new PendingActionStore(storage, "k");
+    const a = new PendingActionStore(storage, "k", OWNER);
     const body = new Uint8Array([0, 1, 255, 128]);
     a.add({ actionId: "x", op: 2010, room: BigInt("18446744073709551615"), body, createdAt: 5 });
     a.add({ actionId: "y", op: 2011, room: BigInt(1), body: new Uint8Array(), createdAt: 6 });
-    const b = new PendingActionStore(storage, "k");
+    expect(JSON.parse(storage.getItem("k") ?? "{}")).toMatchObject({ v: 2, env: "test", user: "42" });
+    const b = new PendingActionStore(storage, "k", OWNER);
     expect(b.list().map((x) => x.actionId)).toEqual(["x", "y"]);
     expect(b.get("x")?.room).toBe(BigInt("18446744073709551615"));
     expect([...(b.get("x")?.body ?? [])]).toEqual([0, 1, 255, 128]);
     expect(b.remove("x")).toBe(true);
     expect(b.remove("x")).toBe(false);
+  });
+
+  it("định dạng 1 (không ghi chủ) bị cách ly nguyên khối, không nạp lệnh nào", () => {
+    const storage = new MemoryStorage();
+    const raw = JSON.stringify({ v: 1, actions: [{ id: "a", op: 2010, room: "7", body: "0aff", at: 1 }] });
+    storage.setItem("k", raw);
+    const store = new PendingActionStore(storage, "k", OWNER);
+    expect(store.size).toBe(0);
+    expect(String(store.loadError)).toContain("định dạng 1");
+    expect(storage.getItem("k")).toBeNull();
+    expect(JSON.parse(storage.getItem("k.corrupt") ?? "[]")[0].raw).toBe(raw);
+  });
+
+  it("dữ liệu ghi chủ khác (môi trường hoặc tài khoản) bị cách ly, không nạp", () => {
+    for (const [env, user] of [
+      ["test", "43"],
+      ["prod", "42"],
+    ] as const) {
+      const storage = new MemoryStorage();
+      const actions = [{ id: "a", op: 2010, room: "7", body: "0aff", at: 1 }];
+      const raw = JSON.stringify({ v: 2, env, user, actions });
+      storage.setItem("k", raw);
+      const store = new PendingActionStore(storage, "k", OWNER);
+      expect(store.size).toBe(0);
+      expect(String(store.loadError)).toContain("chủ khác");
+      expect(storage.getItem("k")).toBeNull();
+      expect(JSON.parse(storage.getItem("k.corrupt") ?? "[]")[0].raw).toBe(raw);
+    }
+  });
+
+  it("không ghi được phần cách ly: giữ nguyên khoá chính để không mất gì, báo lỗi ghi", () => {
+    const backing = new MemoryStorage();
+    const raw = JSON.stringify({ v: 1, actions: [] });
+    backing.setItem("k", raw);
+    const persistErrors: unknown[] = [];
+    const storage: KeyValueStorage = {
+      getItem: (k) => backing.getItem(k),
+      setItem: () => {
+        throw new Error("disk full");
+      },
+      removeItem: (k) => backing.removeItem(k),
+    };
+    const store = new PendingActionStore(storage, "k", OWNER, (e) => persistErrors.push(e));
+    expect(store.size).toBe(0);
+    expect(store.loadError).toBeDefined();
+    expect(persistErrors).toHaveLength(1);
+    expect(backing.getItem("k")).toBe(raw);
+  });
+
+  it("không ghi đè dữ liệu chưa cách ly hoặc nhân bản khi không xoá được khoá cũ", () => {
+    const backing = new MemoryStorage();
+    const raw = JSON.stringify({ v: 1, actions: [] });
+    backing.setItem("k", raw);
+    let full = true;
+    const storage: KeyValueStorage = {
+      getItem: (key) => backing.getItem(key),
+      setItem(key, value) {
+        if (full && key === "k.corrupt") throw new Error("full");
+        backing.setItem(key, value);
+      },
+      removeItem() {
+        throw new Error("read-only");
+      },
+    };
+    const store = new PendingActionStore(storage, "k", OWNER);
+    expect(() => store.add({ actionId: "a", room: ROOM, op: 2010, body: new Uint8Array(), createdAt: 0 })).toThrow(
+      PersistError,
+    );
+    expect(backing.getItem("k")).toBe(raw);
+    expect(String(PendingActionStore.quarantineUnowned(storage, "k"))).toContain("không thể cách ly");
+    full = false;
+    for (let i = 0; i < 2; i++) {
+      expect(String(PendingActionStore.quarantineUnowned(storage, "k"))).toContain("chưa xoá");
+    }
+    expect(JSON.parse(backing.getItem("k.corrupt") ?? "[]")).toHaveLength(1);
+    expect(backing.getItem("k")).toBe(raw);
+  });
+
+  it("mỗi chủ một khoá, kể cả khi tên môi trường chứa dấu chấm hay ký tự lạ", () => {
+    const key = (environment: string, user: number) =>
+      pendingActionsKey("bzn.pending", { environment, userId: BigInt(user) });
+    const keys = new Set([key("prod", 42), key("prod", 43), key("staging", 42), key("a.1", 2), key("a", 12)]);
+    expect(keys.size).toBe(5);
+    expect(key("a.1", 2)).toBe("bzn.pending.a%2E1.2");
+    expect(key("x y/z", 7)).toBe("bzn.pending.x%20y%2Fz.7");
+  });
+
+  it("quarantineUnowned chuyển khoá cũ sang .corrupt rồi xoá; khoá trống thì không báo gì", () => {
+    const storage = new MemoryStorage();
+    expect(PendingActionStore.quarantineUnowned(storage)).toBeUndefined();
+    const raw = JSON.stringify({ v: 1, actions: [{ id: "a", op: 2010, room: "7", body: "0aff", at: 1 }] });
+    storage.setItem("bzn.pending-actions", raw);
+    expect(PendingActionStore.quarantineUnowned(storage)).toBeInstanceOf(Error);
+    expect(storage.getItem("bzn.pending-actions")).toBeNull();
+    expect(JSON.parse(storage.getItem("bzn.pending-actions.corrupt") ?? "[]")[0].raw).toBe(raw);
+    // Gọi lại (lần khởi động sau): không còn gì để cách ly, phần đã cách ly giữ nguyên.
+    expect(PendingActionStore.quarantineUnowned(storage)).toBeUndefined();
+    expect(JSON.parse(storage.getItem("bzn.pending-actions.corrupt") ?? "[]")).toHaveLength(1);
   });
 });

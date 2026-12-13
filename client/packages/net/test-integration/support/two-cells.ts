@@ -149,6 +149,7 @@ export function client(urls: string[], getToken: () => string) {
     getToken: async () => getToken(),
     clientVersion: "multi-cell",
     platform: "node-vitest",
+    environment: "multi-cell-lab",
     backoffBaseMs: 40,
     backoffCapMs: 400,
     requestTimeoutMs: 2500,

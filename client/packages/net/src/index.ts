@@ -11,7 +11,13 @@ export {
 } from "./connection.js";
 export * from "./errors.js";
 export { InstantRoom, RoundRoom, StateRoom } from "./game-client.js";
-export { type PendingAction, PendingActionStore } from "./pending-actions.js";
+export {
+  LEGACY_PENDING_KEY,
+  type PendingAction,
+  PendingActionStore,
+  type PendingOwner,
+  pendingActionsKey,
+} from "./pending-actions.js";
 export {
   type AppConfig,
   AppConfigError,
