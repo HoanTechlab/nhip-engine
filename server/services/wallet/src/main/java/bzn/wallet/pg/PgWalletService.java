@@ -389,7 +389,9 @@ public final class PgWalletService implements WalletService {
                         INSERT INTO account(account_id, kind, owner_ref, currency, partition_id, aggregate, version)
                         SELECT bzn_wallet_account_id(1, ?, currency), 1, ?, currency, ?, false, 1
                         FROM (VALUES (1),(2)) AS types(currency) ORDER BY currency
-                        ON CONFLICT (kind, owner_ref, currency) DO NOTHING
+                        -- Hai tiến trình có thể đụng cả khoá chính và khoá (kind,owner_ref,currency).
+                        -- Kiểm đủ hai định danh trong câu SELECT tiếp theo trước khi commit.
+                        ON CONFLICT DO NOTHING
                         """);
                  var verify = c.prepareStatement("""
                         SELECT count(*) FROM account WHERE kind=1 AND owner_ref=? AND currency IN (1,2)
