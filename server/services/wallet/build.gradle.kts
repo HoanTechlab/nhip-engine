@@ -4,7 +4,7 @@ dependencies {
     implementation(project(":server:engine:bzn-core"))
     api(libs.flyway.core)
     runtimeOnly(libs.flyway.postgresql)
-    runtimeOnly(libs.postgresql)
+    implementation(libs.postgresql) // đọc tên ràng buộc trong báo lỗi để phân loại lỗi 23514 (W0b)
     testImplementation(project(":server:engine:bzn-testkit"))
     testImplementation(libs.postgresql)
     testImplementation(libs.flyway.postgresql)

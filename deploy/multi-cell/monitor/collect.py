@@ -60,7 +60,9 @@ SELECT (SELECT count(*) FROM partition_head h LEFT JOIN wallet_worker w
        greatest(0, extract(epoch FROM statement_timestamp() - holds.created_at)),
        greatest(0, extract(epoch FROM statement_timestamp() - holds.expires_at)),
        (SELECT count(*) FROM pg_stat_replication
-        WHERE state = 'streaming' AND sync_state IN ('sync', 'quorum'))
+        WHERE state = 'streaming' AND sync_state IN ('sync', 'quorum')),
+       extract(epoch FROM bzn_wallet_partitions_covered_until() - statement_timestamp()) / 86400,
+       bzn_wallet_partition_gaps()
 FROM holds CROSS JOIN pending WHERE NOT pg_is_in_recovery();
 """
 
@@ -93,6 +95,7 @@ def ledger_samples():
     names = (
         "bzn_wallet_partitions_unowned", "bzn_outbox_pending", "bzn_outbox_oldest_pending_seconds",
         "bzn_wallet_oldest_hold_seconds", "bzn_wallet_hold_overdue_seconds", "bzn_postgres_sync_streaming",
+        "bzn_wallet_partition_runway_days", "bzn_wallet_partition_gaps",
     )
     return [(name, {}, float(value)) for name, value in zip(names, row.split("|"), strict=True)]
 

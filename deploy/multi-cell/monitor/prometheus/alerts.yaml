@@ -50,6 +50,27 @@ groups:
           severity: critical
         annotations:
           summary: Khoản giữ vẫn tồn tại sau khi hết hạn 24 giây
+      - alert: BznWalletPartitionRunwayLow
+        expr: bzn_wallet_partition_runway_days < 45 and bzn_wallet_partition_runway_days > 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Phân vùng tháng của ví chỉ còn đủ dưới 45 ngày
+      - alert: BznWalletPartitionMissing
+        expr: bzn_wallet_partition_runway_days <= 0
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: Thiếu phân vùng ví của tháng hiện tại, lệnh ghi tiền bị từ chối
+      - alert: BznWalletPartitionGap
+        expr: bzn_wallet_partition_gaps > 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Có tháng phân vùng ví bị hổng, lệnh của tháng đó chờ người vận hành
       - alert: BznPostgresSyncMissing
         expr: bzn_postgres_sync_streaming < 1
         for: 10s

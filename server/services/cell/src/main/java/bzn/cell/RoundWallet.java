@@ -104,9 +104,15 @@ public record RoundWallet(WalletCommands wallet, long gameId, ToLongFunction<Bet
         return wallet.submit(request).orTimeout(5, TimeUnit.SECONDS).join();
     }
 
-    private static SettlementOutcome settlementOutcome(WalletResult result, TxState expectedState) {
+    /** OK hoặc DUPLICATE không kèm trạng thái là kết quả chưa đầy đủ: gửi lại cùng mã, không kết luận bị từ chối. */
+    static SettlementOutcome settlementOutcome(WalletResult result, TxState expectedState) {
         return switch (result.status()) {
-            case OK, DUPLICATE -> result.state() == expectedState ? SettlementOutcome.FINISHED : SettlementOutcome.REJECTED;
+            case OK, DUPLICATE -> {
+                if (result.state() == null) {
+                    yield SettlementOutcome.UNKNOWN;
+                }
+                yield result.state() == expectedState ? SettlementOutcome.FINISHED : SettlementOutcome.REJECTED;
+            }
             case OUTCOME_UNKNOWN, NOT_OWNER -> SettlementOutcome.UNKNOWN;
             default -> SettlementOutcome.REJECTED;
         };

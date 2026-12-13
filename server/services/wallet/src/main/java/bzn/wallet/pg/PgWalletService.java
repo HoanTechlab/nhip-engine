@@ -12,9 +12,13 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -72,6 +76,22 @@ public final class PgWalletService implements WalletService {
         }
     }
 
+    /**
+     * Kết quả một lần bảo trì phân vùng tháng: số bảng vừa tạo, mốc hết phân vùng liên tục, số tháng cũ còn hổng, số
+     * cặp bảng–tháng không gắn được và mô tả lỗi của chúng ({@code null} nếu không có).
+     */
+    public record PartitionStatus(int created, Instant coveredUntil, int gaps, int failed, String problems) {
+    }
+
+    /**
+     * Bảo trì phân vùng (W0a) mỗi giờ; khi lệnh thiếu phân vùng thì chạy sớm nhưng không quá một lần mỗi 10 giây. Lỗi
+     * liên tiếp (thường là thiếu quyền đổi cấu trúc bảng) giãn nhịp gấp đôi mỗi lần, tối đa một giờ.
+     */
+    static final long PARTITION_EVERY_MILLIS = TimeUnit.HOURS.toMillis(1);
+    static final long PARTITION_RETRY_MILLIS = 10_000;
+    /** Báo khi phân vùng đã tạo trước chỉ còn đủ dưới 45 ngày. */
+    static final long PARTITION_RUNWAY_WARN_MILLIS = TimeUnit.DAYS.toMillis(45);
+
     private final DataSource ds;
     private final Config config;
     private final Clock clock;
@@ -87,6 +107,10 @@ public final class PgWalletService implements WalletService {
     private volatile long leaseUntilNanos;
     private volatile UUID oldestOnline = new UUID(0, 0);
     private volatile Fault fault;
+    private final BlockingQueue<Boolean> maintenanceWake = new ArrayBlockingQueue<>(1);
+    private volatile long lastPartitionRun;
+    private volatile long nextPartitionRun;
+    private volatile int partitionFailuresInRow;
 
     public PgWalletService(DataSource ds, Config config, Clock clock, OutboxPublisher publisher) {
         this(ds, config, clock, publisher, false);
@@ -134,6 +158,7 @@ public final class PgWalletService implements WalletService {
     }
 
     private PgWalletService startLanes(int[] parts) throws SQLException {
+        maintainPartitionsQuietly();
         refreshOldestOnline();
         lanes = new Lane[config.lanes()];
         running = true;
@@ -308,6 +333,29 @@ public final class PgWalletService implements WalletService {
         }, threads);
     }
 
+    /**
+     * Mã cũ hơn phân vùng trực tuyến cũ nhất không bao giờ được thực hiện như giao dịch mới (ADR-0009). Cùng thứ tự với
+     * {@link #validate}: mã chuyển khoản trước, rồi {@code actionId} của lượt tức thời. Trả null nếu chưa hết hạn.
+     */
+    static WalletStatus expiredBefore(WalletRequest r, UUID oldest) {
+        if (r.txId().compareTo(oldest) < 0) {
+            return WalletStatus.TX_EXPIRED;
+        }
+        if (r instanceof WalletRequest.Spin s && s.actionId() != null && s.actionId().compareTo(oldest) < 0) {
+            return WalletStatus.ACTION_EXPIRED;
+        }
+        return null;
+    }
+
+    UUID oldestOnline() {
+        return oldestOnline;
+    }
+
+    /** Mốc vừa đọc trong một transaction của làn. */
+    void noteOldestOnline(UUID oldest) {
+        oldestOnline = oldest;
+    }
+
     /** Mốc cũ nhất của phân vùng trực tuyến (sổ chống trùng); mã cũ hơn bị từ chối TX_EXPIRED. */
     void refreshOldestOnline() throws SQLException {
         try (Connection c = ds.getConnection();
@@ -319,11 +367,93 @@ public final class PgWalletService implements WalletService {
         }
     }
 
+    /**
+     * Tạo trước phân vùng tháng cho bốn bảng theo mã (W0a, migration V7), từ tháng trước tới hết tháng hiện tại + 3.
+     * Dùng chung cho dịch vụ và lệnh {@code maintain} chạy bằng tài khoản có quyền đổi cấu trúc bảng.
+     */
+    public static PartitionStatus maintainPartitions(DataSource ds) throws SQLException {
+        try (Connection c = ds.getConnection()) {
+            c.setAutoCommit(true);
+            try (PreparedStatement ps = c.prepareStatement(
+                         "SELECT created, covered_until, gaps, failed, problems FROM bzn_wallet_maintain()");
+                 ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return new PartitionStatus(rs.getInt(1), rs.getObject(2, OffsetDateTime.class).toInstant(), rs.getInt(3),
+                        rs.getInt(4), rs.getString(5));
+            }
+        }
+    }
+
+    /** Bảo trì ngay và cập nhật số đo. Thiếu tháng hiện tại thì cơ sở dữ liệu từ chối mọi lệnh ghi tiền cho tới khi có. */
+    public PartitionStatus maintainPartitions() throws SQLException {
+        lastPartitionRun = clock.millis();
+        PartitionStatus status = maintainPartitions(ds);
+        metrics.partitionsCreated.add(status.created());
+        metrics.partitionsCoveredUntilMillis = status.coveredUntil().toEpochMilli();
+        metrics.partitionGaps = status.gaps();
+        long runway = status.coveredUntil().toEpochMilli() - clock.millis();
+        if (status.created() > 0) {
+            LOG.log(Level.INFO, "Đã tạo {0} phân vùng ví, đủ tới {1}", new Object[] {status.created(), status.coveredUntil()});
+        }
+        if (runway <= 0) {
+            LOG.log(Level.SEVERE, "Thiếu phân vùng ví của tháng hiện tại; lệnh ghi tiền sẽ bị từ chối");
+        } else if (runway < PARTITION_RUNWAY_WARN_MILLIS) {
+            LOG.log(Level.WARNING, "Phân vùng ví chỉ còn đủ tới {0}", status.coveredUntil());
+        }
+        if (status.gaps() > 0) {
+            LOG.log(Level.WARNING, "Còn {0} tháng phân vùng ví bị hổng giữa mốc trực tuyến cũ nhất và tháng trước; "
+                    + "chỉ tạo bù bằng bzn_wallet_ensure_partitions sau khi xác nhận tháng đó chưa chuyển ra kho",
+                    status.gaps());
+        }
+        if (status.failed() > 0) {
+            metrics.partitionMaintenanceFailures.increment();
+            LOG.log(Level.SEVERE, "Không gắn được {0} phân vùng ví: {1}", new Object[] {status.failed(), status.problems()});
+        }
+        return status;
+    }
+
+    private boolean maintainPartitionsQuietly() {
+        boolean ok;
+        try {
+            ok = maintainPartitions().failed() == 0;
+        } catch (SQLException e) {
+            metrics.partitionMaintenanceFailures.increment();
+            LOG.log(Level.SEVERE, "Bảo trì phân vùng ví thất bại", e);
+            ok = false;
+        }
+        partitionFailuresInRow = ok ? 0 : partitionFailuresInRow + 1;
+        nextPartitionRun = lastPartitionRun + (ok ? PARTITION_EVERY_MILLIS : partitionRetryDelay());
+        return ok;
+    }
+
+    /** 10 giây sau lần lỗi đầu, rồi gấp đôi mỗi lần lỗi liên tiếp, tối đa một giờ. */
+    long partitionRetryDelay() {
+        int failures = partitionFailuresInRow;
+        return failures <= 1 ? PARTITION_RETRY_MILLIS
+                : Math.min(PARTITION_EVERY_MILLIS, PARTITION_RETRY_MILLIS << Math.min(failures - 1, 16));
+    }
+
+    /** Một lệnh vừa gặp lỗi 23514: có thể đang thiếu phân vùng. Không chặn làn; vòng bảo trì tự giãn nhịp. */
+    void requestMaintenance() {
+        maintenanceWake.offer(Boolean.TRUE);
+    }
+
     private void maintenanceLoop() {
+        long nextOldest = clock.millis() + 60_000;
         while (running) {
             try {
-                Thread.sleep(60_000);
-                refreshOldestOnline();
+                long wait = Math.max(1, Math.min(nextOldest, nextPartitionRun) - clock.millis());
+                if (maintenanceWake.poll(wait, TimeUnit.MILLISECONDS) != null) {
+                    nextPartitionRun = Math.min(nextPartitionRun, lastPartitionRun + partitionRetryDelay());
+                }
+                long now = clock.millis();
+                if (now >= nextPartitionRun) {
+                    maintainPartitionsQuietly();
+                }
+                if (now >= nextOldest) {
+                    nextOldest = now + 60_000;
+                    refreshOldestOnline();
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;

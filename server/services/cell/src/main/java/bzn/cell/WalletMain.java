@@ -44,8 +44,19 @@ public final class WalletMain {
             WalletSchema.migrate(database("BZN_WALLET_"));
             return;
         }
+        if (args.length == 1 && "maintain".equals(args[0])) {
+            // Cho bản triển khai mà tài khoản của dịch vụ ví không được đổi cấu trúc bảng: chạy định kỳ bằng tài khoản migrate.
+            var status = PgWalletService.maintainPartitions(database("BZN_WALLET_"));
+            System.out.printf("WALLET_PARTITIONS created=%d covered_until=%s gaps=%d failed=%d%n", status.created(),
+                    status.coveredUntil(), status.gaps(), status.failed());
+            if (status.failed() > 0) {
+                System.err.println("WALLET_PARTITIONS_PROBLEMS " + status.problems());
+                System.exit(2);
+            }
+            return;
+        }
         if (args.length != 0) {
-            throw new IllegalArgumentException("Tham số được hỗ trợ là migrate, room và room-migrate");
+            throw new IllegalArgumentException("Tham số được hỗ trợ là migrate, maintain, room và room-migrate");
         }
         String region = required("REGION");
         String partitionConfig = required("PARTITIONS");

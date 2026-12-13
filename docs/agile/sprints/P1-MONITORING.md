@@ -53,5 +53,8 @@ Các ca dùng dữ liệu mô phỏng trong `alerts.test.yaml` kiểm thời đi
 mất gateway, mất bản sao đồng bộ, giới hạn DR, số đo cũ và khoản giữ quá hạn. Phần gửi thông báo
 ra ngoài, log tập trung, truy vết và JFR thuộc triển khai quan sát ở môi trường đích.
 
+Từ W0, bộ lấy số đo đọc thêm số ngày còn phân vùng ví và số tháng hổng. Ba cảnh báo mới báo khi còn dưới
+45 ngày, khi thiếu tháng hiện tại và khi có tháng hổng. Xem [biên bản W0](W0-WALLET-PARTITIONS.md).
+
 [Cấu hình quy tắc Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/),
 [cấp cấu hình Grafana từ file](https://grafana.com/docs/grafana/latest/administration/provisioning/).
