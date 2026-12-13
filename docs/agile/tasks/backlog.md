@@ -2,9 +2,28 @@
 
 ## Phạm vi hiện tại
 
-Sản phẩm bàn giao là engine dùng chung, giao thức và thư viện client. Game cụ thể chỉ là bộ dữ liệu và
-luật để kiểm thử. Giao diện game, sảnh sản phẩm, phát hành từng game và chuyển dữ liệu từ hệ cũ nằm
-ngoài phạm vi này. Giữ kết quả P0 đã tạm chấp nhận. Kế hoạch ban đầu được lưu để đối chiếu.
+Đích là engine 1.0 theo [kế hoạch 1.0](../architecture/ENGINE-1.0-PLAN.md) và
+[ADR-0022](../architecture/decisions/0022-engine-release-boundary.md): thư viện máy chủ, giao thức, dịch vụ
+nền, thư viện client gồm khung ứng dụng, sảnh tham chiếu và công cụ làm trò mới. Game cụ thể chỉ là luật và
+dữ liệu để kiểm thử. Giao diện thương mại, phát hành từng game, bắn cá, cổng thanh toán thật và chuyển dữ liệu
+từ hệ cũ nằm ngoài phạm vi. Giữ kết quả P0 đã tạm chấp nhận. Kế hoạch 2.1 được lưu để đối chiếu.
+
+### Hàng đợi đợt I (chu kỳ 1–2)
+
+Thứ tự gộp khi chỉ có một luồng: W0a → W0b → E1 → C0 → O1 → W2 → E2. Mỗi việc một nhánh từ
+`integration/p0.2`, có ca tái hiện trước khi sửa. Chi tiết và lý do nằm ở mục 3–4 của kế hoạch.
+
+| ID | Phụ trách | Tiêu chí chấp nhận | Trạng thái |
+| --- | --- | --- | --- |
+| W0a | Ví | `T-W0`: tự tạo phân vùng tháng UTC cho bốn bảng ví lúc khởi động và hằng ngày, có khoá bảo trì; qua tháng 2, năm mới, hai tiến trình cùng chạy; báo khi còn dưới 45 ngày. | Chưa bắt đầu |
+| W0b | Ví | `T-W0-ERR`: lỗi thiếu phân vùng, vi phạm ràng buộc khác và trùng khoá thô không thành `TX_EXPIRED`/`DUPLICATE` sai; sửa hạ tầng rồi gửi lại cùng mã, một hiệu lực. | Chưa bắt đầu |
+| E1 | Lõi | `T-FAULT`: luật ném lỗi khi rút kết quả hoặc tính thưởng thì phòng bị cô lập có báo động, không treo âm thầm, không huỷ phần đã chốt, phòng khác vẫn chạy. | Chưa bắt đầu |
+| C0 | Client | `T-ACCOUNT`: kho lệnh chờ tách theo tài khoản đã xác thực; B đăng nhập cùng máy không đọc hay gửi lại lệnh của A; A trở lại nhận đúng kết quả cũ. | Chưa bắt đầu |
+| O1 | Đo lường | `T-MEASURE`: tách thời gian xếp hàng, chờ khoá, xử lý, ghi bền, trả lời; bật đo không chậm quá 5%. | Chưa bắt đầu |
+| W2 | Ví, phòng | `T-BOUND`: giới hạn hàng đợi làn ví và phòng, chừa chỗ cho chốt/huỷ, không đảo thứ tự một tài khoản. | Chưa bắt đầu |
+| E2 | QC | DST thêm chốt đua hết hạn, mất phản hồi sau bù, lượt tức thời, trạng thái không tiền, đổi cổng. | Chưa bắt đầu |
+
+### Engine nạp luật (đã xong)
 
 | ID | Phụ trách | Tiêu chí chấp nhận | Trạng thái |
 | --- | --- | --- | --- |

@@ -26,3 +26,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0019 | Phân công phòng theo ô và phục hồi lớp dữ liệu vùng | Áp dụng trong lab MC-03 và MC-04 | [0019-regional-placement-and-recovery.md](0019-regional-placement-and-recovery.md) |
 | 0020 | Ván chung và lượt tức thời | Áp dụng trong lab P1 | [0020-round-and-instant-games.md](0020-round-and-instant-games.md) |
 | 0021 | Engine nạp luật theo module | Áp dụng cho lõi, thay phần gắn game cụ thể của 0020 | [0021-engine-modules.md](0021-engine-modules.md) |
+| 0022 | Phạm vi và điều kiện phát hành engine 1.0; thiết bị ảo thay thiết bị vật lý trong 0013/0015 | Định hướng triển khai, bổ sung 0021 | [0022-engine-release-boundary.md](0022-engine-release-boundary.md) |
