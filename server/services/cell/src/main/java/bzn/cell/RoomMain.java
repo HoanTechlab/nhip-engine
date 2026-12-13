@@ -2,6 +2,7 @@ package bzn.cell;
 
 import bzn.cluster.node.NodeAgent;
 import bzn.cluster.room.RoomHost;
+import bzn.core.time.Clock;
 import bzn.gateway.bus.RegionalProbe;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
@@ -84,6 +85,7 @@ final class RoomMain {
                     error -> LOG.log(System.Logger.Level.WARNING, "Lỗi runtime phòng", error), region, rooms)) {
                 var routes = new ArrayList<AutoCloseable>();
                 try {
+                    routes.add(new LobbyRoutes(nats, pool, Clock.system()));
                     for (long room : rooms) {
                         routes.add(new RoundRoomRouter(nats, journal, room, region));
                         routes.add(RoundRoomRoutes.forNode(nats, journal, room, runtime));

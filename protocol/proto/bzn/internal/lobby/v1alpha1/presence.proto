@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package bzn.internal.lobby.v1alpha1;
+
+option java_multiple_files = true;
+option java_outer_classname = "PresenceProto";
+option java_package = "bzn.protocol.internal.lobby.v1alpha1";
+
+// Nội bộ. Mỗi lần khởi động gateway có một mã riêng.
+message GatewayPresence {
+  string instance = 1;
+  uint64 generation = 2;
+  uint32 part = 3;
+  bool last = 4;
+  repeated OnlineSession sessions = 5;
+}
+
+message OnlineSession {
+  int64 user_id = 1;
+  repeated uint64 rooms = 2;
+}

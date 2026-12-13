@@ -223,6 +223,15 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             case SystemOp.SYSTEM_OP_AUTH_VALUE -> onAuth(env);
             case SystemOp.SYSTEM_OP_RESUME_VALUE -> onResume(env);
             case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> onRoomJoin(env, t0);
+            case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE -> forward(env, Subjects.LOBBY, true, t0, null);
+            case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE -> {
+                if (!session.rooms().contains(env.getRoom())) {
+                    send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_PERMISSION_DENIED,
+                            "join room first", 0));
+                } else {
+                    forward(env, Subjects.LOBBY, false, t0, null);
+                }
+            }
             case SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE -> onRoomLeave(env, t0);
             case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> forwardToRoom(env, true, t0, null);
             default -> send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
@@ -348,32 +357,20 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "room required", 0));
             return;
         }
-        boolean added = false;
-        if (!session.rooms().contains(room)) {
-            if (session.rooms().size() >= cfg.maxRoomsPerSession()) {
-                send(Frames.error(env.getOp(), env.getRid(), room, ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
-                        "too many rooms", 0));
-                return;
-            }
-            session.rooms().add(room);
-            // Đăng ký trước khi gửi lệnh tham gia: SUB đi trước PUB trên cùng kết nối NATS nên không lỡ sự kiện.
-            gw.router().subscribeRoom(room, session);
-            added = true;
+        var token = new Object();
+        if (!session.beginJoin(room, token, cfg.maxRoomsPerSession())) {
+            send(Frames.error(env.getOp(), env.getRid(), room, ErrorCode.ERROR_CODE_RATE_LIMITED,
+                    "room limit or join pending", 250));
+            return;
         }
-        boolean wasAdded = added;
-        forwardToRoom(env, true, t0, ok -> {
-            if (!ok && wasAdded) {
-                session.rooms().remove(room);
-                gw.router().unsubscribeRoom(room, session);
-            }
-        });
+        // Chỉ đăng ký sau xác nhận. Ảnh chụp sau JOIN lấp khoảng trống trước lúc đăng ký.
+        forwardToRoom(env, true, t0, ok -> session.finishJoin(room, token, ok,
+                () -> gw.router().subscribeRoom(room, session)));
     }
 
     private void onRoomLeave(Envelope env, long t0) {
         long room = env.getRoom();
-        if (room != 0 && session.rooms().remove(room)) {
-            gw.router().unsubscribeRoom(room, session);
-        }
+        session.leave(room, () -> gw.router().unsubscribeRoom(room, session));
         forwardToRoom(env, false, t0, null);
     }
 

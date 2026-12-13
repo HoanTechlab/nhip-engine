@@ -3,6 +3,8 @@ package bzn.gateway.bus;
 /** Subject NATS (ADR-0010). */
 public final class Subjects {
 
+    public static final String LOBBY = "lobby.commands.v1";
+    public static final String PRESENCE = "lobby.presence.v1";
     public static final String WALLET_BALANCES = "wallet.balances";
 
     private Subjects() {

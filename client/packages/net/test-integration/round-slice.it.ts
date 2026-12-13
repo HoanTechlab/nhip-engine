@@ -74,6 +74,7 @@ it("gửi lại đúng vé sau khi phòng đổi chủ và lấy lại số dư 
       () =>
         playerBalances.current(Currency.VIN)?.amount === 900n && lobbyBalances.current(Currency.VIN)?.amount === 900n,
     );
+    expect(lobbyBalances.current(Currency.VIN)?.held).toBe(100n);
     expect(await h.roundLedger()).toMatchObject({
       intents: 1,
       confirmed: 1,
@@ -141,6 +142,7 @@ it("gửi lại đúng vé sau khi phòng đổi chủ và lấy lại số dư 
       errors: 0,
     });
     const refreshed = await player.getBalances();
+    expect(refreshed.find((value) => value.currency === Currency.VIN)?.held).toBe(225n);
     expect(refreshed.find((value) => value.currency === Currency.VIN)?.amount).toBe(775n);
     expect(refreshed.find((value) => value.currency === Currency.XU)?.amount).toBe(80n);
   } finally {

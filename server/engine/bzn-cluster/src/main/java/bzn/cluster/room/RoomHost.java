@@ -847,7 +847,9 @@ public final class RoomHost {
             case Denied d -> {
                 JournalRecord refused = inFlight;
                 inFlight = null;
-                if (refused.kind() == BetRoomCodec.SPIN_INTENT) {
+                if (refused.kind() == StateRoom.CHANGED) {
+                    stateRoom.abandon(CommandStatus.BUSY);
+                } else if (refused.kind() == BetRoomCodec.SPIN_INTENT) {
                     UUID action = BetRoomCodec.readSpin(refused.payload()).actionId();
                     uncommittedSpins.remove(action);
                     var status = d.rateLimited() ? SpinStatus.RATE_LIMITED : SpinStatus.UNAVAILABLE;
