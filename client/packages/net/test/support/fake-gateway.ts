@@ -40,8 +40,8 @@ export function bytesOf<D extends GenMessage<Message>>(schema: D, init: Paramete
   return toBinary(schema, create(schema, init));
 }
 
-/** Thân lệnh đặt cược của game giả: `actionId|số tiền`. */
-export function betBody(actionId: string, amount: number): Uint8Array {
+/** Thân lệnh đặt cược của game giả: `actionId|số tiền` (số nguyên, có thể lớn hơn 2^53). */
+export function betBody(actionId: string, amount: number | bigint): Uint8Array {
   return enc.encode(`${actionId}|${amount}`);
 }
 
@@ -49,7 +49,9 @@ export type Behavior =
   | { kind: "error"; code: ErrorCode; retryAfterMs?: number }
   | { kind: "silent" }
   /** Lệnh đã chạy nhưng gateway hết giờ chờ phòng: OUTCOME_UNKNOWN. */
-  | { kind: "executeThenUnknown" };
+  | { kind: "executeThenUnknown" }
+  /** Lệnh đã chạy (tiền đã đi, sự kiện số dư đã phát) nhưng phản hồi bị mất trên đường về. */
+  | { kind: "executeThenSilent" };
 
 interface Ring {
   seq: number;
@@ -77,8 +79,8 @@ export class FakeWorld {
   readonly executions = new Map<string, number>();
   readonly results = new Map<string, Uint8Array>();
   readonly gateways: FakeGateway[] = [];
-  /** Nhật ký mọi khung lệnh tới phòng (kể cả lệnh trùng), để test đếm số lần gửi. */
-  readonly commandLog: { op: number; body: Uint8Array }[] = [];
+  /** Nhật ký mọi khung lệnh tới phòng (kể cả lệnh trùng), để test đếm số lần gửi; `user` là chủ phiên đã gửi. */
+  readonly commandLog: { op: number; body: Uint8Array; user: bigint }[] = [];
 
   private key(user: bigint, currency: Currency): string {
     return `${user}:${currency}`;
@@ -93,7 +95,7 @@ export class FakeWorld {
   }
 
   /** Đổi số dư, tăng version của CHÍNH loại tiền đó; phát sự kiện nếu `publish`. */
-  set(user: bigint, currency: Currency, amount: number, publish = true): Balance {
+  set(user: bigint, currency: Currency, amount: number | bigint, publish = true): Balance {
     const old = this.balance(user, currency);
     const b = create(BalanceSchema, {
       currency,
@@ -164,6 +166,8 @@ export class FakeGateway {
   /** Số lệnh kế tiếp sẽ bị từ chối RATE_LIMITED. */
   rateLimitNext = 0;
   readonly received: { op: number; rid: bigint; room: bigint }[] = [];
+  /** Phòng bị cô lập trả UNAVAILABLE liên tục cho tới khi được sửa. */
+  readonly unavailableRooms = new Map<bigint, number>();
   resumeAttempts = 0;
   authCount = 0;
   /** Từ chối HELLO với VERSION_UNSUPPORTED (client quá cũ). */
@@ -286,6 +290,10 @@ export class FakeGateway {
       conn.close(1008);
       return;
     }
+    if (this.unavailableRooms.get(room) === op) {
+      this.error(conn, op, rid, room, ErrorCode.UNAVAILABLE);
+      return;
+    }
     if (
       (op === SystemOp.ROOM_JOIN || op === SystemOp.ROOM_SNAPSHOT || op === WalletOp.BALANCES_GET) &&
       this.scripted(conn, op, rid, room)
@@ -386,6 +394,12 @@ export class FakeGateway {
     }
     const userId = BigInt(m[1] as string);
     if (conn.session) {
+      // Như gateway thật (ConnectionHandler.onAuth): AUTH lại chỉ để làm mới JWT, không được đổi user.
+      if (conn.session.userId !== userId) {
+        this.error(conn, env.op, env.rid, BigInt(0), ErrorCode.UNAUTHENTICATED, 0, "user mismatch");
+        conn.close(1008);
+        return;
+      }
       this.reply(conn, env.op, env.rid, BigInt(0), bytesOf(AuthResponseSchema, authResponse(conn.session)));
       return;
     }
@@ -418,7 +432,7 @@ export class FakeGateway {
 
   private onCommand(conn: ServerConn, env: { op: number; rid: bigint; room: bigint; body: Uint8Array }): void {
     const { op, rid, room, body } = env;
-    this.net.world.commandLog.push({ op, body });
+    this.net.world.commandLog.push({ op, body, user: conn.session?.userId ?? BigInt(0) });
     if (this.rateLimitNext > 0) {
       this.rateLimitNext--;
       this.error(conn, op, rid, room, ErrorCode.RATE_LIMITED, 500, "rate limited");
@@ -432,6 +446,7 @@ export class FakeGateway {
       return;
     }
     const result = this.execute(conn, op, body);
+    if (behavior?.kind === "executeThenSilent") return;
     if (behavior?.kind === "executeThenUnknown") {
       this.error(conn, op, rid, room, ErrorCode.OUTCOME_UNKNOWN, 0, "no reply in time; check by actionId");
       return;
@@ -455,13 +470,14 @@ export class FakeGateway {
       world.executions.set(actionId, (world.executions.get(actionId) ?? 0) + 1);
       const user = conn.session?.userId ?? BigInt(0);
       const bal = world.balance(user, Currency.VIN);
-      const amount = Number(amountText);
-      if (!bal || BigInt(bal.amount) < BigInt(amount)) {
+      // Số nguyên chính xác, không qua Number: số dư và tiền cược có thể lớn hơn 2^53.
+      const amount = BigInt(amountText);
+      if (!bal || BigInt(bal.amount) < amount) {
         const out = enc.encode(`REJECT:${actionId}`);
         world.results.set(actionId, out);
         return "reject";
       }
-      world.set(user, Currency.VIN, Number(bal.amount) - amount, true);
+      world.set(user, Currency.VIN, BigInt(bal.amount) - amount, true);
       const out = enc.encode(`OK:${actionId}`);
       world.results.set(actionId, out);
       return out;

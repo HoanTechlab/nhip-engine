@@ -4,8 +4,8 @@ import { Currency, SystemOp, WalletOp } from "@bzn/protocol";
 import { BalanceStore, bindConnection, effect, RoomStore, SessionStore } from "@bzn/state";
 import { Connection } from "../src/index.js";
 
-export function createLobbyClient(urls: string[], getToken: () => Promise<string>) {
-  const conn = new Connection({ urls, getToken, clientVersion: "sample", platform: "web" });
+export function createLobbyClient(urls: string[], getToken: () => Promise<string>, environment: string) {
+  const conn = new Connection({ urls, getToken, clientVersion: "sample", platform: "web", environment });
   const balances = new BalanceStore();
   const session = new SessionStore();
   const rooms = new RoomStore<Uint8Array>((body) => ({ version: BigInt(body[0] ?? 0), event: body }));

@@ -10,6 +10,7 @@ import type { SessionStore } from "./session-store.js";
 export interface BindableConnection {
   on(event: "state", handler: (e: { state: string }) => void): () => void;
   on(event: "authenticated", handler: (e: { userId: Int64Like; sessionId: string }) => void): () => void;
+  on(event: "signedOut", handler: (e: unknown) => void): () => void;
   on(event: "disconnected", handler: (e: unknown) => void): () => void;
   on(event: "resumeFailed", handler: (e: unknown) => void): () => void;
   on(event: "gap", handler: (e: unknown) => void): () => void;
@@ -36,6 +37,8 @@ export interface RoomSink {
   clearNeedsSync(): void;
   /** Bỏ phòng không vào lại được khi đồng bộ lại. */
   remove(roomId: Int64Like): void;
+  /** Đổi tài khoản (hoặc đăng xuất: `undefined`) thì bỏ mọi phòng của người trước. */
+  useAccount(userId: Int64Like | undefined): unknown;
 }
 
 export interface BindOptions {
@@ -54,7 +57,9 @@ export interface BindOptions {
  *   phòng trong `resynced.failedRooms` bị bỏ khỏi kho;
  * - `resumed` (gateway đã phát lại đúng phần lỡ) → `clearNeedsSync`, trừ khi còn một lượt đồng bộ lại đang nợ
  *   (`resyncPending`): khi đó cờ được xoá bởi `resynced`;
- * - trạng thái kết nối và phiên → `SessionStore`.
+ * - trạng thái kết nối và phiên → `SessionStore`;
+ * - `authenticated` → `useAccount` của kho số dư và kho phòng, TRƯỚC mọi số dư/ảnh chụp của phiên mới: đổi tài khoản
+ *   thì dữ liệu của người trước bị bỏ (version của hai tài khoản không so với nhau được); `signedOut` → bỏ hết.
  * Trả hàm gỡ nối.
  */
 export function bindConnection(conn: BindableConnection, opts: BindOptions): () => void {
@@ -65,6 +70,19 @@ export function bindConnection(conn: BindableConnection, opts: BindOptions): () 
     rooms?.markNeedsSync();
   };
 
+  offs.push(
+    conn.on("authenticated", (e) => {
+      balances.useAccount(e.userId);
+      rooms?.useAccount(e.userId);
+    }),
+  );
+  offs.push(
+    conn.on("signedOut", () => {
+      balances.useAccount(undefined);
+      rooms?.useAccount(undefined);
+      session?.clear();
+    }),
+  );
   offs.push(conn.on("balance", (e) => balances.applyEvent(e.balance)));
   offs.push(conn.on("disconnected", markStale));
   offs.push(conn.on("resumeFailed", markStale));

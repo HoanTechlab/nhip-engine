@@ -57,6 +57,7 @@ class BznApi {
       getToken: () => window.bznGetToken(user),
       clientVersion: "web-1",
       platform: "web",
+      environment: "web-check",
       socketFactory: (url) => {
         if (this.blocked.has(url)) return failingSocket();
         const sock = defaultSocketFactory(url);

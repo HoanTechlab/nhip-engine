@@ -11,7 +11,7 @@ import {
   RequestTimeoutError,
   type ResyncedEvent,
 } from "../src/index.js";
-import { OP_ECHO, OP_REJECT, OP_ROOM_EVENT } from "./support/fake-gateway.js";
+import { betBody, OP_ECHO, OP_PLACE_BET, OP_REJECT, OP_ROOM_EVENT } from "./support/fake-gateway.js";
 import { GW_A, GW_B, makeRig, tick } from "./support/rig.js";
 
 const USER = BigInt(42);
@@ -392,6 +392,75 @@ describe("resume", () => {
     r.net.world.publishRoomEvent(ROOM, "z");
     await tick();
     expect(conn.lastSeqReceived).toBe(BigInt(1));
+    conn.stop();
+  });
+});
+
+describe("phục hồi từng phòng", () => {
+  it.each([SystemOp.ROOM_JOIN, SystemOp.ROOM_SNAPSHOT])(
+    "phòng lỗi ở %s không ngắt phòng lành hoặc làm mất biên nhận",
+    async (op) => {
+      const r = makeRig();
+      const healthy = BigInt(8);
+      r.net.world.set(USER, Currency.VIN, 1000);
+      const conn = r.make();
+      const syncs: ResyncedEvent[] = [];
+      const recovered: bigint[] = [];
+      conn.on("resynced", (e) => syncs.push(e));
+      conn.start();
+      await tick();
+      await conn.joinRoom(ROOM);
+      await conn.joinRoom(healthy);
+      conn.on("roomSnapshot", ({ snapshot }) => recovered.push(snapshot.roomId));
+      r.a.failNext(OP_PLACE_BET, { kind: "executeThenSilent" });
+      const pending = conn.sendAction(OP_PLACE_BET, ROOM, betBody("lost", 100), "lost");
+      await tick();
+      r.b.unavailableRooms.set(ROOM, op);
+      r.a.abort();
+      await tick(5000);
+      expect(conn.state).toBe("ready");
+      expect(conn.joinedRooms).toEqual([healthy]);
+      expect(syncs.at(-1)?.failedRooms).toEqual([ROOM]);
+      expect(syncs.at(-1)?.snapshots.map((s) => s.roomId)).toEqual([healthy]);
+      expect(conn.pendingActionCount).toBe(1);
+      expect(r.b.received.some((req) => req.op === OP_PLACE_BET)).toBe(false);
+      const next = conn.sendAction(OP_PLACE_BET, healthy, betBody("next", 50), "next");
+      await tick();
+      await next;
+      expect(r.net.world.balance(USER, Currency.VIN)?.amount).toBe(BigInt(850));
+      r.b.unavailableRooms.clear();
+      await tick(16000);
+      expect(recovered).toEqual([ROOM]);
+      expect(conn.pendingActionCount).toBe(0);
+      await pending;
+      expect(r.net.world.executions.get("lost")).toBe(1);
+      expect(r.b.authCount).toBe(1);
+      expect(r.b.resumeAttempts).toBe(0);
+      expect(r.b.received.filter((req) => req.op === SystemOp.ROOM_JOIN && req.room === healthy)).toHaveLength(1);
+      conn.stop();
+    },
+  );
+
+  it("JOIN bị từ chối không phải biên nhận: giữ lệnh đến khi vào phòng thành công", async () => {
+    const r = makeRig();
+    r.net.world.set(USER, Currency.VIN, 1000);
+    const conn = r.make();
+    conn.start();
+    await tick();
+    await conn.joinRoom(ROOM);
+    r.a.failNext(OP_PLACE_BET, { kind: "executeThenSilent" });
+    const pending = conn.sendAction(OP_PLACE_BET, ROOM, betBody("held", 100), "held");
+    await tick();
+    r.b.failNext(SystemOp.ROOM_JOIN, { kind: "error", code: ErrorCode.PERMISSION_DENIED });
+    r.a.abort();
+    await tick(2000);
+    expect(conn.pendingActionCount).toBe(1);
+    expect(r.b.received.some((req) => req.op === OP_PLACE_BET)).toBe(false);
+    await conn.joinRoom(ROOM);
+    await tick();
+    expect(conn.pendingActionCount).toBe(0);
+    await pending;
+    expect(r.net.world.executions.get("held")).toBe(1);
     conn.stop();
   });
 });

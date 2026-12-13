@@ -37,6 +37,7 @@ export function makeRig(opts: { heartbeatMs?: number } = {}): Rig {
         getToken: async () => "jwt:42",
         clientVersion: "test-1",
         platform: "vitest",
+        environment: "test",
         socketFactory: net.socketFactory,
         storage,
         random: () => 0.5,

@@ -71,3 +71,30 @@ describe("RoomStore", () => {
     expect(s.applyEvent(7, ev(4, "cũ với phòng 7"))).toBe(false);
   });
 });
+
+describe("RoomStore: theo tài khoản", () => {
+  it("đổi tài khoản hoặc đăng xuất thì bỏ mọi phòng và sự kiện đang giữ của người trước", () => {
+    const s = new RoomStore<string>(decode);
+    expect(s.useAccount(BigInt(42))).toBe(false);
+    s.applySnapshot(snap(7, 10));
+    s.applyEvent(8, ev(1, "chờ ảnh chụp")); // phòng 8 chưa có ảnh chụp: sự kiện được giữ
+    expect(s.useAccount(BigInt(42))).toBe(false);
+    expect(s.current(7)?.version).toBe(BigInt(10));
+
+    const got: string[] = [];
+    s.onEvent((e) => got.push(`${e.roomId}:${e.version}:${e.event}`));
+    expect(s.useAccount(BigInt(43))).toBe(true);
+    expect(s.account).toBe(BigInt(43));
+    expect(s.current(7)).toBeUndefined();
+    expect(s.needsSync.get()).toBe(false);
+    // Sự kiện giữ cho người trước không được phát cho người sau khi ảnh chụp của họ tới.
+    s.applySnapshot(snap(8, 0));
+    expect(got).toEqual([]);
+    // Ảnh chụp phòng 7 của người sau (phiên bản nhỏ hơn) vẫn được nhận.
+    expect(s.applySnapshot(snap(7, 3))).toBe(true);
+
+    expect(s.useAccount(undefined)).toBe(true);
+    expect(s.current(7)).toBeUndefined();
+    expect(s.useAccount(undefined)).toBe(false);
+  });
+});

@@ -31,6 +31,7 @@ import { backoffDelay } from "./backoff.js";
 import { ServerClock } from "./clock.js";
 import { Emitter } from "./emitter.js";
 import {
+  AccountChangedError,
   type BznNetError,
   ClosedError,
   ConnectionLostError,
@@ -39,7 +40,13 @@ import {
   NotConnectedError,
   RequestTimeoutError,
 } from "./errors.js";
-import { type PendingAction, PendingActionStore } from "./pending-actions.js";
+import {
+  LEGACY_PENDING_KEY,
+  type PendingAction,
+  PendingActionStore,
+  type PendingOwner,
+  pendingActionsKey,
+} from "./pending-actions.js";
 import { defaultSocketFactory, defaultTimers, type SocketFactory, type SocketLike, type Timers } from "./socket.js";
 import { type KeyValueStorage, MemoryStorage } from "./storage.js";
 
@@ -64,10 +71,20 @@ export interface ConnectionOptions {
   getToken: () => Promise<string>;
   clientVersion: string;
   platform: string;
+  /**
+   * Tên ổn định của môi trường server (ví dụ "prod", "staging"; nên lấy từ cấu hình đã ký). Bắt buộc. Lệnh đang chờ
+   * được lưu và gửi lại theo cặp môi trường + tài khoản đã xác thực, nên lệnh tạo ở môi trường này không bao giờ được
+   * gửi sang môi trường khác, kể cả khi trùng userId.
+   */
+  environment: string;
   /** Kho lưu bền cho lệnh đang chờ. Mặc định: trong bộ nhớ (KHÔNG sống qua khởi động lại app). */
   storage?: KeyValueStorage;
-  /** Khoá lưu lệnh đang chờ; nên chứa mã user để hai tài khoản trên một máy không dùng chung. */
-  storageKey?: string;
+  /**
+   * Tiền tố khoá lưu lệnh đang chờ (mặc định "bzn.pending"). Khoá thật luôn là `<tiền tố>.<môi trường>.<userId>` của
+   * tài khoản gateway đã xác thực; app không tự chọn khoá theo user. Khoá cũ `bzn.pending-actions` của bản trước (không
+   * ghi chủ) bị cách ly khi khởi tạo; khoá tuỳ chọn cũ thì app tự cách ly bằng `PendingActionStore.quarantineUnowned`.
+   */
+  storagePrefix?: string;
   socketFactory?: SocketFactory;
   timers?: Timers;
   /** Trả số trong [0, 1). Mặc định Math.random. */
@@ -96,7 +113,7 @@ export interface ResyncedEvent {
   reason: string;
   balances: Balance[];
   snapshots: RoomSnapshotResponse[];
-  /** Phòng không vào lại hoặc không lấy được ảnh chụp (lỗi dứt khoát); đã bị bỏ khỏi danh sách phòng. */
+  /** Phòng chưa có ảnh hợp lệ: bỏ khỏi kho hiển thị. Lỗi tạm thời được thử lại riêng và phát `roomSnapshot`. */
   failedRooms: bigint[];
 }
 
@@ -112,6 +129,8 @@ export interface ActionSettled {
 export interface ConnectionEvents {
   state: { state: ConnectionState; previous: ConnectionState };
   authenticated: { userId: bigint; sessionId: string };
+  /** `signOut()`: đã bỏ phiên và kho lệnh chờ của `userId` (nếu đã từng xác thực); kho hiển thị nên xoá dữ liệu người cũ. */
+  signedOut: { userId: bigint | undefined };
   /** `resyncPending`: còn một lượt đồng bộ lại chưa xong từ trước khi rớt (thiếu seq, server đòi, đồng bộ dở); nó chạy ngay sau đó. */
   resumed: { nextSeq: bigint; resyncPending: boolean };
   resumeFailed: { reason: string };
@@ -221,7 +240,11 @@ export class Connection {
   private readonly now: () => number;
   private readonly emitter: Emitter<ConnectionEvents>;
   private readonly clock: ServerClock;
-  private readonly store: PendingActionStore;
+  private readonly environment: string;
+  private readonly storage: KeyValueStorage;
+  private readonly storagePrefix: string;
+  /** Kho lệnh chờ của tài khoản đã xác thực gần nhất; `null` trước lần AUTH đầu tiên (chưa biết tài khoản). */
+  private store: PendingActionStore | null = null;
   private readonly clientVersion: string;
   private readonly platform: string;
 
@@ -242,6 +265,8 @@ export class Connection {
   private session: SessionInfo | null = null;
   private lastSeq = ZERO;
   private readonly joined = new Map<bigint, Uint8Array>();
+  // Chưa vào lại được: không gửi lệnh của phòng này. Mỗi lần thử có định danh riêng để bỏ phản hồi muộn.
+  private readonly recovering = new Map<bigint, { body: Uint8Array; timer?: unknown; paused?: boolean }>();
   private readonly subscribers = new Map<number, Set<(env: Envelope) => void>>();
   /** Lý do của lượt đồng bộ lại đang chạy (chặn hoặc nền). */
   private resyncRunning: string | undefined;
@@ -259,6 +284,9 @@ export class Connection {
 
   constructor(options: ConnectionOptions) {
     if (options.urls.length === 0) throw new Error("cần ít nhất một URL gateway");
+    if (typeof options.environment !== "string" || options.environment.trim() === "") {
+      throw new Error("cần environment: tên môi trường server để tách lệnh đang chờ");
+    }
     this.urls = [...options.urls];
     this.getToken = options.getToken;
     this.clientVersion = options.clientVersion;
@@ -281,13 +309,23 @@ export class Connection {
       options.onHandlerError ?? ((e) => console.error("[bzn/net] handler lỗi", e)),
     );
     this.clock = new ServerClock(this.now);
-    this.store = new PendingActionStore(
-      options.storage ?? new MemoryStorage(),
-      options.storageKey ?? "bzn.pending-actions",
-      (error) => this.emitter.emit("error", { error, where: "pending-actions persist" }),
-    );
-    if (this.store.loadError !== undefined) {
-      queueMicrotask(() => this.emitter.emit("error", { error: this.store.loadError, where: "pending-actions" }));
+    this.environment = options.environment;
+    this.storage = options.storage ?? new MemoryStorage();
+    this.storagePrefix = options.storagePrefix ?? "bzn.pending";
+    try {
+      // Kiểm ngay: khoá được dựng lại lúc AUTH, giữa lúc xử lý phản hồi, nơi không được phép ném lỗi.
+      pendingActionsKey(this.storagePrefix, { environment: this.environment, userId: ZERO });
+    } catch {
+      throw new Error("environment không dựng được khoá lưu (chuỗi UTF-16 hỏng)");
+    }
+    // Khoá cũ không ghi chủ: không biết thuộc ai nên cách ly, không bao giờ gửi lại. Báo sau khi app kịp đăng ký `error`.
+    const startup: unknown[] = [];
+    const legacy = PendingActionStore.quarantineUnowned(this.storage, LEGACY_PENDING_KEY, (e) => startup.push(e));
+    if (legacy !== undefined) startup.push(legacy);
+    if (startup.length > 0) {
+      queueMicrotask(() => {
+        for (const error of startup) this.emitter.emit("error", { error, where: "pending-actions" });
+      });
     }
     if (options.onStateChange) this.emitter.on("state", (e) => options.onStateChange?.(e.state, e.previous));
   }
@@ -298,13 +336,22 @@ export class Connection {
     return this.currentState;
   }
 
-  /** Số lệnh đang chờ (kể cả đã nạp lại từ kho sau khi khởi động). */
+  /**
+   * Số lệnh đang chờ của tài khoản đã xác thực gần nhất (kể cả đã nạp lại từ kho sau khi khởi động). Trước lần xác
+   * thực đầu tiên là 0: chưa biết tài khoản nên không đọc lệnh của ai.
+   */
   get pendingActionCount(): number {
-    return this.store.size;
+    return this.store?.size ?? 0;
   }
 
+  /** Lệnh đang chờ của tài khoản đã xác thực gần nhất, theo thứ tự tạo. */
   pendingActions(): PendingAction[] {
-    return this.store.list();
+    return this.store?.list() ?? [];
+  }
+
+  /** Chủ của kho lệnh chờ đang dùng (môi trường + tài khoản đã xác thực); `undefined` trước lần xác thực đầu tiên. */
+  get pendingOwner(): PendingOwner | undefined {
+    return this.store?.owner;
   }
 
   get sessionId(): string | undefined {
@@ -395,6 +442,29 @@ export class Connection {
     this.setState("stopped");
   }
 
+  /**
+   * Đăng xuất trên kết nối này, khi app đổi người dùng mà vẫn giữ đối tượng `Connection`. Dừng hẳn như `stop()`, rồi bỏ
+   * phiên (lần `start()` sau AUTH bằng token mới, không RESUME phiên của người trước), bỏ danh sách phòng đã vào và bỏ
+   * gắn kho lệnh chờ. Lệnh đang chờ ở lại kho của tài khoản cũ, chỉ gửi lại khi tài khoản đó đăng nhập lại; người đang
+   * chờ nhận `AccountChangedError`. Từ đây tới lần xác thực kế tiếp, `sendAction` bị từ chối (chưa biết tài khoản).
+   * App phải gọi hàm này TRƯỚC khi `getToken` bắt đầu trả token của người khác.
+   */
+  signOut(): void {
+    const userId = this.store?.owner.userId ?? this.session?.userId;
+    const waiting = [...this.waiters.values()];
+    this.waiters.clear();
+    for (const w of waiting) w.reject(new AccountChangedError());
+    this.stop();
+    this.session = null;
+    this.lastSeq = ZERO;
+    this.store = null;
+    this.joined.clear();
+    this.recovering.clear();
+    this.actionAttempts.clear();
+    this.resyncOwed = undefined;
+    this.emitter.emit("signedOut", { userId });
+  }
+
   /** Chờ tới khi `ready`. Từ chối nếu kết nối bị dừng. */
   whenReady(): Promise<void> {
     if (this.currentState === "ready") return Promise.resolve();
@@ -444,14 +514,20 @@ export class Connection {
    * nghiệp vụ); `OUTCOME_UNKNOWN`, `UNAVAILABLE`, `RATE_LIMITED`, hết giờ, rớt kết nối đều giữ lệnh và gửi lại
    * đúng nội dung + actionId (server chống trùng). Promise trả về xong khi có kết quả dứt khoát; nếu app khởi động
    * lại thì kết quả của lệnh nạp lại từ kho chỉ ra qua sự kiện `actionSettled`.
+   *
+   * Lệnh thuộc tài khoản đã xác thực gần nhất và chỉ được gửi trên phiên của tài khoản đó. Trước lần xác thực đầu tiên
+   * của kết nối này chưa biết tài khoản: từ chối ngay bằng `NotConnectedError`, lệnh chưa được lưu hay gửi. Nếu kết nối
+   * xác thực sang tài khoản khác khi lệnh còn chờ, promise bị từ chối bằng `AccountChangedError` và lệnh ở lại kho cũ.
    */
   sendAction(op: number, room: bigint | number, body: Uint8Array, actionId: string): Promise<Envelope> {
     if (this.currentState === "stopped") return Promise.reject(new ClosedError());
     if (!actionId) return Promise.reject(new Error("actionId rỗng"));
+    const store = this.store;
+    if (!store) return Promise.reject(new NotConnectedError(this.currentState));
     const existing = this.waiters.get(actionId);
     try {
       // Chép body: người gọi có thể dùng lại bộ đệm; bản trong bộ nhớ phải giống bản đã lưu bền.
-      this.store.add({ actionId, op, room: big(room), body: body.slice(), createdAt: this.now() });
+      store.add({ actionId, op, room: big(room), body: body.slice(), createdAt: this.now() });
     } catch (e) {
       return Promise.reject(e);
     }
@@ -470,16 +546,25 @@ export class Connection {
    */
   async joinRoom(room: bigint | number, body: Uint8Array = EMPTY): Promise<RoomSnapshotResponse> {
     const id = big(room);
+    const gen = this.gen;
     await this.request(SystemOp.ROOM_JOIN, body, { room: id });
+    this.assertLive(gen);
     this.joined.set(id, body);
     const snapshot = await this.getRoomSnapshot(id);
+    this.assertLive(gen);
+    if (this.joined.get(id) !== body) throw new ConnectionLostError("đã rời phòng");
+    const wasRecovering = this.cancelRecovery(id);
     this.emitter.emit("roomSnapshot", { snapshot });
+    if (wasRecovering && gen === this.gen) this.dispatchAllActions(id);
     return snapshot;
   }
 
   async leaveRoom(room: bigint | number): Promise<void> {
     const id = big(room);
     this.joined.delete(id);
+    this.cancelRecovery(id);
+    // Rời phòng không xác nhận kết quả một lệnh tiền đang chờ. Không gửi lại khi chưa vào lại phòng.
+    if (this.hasPendingIn(id)) this.recovering.set(id, { body: EMPTY, paused: true });
     if (this.currentState === "ready") await this.request(SystemOp.ROOM_LEAVE, EMPTY, { room: id });
   }
 
@@ -506,7 +591,9 @@ export class Connection {
 
   /** Lấy lại số dư và phát `balances` (kho áp ảnh chụp, xoá cờ cần đồng bộ). */
   async refreshBalances(reason = "manual"): Promise<Balance[]> {
+    const gen = this.gen;
     const balances = await this.getBalances();
+    this.assertLive(gen);
     this.emitter.emit("balances", { balances, reason });
     return balances;
   }
@@ -559,6 +646,10 @@ export class Connection {
     this.clearTimer("connectTimer");
     this.clearTimer("pingTimer");
     this.clearTimer("deadTimer");
+    for (const recovery of this.recovering.values()) {
+      if (recovery.timer !== undefined) this.timers.clearTimeout(recovery.timer);
+      this.resyncOwed ??= "room-recovery";
+    }
   }
 
   private detach(sock: SocketLike | null): void {
@@ -702,21 +793,62 @@ export class Connection {
     const token = await this.getToken();
     // Trong lúc chờ token có thể đã `stop()` hoặc rớt: dừng ở đây, không đổi trạng thái của thế hệ mới.
     this.assertLive(gen);
-    const reply = await this.send(
+    await this.send(
       gen,
       SystemOp.AUTH,
       toBinary(AuthRequestSchema, create(AuthRequestSchema, { accessToken: token })),
       undefined,
       undefined,
       (env) => {
-        // Chạy đồng bộ khi nhận phản hồi, trước khi khung sự kiện kế tiếp được xử lý: seq của phiên mới bắt đầu từ 1.
+        // Chạy đồng bộ khi nhận phản hồi, trước khi khung sự kiện kế tiếp được xử lý: seq của phiên mới bắt đầu từ 1,
+        // và kho lệnh chờ đổi sang đúng tài khoản trước khi đồng bộ lại hoặc gửi lại bất kỳ lệnh nào.
         const body = fromBinary(AuthResponseSchema, env.body);
-        this.session = { id: body.sessionId, resumeToken: body.resumeToken, url, userId: big(body.userId) };
+        const userId = big(body.userId);
+        this.session = { id: body.sessionId, resumeToken: body.resumeToken, url, userId };
         this.lastSeq = ZERO;
+        this.bindAccount(userId);
+        // Đổi cả kho hiển thị trước khi xử lý sự kiện số dư đầu tiên của phiên mới.
+        this.emitter.emit("authenticated", { userId, sessionId: body.sessionId });
       },
     );
-    const body = fromBinary(AuthResponseSchema, reply.body);
-    this.emitter.emit("authenticated", { userId: big(body.userId), sessionId: body.sessionId });
+  }
+
+  /**
+   * Gắn kho lệnh chờ với tài khoản gateway vừa xác thực. Cùng tài khoản thì giữ kho. Đổi tài khoản trên cùng kết nối
+   * (RESUME hỏng rồi AUTH bằng token của người khác): lệnh của tài khoản trước ở lại kho của nó và chỉ được gửi lại
+   * khi tài khoản đó đăng nhập lại; người đang chờ trong bộ nhớ nhận `AccountChangedError`.
+   */
+  private bindAccount(userId: bigint): void {
+    const previous = this.store;
+    if (previous && previous.owner.userId === userId) return;
+    const owner: PendingOwner = { environment: this.environment, userId };
+    // Lỗi ghi lúc nạp (cách ly) chưa phát ngay: đang ở giữa xử lý khung phản hồi AUTH.
+    const deferred: unknown[] = [];
+    let loading = true;
+    const store = new PendingActionStore(this.storage, pendingActionsKey(this.storagePrefix, owner), owner, (error) => {
+      if (loading) deferred.push(error);
+      else this.emitter.emit("error", { error, where: "pending-actions persist" });
+    });
+    loading = false;
+    this.store = store;
+    if (previous) {
+      for (const t of this.actionTimers.values()) this.timers.clearTimeout(t);
+      this.actionTimers.clear();
+      this.inFlight.clear();
+      this.actionAttempts.clear();
+      // Phòng của người trước không được vào lại bằng tài khoản mới ở bước đồng bộ lại ngay sau AUTH.
+      this.joined.clear();
+      this.recovering.clear();
+      const waiting = [...this.waiters.values()];
+      this.waiters.clear();
+      for (const w of waiting) w.reject(new AccountChangedError());
+    }
+    if (store.loadError !== undefined) deferred.unshift(store.loadError);
+    if (deferred.length > 0) {
+      queueMicrotask(() => {
+        for (const error of deferred) this.emitter.emit("error", { error, where: "pending-actions" });
+      });
+    }
   }
 
   /**
@@ -727,43 +859,95 @@ export class Connection {
     this.assertLive(gen);
     if (blocking) this.setState("resyncing");
     const failedRooms: bigint[] = [];
-    const dead = (e: unknown) =>
-      !(e instanceof GatewayError) || e.retryable || e.outcomeUnknown || e.code === ErrorCode.UNAUTHENTICATED;
-    const rooms = [...this.joined.entries()];
-    const joined: bigint[] = [];
-    await Promise.all(
-      rooms.map(async ([room, body]) => {
-        try {
-          await this.sendForResync(gen, SystemOp.ROOM_JOIN, body, room);
-          joined.push(room);
-        } catch (e) {
-          if (dead(e)) throw e;
-          failedRooms.push(room);
-          this.joined.delete(room);
-        }
-      }),
-    );
     const snapshots: RoomSnapshotResponse[] = [];
+    const rooms = new Map(this.joined);
+    if (blocking) {
+      // Sau khi mở lại ứng dụng chỉ còn kho bền của đúng tài khoản. Cổng đòi JOIN trước lệnh game.
+      for (const action of this.store?.list() ?? []) {
+        if (action.room !== ZERO && !rooms.has(action.room)) rooms.set(action.room, EMPTY);
+      }
+      for (const [room, recovery] of this.recovering) {
+        if (recovery.paused) rooms.delete(room);
+        else rooms.set(room, recovery.body);
+      }
+    }
     const [balances] = await Promise.all([
       this.fetchBalances(gen),
-      ...joined.map(async (room) => {
-        try {
-          const reply = await this.sendForResync(
-            gen,
-            SystemOp.ROOM_SNAPSHOT,
-            toBinary(RoomSnapshotRequestSchema, create(RoomSnapshotRequestSchema, {})),
-            room,
-          );
-          snapshots.push(fromBinary(RoomSnapshotResponseSchema, reply.body));
-        } catch (e) {
-          if (dead(e)) throw e;
-          failedRooms.push(room);
-          this.joined.delete(room);
-        }
+      ...Array.from(rooms, async ([room, body]) => {
+        const snapshot = await this.restoreRoom(gen, room, body, 0);
+        if (snapshot) snapshots.push(snapshot);
+        else failedRooms.push(room);
       }),
     ]);
     if (gen !== this.gen) return;
-    this.emitter.emit("resynced", { reason, balances, snapshots, failedRooms });
+    // Trong lúc đợi số dư, phòng có thể đã tự phục hồi hoặc người chơi đã rời phòng.
+    this.emitter.emit("resynced", {
+      reason,
+      balances,
+      snapshots: snapshots.filter((s) => this.joined.has(big(s.roomId))),
+      failedRooms: failedRooms.filter((room) => !this.joined.has(room)),
+    });
+    if (!blocking && gen === this.gen) this.dispatchAllActions();
+  }
+
+  private hasPendingIn(room: bigint): boolean {
+    return this.store?.list().some((action) => action.room === room) ?? false;
+  }
+
+  private cancelRecovery(room: bigint): boolean {
+    const recovery = this.recovering.get(room);
+    if (recovery?.timer !== undefined) this.timers.clearTimeout(recovery.timer);
+    return this.recovering.delete(room);
+  }
+
+  /** Thử lại từng phòng, không đóng kết nối chung vì một phòng bị cô lập. */
+  private async restoreRoom(gen: number, room: bigint, body: Uint8Array, attempt: number) {
+    this.cancelRecovery(room);
+    const recovery: { body: Uint8Array; timer?: unknown } = { body };
+    this.recovering.set(room, recovery);
+    const current = () => gen === this.gen && this.recovering.get(room) === recovery;
+    try {
+      await this.sendForResync(gen, SystemOp.ROOM_JOIN, body, room, current);
+      if (!current()) return;
+      const reply = await this.sendForResync(gen, SystemOp.ROOM_SNAPSHOT, EMPTY, room, current);
+      if (!current()) return;
+      const snapshot = fromBinary(RoomSnapshotResponseSchema, reply.body);
+      this.joined.set(room, body);
+      this.recovering.delete(room);
+      return snapshot;
+    } catch (error) {
+      if (!current()) return;
+      if (!(error instanceof RequestTimeoutError)) {
+        if (
+          !(error instanceof GatewayError) ||
+          error.code === ErrorCode.UNAUTHENTICATED ||
+          error.code === ErrorCode.SERVER_DRAINING
+        ) {
+          throw error;
+        }
+      }
+      this.joined.delete(room);
+      // JOIN bị từ chối không phải biên nhận của lệnh tiền: giữ lệnh cho lần vào lại thành công.
+      if (error instanceof GatewayError && !isTransientForAction(error)) {
+        if (this.hasPendingIn(room)) this.recovering.set(room, { body, paused: true });
+        else this.recovering.delete(room);
+        this.emitter.emit("error", { error, where: `room ${room}` });
+        return;
+      }
+      const hint = error instanceof GatewayError ? error.retryAfterMs : 0;
+      const delay = Math.max(500, hint, backoffDelay(attempt, 2000, 30000, this.random));
+      recovery.timer = this.timers.setTimeout(() => {
+        if (!current()) return;
+        this.restoreRoom(gen, room, body, attempt + 1).then(
+          (snapshot) => {
+            if (!snapshot || gen !== this.gen) return;
+            this.emitter.emit("roomSnapshot", { snapshot });
+            if (gen === this.gen) this.dispatchAllActions(room);
+          },
+          (e) => this.linkLost(gen, `room recovery failed: ${String(e)}`, false),
+        );
+      }, delay);
+    }
   }
 
   private async fetchBalances(gen: number): Promise<Balance[]> {
@@ -818,8 +1002,15 @@ export class Connection {
   }
 
   /** Thử lại các lệnh đồng bộ có thể lặp, kể cả khi gateway cũ trả OUTCOME_UNKNOWN cho ROOM_JOIN. */
-  private async sendForResync(gen: number, op: number, body: Uint8Array, room?: bigint): Promise<Envelope> {
+  private async sendForResync(
+    gen: number,
+    op: number,
+    body: Uint8Array,
+    room?: bigint,
+    current?: () => boolean,
+  ): Promise<Envelope> {
     for (let attempt = 0; ; attempt++) {
+      if (current && !current()) throw new ConnectionLostError("đã huỷ phục hồi phòng");
       try {
         return await this.send(gen, op, body, room);
       } catch (e) {
@@ -827,7 +1018,7 @@ export class Connection {
           e instanceof GatewayError &&
           (e.outcomeUnknown ||
             e.code === ErrorCode.RATE_LIMITED ||
-            e.code === ErrorCode.UNAVAILABLE ||
+            (room === undefined && e.code === ErrorCode.UNAVAILABLE) ||
             e.code === ErrorCode.ROOM_MOVED);
         if (!retry || attempt >= RESYNC_RETRIES) throw e;
         await this.pause(gen, Math.max(e.retryAfterMs, 100));
@@ -1062,20 +1253,25 @@ export class Connection {
 
   // ---------------------------------------------------------------- lệnh đang chờ
 
-  private dispatchAllActions(): void {
-    for (const a of this.store.list()) this.dispatchAction(a.actionId);
+  private dispatchAllActions(room?: bigint): void {
+    for (const a of this.store?.list() ?? []) {
+      if (room === undefined || a.room === room) this.dispatchAction(a.actionId);
+    }
   }
 
   private dispatchAction(actionId: string): void {
     // Đang chờ hẹn gửi lại (lùi, `retry_after_ms`): để hẹn đó gửi, không gửi thêm một bản.
     if (this.currentState !== "ready" || this.inFlight.has(actionId) || this.actionTimers.has(actionId)) return;
-    const action = this.store.get(actionId);
-    if (!action) return;
+    // Chỉ lệnh trong kho của tài khoản đang xác thực: lệnh của tài khoản khác không có ở đây nên không bao giờ được gửi.
+    const action = this.store?.get(actionId);
+    if (!action || this.recovering.has(action.room)) return;
     const gen = this.gen;
     this.inFlight.add(actionId);
     this.actionAttempts.set(actionId, (this.actionAttempts.get(actionId) ?? 0) + 1);
     this.send(gen, action.op, action.body, action.room).then(
-      (reply) => this.settleAction(actionId, { actionId, ok: true, reply }),
+      (reply) => {
+        if (gen === this.gen) this.settleAction(actionId, { actionId, ok: true, reply });
+      },
       (error) => this.onActionFailure(gen, actionId, error),
     );
   }
@@ -1110,7 +1306,7 @@ export class Connection {
     if (timer !== undefined) this.timers.clearTimeout(timer);
     this.actionTimers.delete(actionId);
     // Xoá khỏi kho đúng một lần, rồi mới báo.
-    if (!this.store.remove(actionId)) return;
+    if (!this.store?.remove(actionId)) return;
     const waiter = this.waiters.get(actionId);
     this.waiters.delete(actionId);
     if (result.ok && result.reply) waiter?.resolve(result.reply);

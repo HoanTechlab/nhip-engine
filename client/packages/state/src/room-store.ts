@@ -40,6 +40,7 @@ export class RoomStore<E = Uint8Array> {
   private readonly snapshotListeners = new Set<(entry: RoomEntry) => void>();
   private readonly droppedCount = signal(0);
   private readonly flagged = signal(false);
+  private accountId: bigint | undefined;
   /** Có phòng nào đang đánh dấu cần đồng bộ lại. */
   readonly needsSync: ReadSignal<boolean> = this.flagged;
 
@@ -60,6 +61,33 @@ export class RoomStore<E = Uint8Array> {
       this.slots.set(roomId, s);
     }
     return s;
+  }
+
+  /** Tài khoản đang giữ trạng thái phòng (đặt bởi `useAccount`); `undefined` nếu chưa gắn hoặc đã đăng xuất. */
+  get account(): bigint | undefined {
+    return this.accountId;
+  }
+
+  /**
+   * Gắn kho với tài khoản vừa được gateway xác thực (`undefined`: đã đăng xuất). Ảnh chụp phòng là của phiên nên có thể
+   * chứa phần riêng của người chơi (cược của mình...). Đổi tài khoản, hoặc lần gắn đầu tiên mà kho đã có phòng không rõ
+   * của ai: bỏ mọi phòng và sự kiện đang giữ (người sau tự vào phòng lại). Cùng tài khoản thì không làm gì. Trả true
+   * nếu đã xoá.
+   */
+  useAccount(userId: Int64Like | undefined): boolean {
+    const id = userId === undefined ? undefined : toBigInt(userId);
+    let held = this.buffered.size > 0;
+    for (const s of this.slots.values()) if (s.peek()) held = true;
+    if (this.accountId === id && (id !== undefined || !held)) return false;
+    const hadAccount = this.accountId !== undefined;
+    this.accountId = id;
+    if (!hadAccount && !held) return false;
+    this.buffered.clear();
+    batch(() => {
+      for (const s of this.slots.values()) s.set(undefined);
+      this.refreshFlag();
+    });
+    return true;
   }
 
   room(roomId: Int64Like): ReadSignal<RoomEntry | undefined> {

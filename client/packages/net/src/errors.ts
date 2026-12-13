@@ -119,3 +119,13 @@ export class ActionMismatchError extends BznNetError {
     super(`actionId ${actionId} đã dùng cho lệnh khác`, { retryable: false });
   }
 }
+
+/**
+ * Kết nối đã xác thực sang tài khoản khác khi lệnh còn chờ. Lệnh vẫn nằm trong kho của tài khoản cũ (kết quả chưa rõ)
+ * và chỉ được gửi lại khi chính tài khoản đó đăng nhập lại; kết quả lúc đó ra qua sự kiện `actionSettled`.
+ */
+export class AccountChangedError extends BznNetError {
+  constructor() {
+    super("đã đổi tài khoản; lệnh chờ ở lại kho của tài khoản trước", { retryable: false, outcomeUnknown: true });
+  }
+}

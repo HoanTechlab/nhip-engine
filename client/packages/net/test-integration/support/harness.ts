@@ -244,6 +244,7 @@ export function makeClient(
     getToken: () => h.token(user),
     clientVersion: "it-1",
     platform: "node-vitest",
+    environment: "it-harness",
     socketFactory: gate.factory,
     storage,
     backoffBaseMs: 40,
