@@ -1,11 +1,10 @@
 package bzn.cluster.room;
 
 import bzn.journal.JournalEntry;
+import bzn.journal.StoredReceipt;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -17,8 +16,8 @@ import java.util.UUID;
 final class StateRoom {
     static final short CHANGED = 15;
     private static final byte SNAPSHOT_VERSION = 0x53;
-    private static final int MAX_BYTES = 32 * 1024;
-    private static final int MAX_RECEIPTS = 64;
+    static final int MAX_BYTES = 32 * 1024;
+    static final int MAX_RECEIPTS = 64;
 
     private final StateRules rules;
     private final RoomIo io;
@@ -60,7 +59,7 @@ final class StateRoom {
             reject(target, RoomHost.CommandStatus.INVALID);
             return null;
         }
-        var request = new Command(actionId, user, expectedVersion, command, hash(data));
+        var request = new Command(actionId, user, expectedVersion, command, ReceiptCodec.hash(data));
         var previous = receipts.get(actionId);
         if (previous != null) {
             if (previous.request().matches(request)) {
@@ -73,6 +72,10 @@ final class StateRoom {
         // Sau khi hết cửa sổ biên nhận, phiên bản gốc vẫn chặn việc áp lại một lệnh cũ.
         if (expectedVersion != version) {
             reject(target, RoomHost.CommandStatus.STALE);
+            return null;
+        }
+        if (receipts.size() >= MAX_RECEIPTS && io.receipts() != null) {
+            reject(target, RoomHost.CommandStatus.BUSY);
             return null;
         }
         if (pending != null) {
@@ -121,7 +124,7 @@ final class StateRoom {
                 throw new IllegalStateException("Lệnh đã ghi không khớp phiên bản phòng");
             }
             receipts.put(receipt.request().actionId(), receipt);
-            if (receipts.size() > MAX_RECEIPTS) {
+            if (io.receipts() == null && receipts.size() > MAX_RECEIPTS) {
                 receipts.pollFirstEntry();
             }
             state = nextState;
@@ -129,6 +132,27 @@ final class StateRoom {
             version = entry.seq();
             return null;
         });
+    }
+
+    boolean known(UUID action) {
+        return receipts.containsKey(action) || pending != null && pending.actionId().equals(action);
+    }
+
+    int receiptCount() {
+        return receipts.size();
+    }
+
+    List<StoredReceipt> terminalReceipts(int limit) {
+        // Luôn giữ phiên bản cuối để kiểm tra tính liên tục khi khôi phục.
+        return receipts.values().stream().limit(Math.min(limit, Math.max(0, receipts.size() - 1))).map(r -> {
+            var cmd = r.request();
+            return new StoredReceipt(cmd.actionId(), cmd.user(), null, CHANGED, r.version(),
+                    ReceiptCodec.commandHash(cmd.user(), cmd.expectedVersion(), cmd.command(), cmd.hash()), r.reply());
+        }).toList();
+    }
+
+    void forget(StoredReceipt row) {
+        receipts.remove(row.actionId());
     }
 
     void complete(boolean committed) {
@@ -162,6 +186,9 @@ final class StateRoom {
     }
 
     byte[] snapshot() {
+        if (receipts.size() > MAX_RECEIPTS) {
+            throw new IllegalStateException("Chưa lưu hết biên nhận phục hồi");
+        }
         return BetRoomCodec.write(SNAPSHOT_VERSION, out -> {
             out.writeInt(rules.version());
             out.writeLong(version);
@@ -224,14 +251,6 @@ final class StateRoom {
     private static Receipt readReceipt(DataInputStream in, long seq) throws IOException {
         var cmd = new Command(BetRoomCodec.uuid(in), in.readLong(), in.readLong(), in.readInt(), in.readNBytes(32));
         return new Receipt(cmd, seq, readBytes(in));
-    }
-
-    private static byte[] hash(byte[] data) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(data);
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
-        }
     }
 
     private static byte[] copy(byte[] bytes) {

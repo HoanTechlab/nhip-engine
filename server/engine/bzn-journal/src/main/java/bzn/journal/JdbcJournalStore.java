@@ -15,9 +15,16 @@ import javax.sql.DataSource;
 public final class JdbcJournalStore implements JournalStore {
 
     private final DataSource ds;
+    private final ReceiptStore receipts;
 
     public JdbcJournalStore(DataSource ds) {
         this.ds = ds;
+        receipts = new JdbcReceiptStore(ds);
+    }
+
+    @Override
+    public ReceiptStore receipts() {
+        return receipts;
     }
 
     @Override

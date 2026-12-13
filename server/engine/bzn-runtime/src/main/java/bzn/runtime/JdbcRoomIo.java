@@ -7,6 +7,7 @@ import bzn.cluster.room.ExcludeDecision;
 import bzn.cluster.room.HoldOutcome;
 import bzn.cluster.room.JournalRecord;
 import bzn.cluster.room.Journaled;
+import bzn.cluster.room.ReceiptIo;
 import bzn.cluster.room.Recovery;
 import bzn.cluster.room.RoomHost;
 import bzn.cluster.room.RoomIo;
@@ -18,9 +19,13 @@ import bzn.core.time.Clock;
 import bzn.journal.JournalAdmissionException;
 import bzn.journal.JournalStore;
 import bzn.journal.JournalUnavailableException;
+import bzn.journal.ReceiptStore.Key;
 import bzn.journal.Snapshot;
+import bzn.journal.StoredReceipt;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.util.List;
+import java.util.Map;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.Executor;
@@ -37,7 +42,7 @@ import java.util.function.Consumer;
  * phòng (E1) thay vì để phòng chờ mãi một kết quả không bao giờ tới. Lỗi khi gửi trả lời hoặc khi phát trạng thái phòng
  * (phần trình bày) không bao giờ lọt vào máy trạng thái của phòng: client gửi lại cùng mã hoặc đọc lại ảnh chụp.
  */
-public final class JdbcRoomIo implements RoomIo {
+public final class JdbcRoomIo implements RoomIo, ReceiptIo {
 
     private static final Logger LOG = System.getLogger(JdbcRoomIo.class.getName());
     private static final long LOG_EVERY_NANOS = TimeUnit.SECONDS.toNanos(10);
@@ -278,6 +283,43 @@ public final class JdbcRoomIo implements RoomIo {
     }
 
     @Override
+    public ReceiptIo receipts() {
+        return store.receipts() == null ? null : this;
+    }
+
+    @Override
+    public void archive(long room, long epoch, long throughSeq, List<StoredReceipt> rows, Consumer<Boolean> done) {
+        submit(() -> {
+            try {
+                if (store.receipts().archive(room, node, epoch, throughSeq, rows)) {
+                    post(h -> done.accept(true));
+                } else {
+                    post(h -> h.stop(RoomHost.Phase.STOPPED));
+                }
+            } catch (JournalUnavailableException e) {
+                LOG.log(Level.WARNING, "Chưa xác nhận lưu biên nhận phòng " + room, e);
+                post(h -> done.accept(false));
+            } catch (RuntimeException | Error e) {
+                unexpected("journal.receipt.archive", e);
+            }
+        });
+    }
+
+    @Override
+    public void find(long room, List<Key> keys, Consumer<Map<Key, StoredReceipt>> done) {
+        submit(() -> {
+            try {
+                var found = store.receipts().find(room, keys);
+                post(h -> done.accept(found));
+            } catch (JournalUnavailableException e) {
+                post(h -> done.accept(null));
+            } catch (RuntimeException | Error e) {
+                unexpected("journal.receipt.find", e);
+            }
+        });
+    }
+
+    @Override
     public void saveSnapshot(long roomId, Snapshot snapshot) {
         submit(() -> {
             boolean ok;
@@ -289,7 +331,7 @@ public final class JdbcRoomIo implements RoomIo {
                 ok = false;
             }
             boolean result = ok;
-            post(h -> h.onSnapshotSaved(result));
+            post(h -> h.onSnapshotSaved(snapshot.seq(), result));
         });
     }
 

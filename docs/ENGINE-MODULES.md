@@ -89,9 +89,11 @@ await room.leave();
   Mỗi phần đầu vào, trạng thái riêng, trạng thái công khai và phản hồi riêng giới hạn 32 KiB.
 - Lệnh dùng phiên bản đọc được từ phòng. Chuyển chủ có thể làm số thứ tự journal nhảy cóc.
   Dùng phiên bản server trả về. Với `STALE_STATE`, đọc lại phòng trước khi quyết định thao tác tiếp.
-- Engine giữ 64 biên nhận gần nhất của phòng. Gửi lại đúng người, mã, phiên bản và nội dung trả về
-  biên nhận cũ. Dùng lại mã với dữ liệu khác trong cửa sổ này bị từ chối. Qua cửa sổ, phiên bản cũ
-  vẫn ngăn chạy lại lệnh. Client phải tạo mã mới cho thao tác mới.
+- Phòng giữ tối đa 64 biên nhận lệnh trạng thái trong bộ nhớ khi phục vụ bình thường. Từ V11 của
+  cơ sở dữ liệu nhật ký, PostgreSQL giữ biên nhận đã chuyển khỏi ảnh phòng. Gửi lại đúng người,
+  mã, phiên bản và nội dung sẽ nhận kết quả gốc. Dùng lại mã với dữ liệu khác bị từ chối.
+  Lệnh mới dùng phiên bản cũ vẫn bị từ chối. Khi chưa tra được biên nhận, gửi lại cùng mã.
+  Xem [cách nâng và khôi phục](agile/architecture/decisions/0026-room-receipts.md).
 
 ## Đưa cùng module lên nhiều tiến trình
 

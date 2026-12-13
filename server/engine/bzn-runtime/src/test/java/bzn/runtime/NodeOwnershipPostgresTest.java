@@ -80,7 +80,7 @@ class NodeOwnershipPostgresTest {
     @BeforeEach
     void clean() throws SQLException {
         try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE room_fault, room_module, room_placement, room_head, room_journal, room_snapshot, node_lease");
+            s.execute("TRUNCATE room_receipt, room_fault, room_module, room_placement, room_head, room_journal, room_snapshot, node_lease");
         }
     }
 
@@ -227,7 +227,7 @@ class NodeOwnershipPostgresTest {
     }
 
     @Test
-    void oldStateCommandsStayStaleAfterEvictionAndInvalidPayloadNeverCommits() {
+    void archivedCommandsReplayButWrongOwnerAndNewStaleRequestsNeverCommit() {
         store.createRoom(1);
         var node = stateNode("state-only", 1);
         await("phòng trạng thái sẵn sàng", () -> serving(node, 1));
@@ -245,7 +245,15 @@ class NodeOwnershipPostgresTest {
             assertThat(accepted.version()).isEqualTo(i + 1);
         }
         var evicted = (RoomHost.CommandReply) send(owner, s -> h -> h.command(first, 1, 0, 1, new byte[]{1}, s));
-        assertThat(evicted.status()).isEqualTo(RoomHost.CommandStatus.STALE);
+        assertThat(evicted.status()).isEqualTo(RoomHost.CommandStatus.COMMITTED);
+        assertThat(evicted.version()).isOne();
+        assertThat(evicted.payload()).containsExactly(1);
+        var other = (RoomHost.CommandReply) send(owner, s -> h -> h.command(first, 2, 0, 1, new byte[]{1}, s));
+        assertThat(other.status()).isEqualTo(RoomHost.CommandStatus.MISMATCH);
+        assertThat(other.payload()).isEmpty();
+        var stale = (RoomHost.CommandReply) send(owner,
+                s -> h -> h.command(UUID.randomUUID(), 1, 0, 1, new byte[]{1}, s));
+        assertThat(stale.status()).isEqualTo(RoomHost.CommandStatus.STALE);
         var retained = (RoomHost.CommandReply) send(owner, s -> h -> h.command(second, 1, 1, 1, new byte[]{1}, s));
         assertThat(retained.status()).isEqualTo(RoomHost.CommandStatus.COMMITTED);
         assertThat(retained.version()).isEqualTo(2);

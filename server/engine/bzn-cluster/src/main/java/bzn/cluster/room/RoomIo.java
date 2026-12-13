@@ -9,6 +9,11 @@ import bzn.journal.Snapshot;
  */
 public interface RoomIo {
 
+    /** Chỉ rút gọn khi có kho biên nhận bền. */
+    default ReceiptIo receipts() {
+        return null;
+    }
+
     /** Rào → {@link RoomHost#onFenced}. Không rõ kết quả thì báo rỗng (node sẽ thử giành lại sau). */
     void fence(long roomId, long seenEpoch);
 

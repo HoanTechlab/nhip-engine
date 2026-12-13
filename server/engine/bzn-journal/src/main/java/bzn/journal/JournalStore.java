@@ -11,6 +11,11 @@ import java.util.UUID;
  */
 public interface JournalStore {
 
+    /** Kho không hỗ trợ phải giữ nguyên ảnh đầy đủ. */
+    default ReceiptStore receipts() {
+        return null;
+    }
+
     void createRoom(long roomId);
 
     /** Rào: tăng thế hệ nếu thế hệ hiện tại là {@code seenEpoch}. Rỗng nghĩa là node khác đã giành trước. */

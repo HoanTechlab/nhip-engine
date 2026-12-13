@@ -2,7 +2,9 @@ package bzn.runtime;
 
 import static bzn.runtime.HostRig.bet;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import bzn.cluster.room.BetIntent;
 import bzn.cluster.room.BetLedger;
 import bzn.cluster.room.BetRoomCodec;
 import bzn.cluster.room.RoomHost;
@@ -10,10 +12,13 @@ import bzn.cluster.room.RoomHost.BetReply;
 import bzn.cluster.room.RoomHost.BetStatus;
 import bzn.cluster.room.RoomHost.Phase;
 import bzn.cluster.room.RoomHost.PlaceBet;
+import bzn.core.id.Uuid7Generator;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
 import bzn.journal.JournalStore;
+import bzn.journal.ReceiptStore.Key;
 import bzn.journal.RoomHead;
+import bzn.journal.StoredReceipt;
 import bzn.testkit.containers.BznContainers;
 import bzn.testkit.wallet.FakeWalletBook;
 import java.sql.Connection;
@@ -136,6 +141,98 @@ class OwnershipPostgresTest {
     private static long outcomesFor(long room, short kind, UUID transferId) {
         return journal(room).stream().filter(r -> r.kind() == kind)
                 .filter(r -> BetRoomCodec.readTransferId(r.payload()).equals(transferId)).count();
+    }
+
+    /** Nạp trực tiếp nhật ký cũ, không bật bộ lưu biên nhận trong lúc tạo dữ liệu đầu vào. */
+    private static void seedReceipts(long room, int rounds, PlaceBet first, UUID firstTransfer, UUID live)
+            throws SQLException {
+        store.createRoom(room);
+        assertThat(store.fence(room, "seed", 0)).hasValue(1);
+        var ids = Uuid7Generator.system();
+        var source = dataSource(null);
+        source.setReWriteBatchedInserts(true);
+        try (var c = source.getConnection();
+             var insert = c.prepareStatement("INSERT INTO room_journal(day,room_id,seq,owner_epoch,kind,record_id,payload)"
+                     + " VALUES (bzn_utc_today(),?,?,1,?,?,?)");
+             var update = c.prepareStatement("UPDATE room_head SET last_seq=? WHERE room_id=? AND owner_epoch=1")) {
+            c.setAutoCommit(false);
+            int seq = 0;
+            for (int i = 1; i <= rounds; i++) {
+                UUID action = i == 1 ? first.actionId() : ids.next();
+                UUID transfer = i == 1 ? firstTransfer : i == 2 ? live : ids.next();
+                var intent = new BetIntent(transfer, action, i, 21, 1, 10);
+                for (var event : List.of(BetRoomCodec.intent(ids.next(), intent),
+                        i == 2 ? BetRoomCodec.held(ids.next(), transfer) : BetRoomCodec.rejected(ids.next(), transfer),
+                        BetRoomCodec.locked(ids.next(), i), BetRoomCodec.opened(ids.next(), i + 1))) {
+                    insert.setLong(1, room);
+                    insert.setInt(2, ++seq);
+                    insert.setShort(3, event.kind());
+                    insert.setObject(4, event.recordId());
+                    insert.setBytes(5, event.payload());
+                    insert.addBatch();
+                    if (seq % 512 == 0) {
+                        insert.executeBatch();
+                    }
+                }
+            }
+            insert.executeBatch();
+            update.setInt(1, seq);
+            update.setLong(2, room);
+            assertThat(update.executeUpdate()).isEqualTo(1);
+            c.commit();
+        }
+    }
+
+    @Test
+    void receiptsRecoverColdAndCompactedHistoryAcrossOwners() throws SQLException {
+        var ids = Uuid7Generator.system();
+        for (int rounds : List.of(1_000, 10_000)) {
+            long room = 70_000L + rounds;
+            long seq = rounds * 4L;
+            var first = new PlaceBet(ids.next(), 1, 21, 1, 10);
+            var transfer = ids.next();
+            var live = ids.next();
+            seedReceipts(room, rounds, first, transfer, live);
+            long start = System.nanoTime();
+            var a = serving("receipt-a", room, 1, wallet.port("receipt-a"));
+            Await.until(Duration.ofSeconds(10), () -> store.latestSnapshot(room, seq).isPresent(), "ảnh rút gọn");
+            long coldMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            var image = store.latestSnapshot(room, seq).orElseThrow();
+            assertThat(image.seq()).isEqualTo(seq);
+            assertThat(image.state()[0]).isEqualTo((byte) 5);
+            assertThat(image.state().length).isLessThan(12_000);
+            int retained = a.call(h -> h.ledger().bets().size());
+            assertThat(retained).isLessThanOrEqualTo(64);
+            start = System.nanoTime();
+            var b = serving("receipt-b", room, 2, wallet.port("receipt-b"));
+            assertThat(b.place(first)).isEqualTo(new BetReply(first.actionId(), BetStatus.REJECTED, transfer, 1));
+            long compactMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertThat(statuses(b)).containsEntry(live, BetLedger.Status.HELD).doesNotContainKey(transfer);
+            assertThat(b.place(new PlaceBet(first.actionId(), rounds + 1, 22, 1, 10)))
+                    .isEqualTo(new BetReply(first.actionId(), BetStatus.MISMATCH, null, rounds + 1));
+            assertThat(wallet.holdEffects()).isZero();
+            assertThat(store.head(room).orElseThrow().lastSeq()).isEqualTo(seq);
+            System.out.printf("E3 PG rounds=%d coldMs=%d compactReplayMs=%d bytes=%d%n",
+                    rounds, coldMs, compactMs, image.state().length);
+            assertThat(coldMs).isLessThan(10_000);
+            assertThat(compactMs).isLessThan(10_000);
+
+            var receipts = store.receipts();
+            var key = new Key(first.actionId(), false);
+            var byTransfer = new Key(transfer, true);
+            var found = receipts.find(room, List.of(key, byTransfer));
+            var row = found.get(key);
+            assertThat(row).isNotNull().isEqualTo(found.get(byTransfer));
+            assertThat(receipts.find(room + 1, List.of(key))).isEmpty();
+            assertThat(receipts.archive(room, "receipt-a", 2, seq, List.of(row))).isFalse();
+            assertThat(receipts.archive(room, "receipt-b", 3, seq, List.of(row))).isTrue();
+            var next = new StoredReceipt(ids.next(), 21, ids.next(), row.kind(), 2, row.inputHash(), row.reply());
+            var mismatch = new StoredReceipt(row.actionId(), 21, transfer, row.kind(), row.intentSeq(),
+                    new byte[32], row.reply());
+            assertThatThrownBy(() -> receipts.archive(room, "receipt-b", 3, seq, List.of(next, mismatch)))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(receipts.find(room, List.of(new Key(next.actionId(), false)))).isEmpty();
+        }
     }
 
     @Test
