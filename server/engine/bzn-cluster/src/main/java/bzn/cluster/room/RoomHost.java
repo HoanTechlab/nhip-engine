@@ -90,6 +90,50 @@ public final class RoomHost {
     }
 
     static final long RETRY_MS = 200;
+    static final int MAX_PENDING = 512;
+    static final int MAX_WAITERS = 8;
+    static final int MAX_TICKETS = 10_000;
+    private final Map<UUID, Integer> retryAttempts = new LinkedHashMap<>();
+
+    private long retryDelay(UUID transfer) {
+        int attempt = retryAttempts.merge(transfer, 1, (a, b) -> Math.min(5, a + b));
+        return (RETRY_MS << (attempt - 1)) + Math.floorMod(transfer.hashCode(), 100);
+    }
+
+    private boolean atCapacity() {
+        // Ngân sách theo lệnh đang xử lý, không phụ thuộc độ dài hàng đợi sau khi rút lô.
+        return uncommittedActions.size() + uncommittedSpins.size() + ledger.pendingMoney() >= MAX_PENDING;
+    }
+
+    private void defer(PlaceBet cmd, Object replyTo) {
+        if (deferred.size() >= MAX_PENDING) {
+            limited(cmd, replyTo);
+        } else {
+            deferred.add(new Deferred(cmd, replyTo));
+        }
+    }
+
+    private void limited(PlaceBet cmd, Object target) {
+        io.reply(target, new BetReply(cmd.actionId(), BetStatus.RATE_LIMITED, null, ledger.round()));
+    }
+
+    private void waitForBet(PlaceBet cmd, Object target) {
+        var list = waiters.computeIfAbsent(cmd.actionId(), k -> new ArrayList<>());
+        if (list.size() < MAX_WAITERS) {
+            list.add(target);
+        } else {
+            limited(cmd, target);
+        }
+    }
+
+    private void waitForSpin(PlaySpin cmd, Object target) {
+        var list = spinWaiters.computeIfAbsent(cmd.actionId(), k -> new ArrayList<>());
+        if (list.size() < MAX_WAITERS) {
+            list.add(target);
+        } else {
+            io.reply(target, new SpinReply(SpinStatus.RATE_LIMITED, null, 0));
+        }
+    }
     /** Lưu ảnh chụp lúc trao phòng lỗi liên tiếp quá số lần này thì trả phòng không kèm ảnh (journal vẫn đủ). */
     static final int HANDOFF_SNAPSHOT_ATTEMPTS = 10;
 
@@ -328,7 +372,7 @@ public final class RoomHost {
     public void placeBet(PlaceBet cmd, Object replyTo) {
         switch (phase) {
             case NEW, FENCING, RECOVERING -> {
-                deferred.add(new Deferred(cmd, replyTo));
+                defer(cmd, replyTo);
                 return;
             }
             case HANDING_OFF, STOPPED, HANDED_OFF -> {
@@ -351,7 +395,7 @@ public final class RoomHost {
             } else if (b.status().resolved()) {
                 io.reply(replyTo, reply(b));
             } else {
-                waiters.computeIfAbsent(cmd.actionId(), k -> new ArrayList<>()).add(replyTo);
+                waitForBet(cmd, replyTo);
             }
             return;
         }
@@ -360,7 +404,7 @@ public final class RoomHost {
             if (!queued.equals(cmd)) {
                 io.reply(replyTo, new BetReply(cmd.actionId(), BetStatus.MISMATCH, null, ledger.round()));
             } else {
-                waiters.computeIfAbsent(cmd.actionId(), k -> new ArrayList<>()).add(replyTo);
+                waitForBet(cmd, replyTo);
             }
             return;
         }
@@ -387,7 +431,7 @@ public final class RoomHost {
         }
         if (closing || (opening && cmd.round() == ledger.round() + 1)) {
             // Chờ BETS_LOCKED / ROUND_OPENED commit để trả lời dựa trên sự kiện bền.
-            deferred.add(new Deferred(cmd, replyTo));
+            defer(cmd, replyTo);
             return;
         }
         if (cmd.round() < ledger.round() || (cmd.round() == ledger.round() && !ledger.open())) {
@@ -404,10 +448,14 @@ public final class RoomHost {
             io.reply(replyTo, new BetReply(cmd.actionId(), status, null, ledger.round()));
             return;
         }
+        if (atCapacity() || ledger.roundSize() + uncommittedActions.size() >= MAX_TICKETS) {
+            limited(cmd, replyTo);
+            return;
+        }
         BetIntent intent = new BetIntent(ids.next(), cmd.actionId(), cmd.round(), cmd.userId(), cmd.currency(),
                 cmd.amount(), cmd.selection(), ledger.closesAt());
         uncommittedActions.put(cmd.actionId(), cmd);
-        waiters.computeIfAbsent(cmd.actionId(), k -> new ArrayList<>()).add(replyTo);
+        waitForBet(cmd, replyTo);
         enqueue(BetRoomCodec.intent(ids.next(), intent));
     }
 
@@ -525,6 +573,11 @@ public final class RoomHost {
             replySettlement(replyTo, new SettlementReply(transferId, SettlementStatus.INVALID));
             return;
         }
+        if (queued != null && replyTo != null && queued.replies().size() >= MAX_WAITERS
+                || queued == null && settlementWaiters.size() >= MAX_PENDING) {
+            replySettlement(replyTo, new SettlementReply(transferId, SettlementStatus.UNAVAILABLE));
+            return;
+        }
         var waiting = settlementWaiters.computeIfAbsent(transferId,
                 t -> new SettlementWaiters(payout, new ArrayList<>()));
         if (replyTo != null) {
@@ -571,7 +624,7 @@ public final class RoomHost {
             } else if (existing.outcome() != null) {
                 io.reply(replyTo, spinReply(existing));
             } else {
-                spinWaiters.computeIfAbsent(cmd.actionId(), id -> new ArrayList<>()).add(replyTo);
+                waitForSpin(cmd, replyTo);
             }
             return;
         }
@@ -581,7 +634,11 @@ public final class RoomHost {
             return;
         }
         if (queued != null) {
-            spinWaiters.get(cmd.actionId()).add(replyTo);
+            waitForSpin(cmd, replyTo);
+            return;
+        }
+        if (atCapacity()) {
+            io.reply(replyTo, new SpinReply(SpinStatus.RATE_LIMITED, null, 0));
             return;
         }
         // Module có thể từ chối tham số chi tiết. Chỉ đưa lệnh vào hàng chờ khi đã có kết quả hợp lệ.
@@ -600,7 +657,7 @@ public final class RoomHost {
         var spin = new SpinIntent(ids.next(), cmd.actionId(), cmd.userId(), cmd.currency(), cmd.amount(), draw);
         var record = BetRoomCodec.spin(ids.next(), spin);
         uncommittedSpins.put(cmd.actionId(), cmd);
-        spinWaiters.computeIfAbsent(cmd.actionId(), id -> new ArrayList<>()).add(replyTo);
+        waitForSpin(cmd, replyTo);
         enqueue(record);
     }
 
@@ -619,7 +676,7 @@ public final class RoomHost {
             return;
         }
         if (outcome.status() == SpinOutcome.Status.UNKNOWN) {
-            io.later(RETRY_MS, () -> {
+            io.later(retryDelay(transfer), () -> {
                 if (phase == Phase.SERVING) {
                     issueSpin(transfer);
                 }
@@ -673,7 +730,7 @@ public final class RoomHost {
                 outcomeQueued.add(transferId);
                 enqueue(BetRoomCodec.rejected(ids.next(), transferId));
             }
-            case UNKNOWN -> io.later(RETRY_MS, () -> {
+            case UNKNOWN -> io.later(retryDelay(transferId), () -> {
                 if (phase == Phase.SERVING) {
                     issueHold(transferId);
                 }
@@ -694,7 +751,7 @@ public final class RoomHost {
             outcomeQueued.add(transferId);
             enqueue(BetRoomCodec.excluded(ids.next(), transferId));
         } else {
-            io.later(RETRY_MS, () -> {
+            io.later(retryDelay(transferId), () -> {
                 if (phase == Phase.SERVING) {
                     issueCancel(transferId);
                 }
@@ -719,7 +776,7 @@ public final class RoomHost {
                 outcomeQueued.add(transferId);
                 enqueue(BetRoomCodec.expired(ids.next(), transferId));
             }
-            case UNKNOWN -> io.later(RETRY_MS, () -> {
+            case UNKNOWN -> io.later(retryDelay(transferId), () -> {
                 if (phase == Phase.SERVING) {
                     issueSettlement(transferId);
                 }
@@ -849,7 +906,8 @@ public final class RoomHost {
                 UUID t = BetRoomCodec.readTransferId(rec.payload());
                 boolean ok = ledger.byTransfer(t).map(b -> b.status() == Status.INTENT).orElse(false);
                 if (!ok) {
-                    outcomeQueued.remove(t);
+                    retryAttempts.remove(t);
+                outcomeQueued.remove(t);
                 }
                 yield ok;
             }
@@ -857,7 +915,8 @@ public final class RoomHost {
                 UUID t = BetRoomCodec.readTransferId(rec.payload());
                 boolean ok = ledger.byTransfer(t).map(b -> b.status() == Status.EXCLUDING).orElse(false);
                 if (!ok) {
-                    outcomeQueued.remove(t);
+                    retryAttempts.remove(t);
+                outcomeQueued.remove(t);
                 }
                 yield ok;
             }
@@ -890,6 +949,7 @@ public final class RoomHost {
             }
             case BetRoomCodec.BET_HELD, BetRoomCodec.BET_REJECTED, BetRoomCodec.BET_EXCLUDED -> {
                 UUID t = BetRoomCodec.readTransferId(rec.payload());
+                retryAttempts.remove(t);
                 outcomeQueued.remove(t);
                 ledger.byTransfer(t).ifPresent(this::answer);
             }
@@ -917,6 +977,7 @@ public final class RoomHost {
             }
             case BetRoomCodec.SPIN_RESOLVED -> {
                 UUID transfer = BetRoomCodec.readResolvedSpin(rec.payload()).transferId();
+                retryAttempts.remove(transfer);
                 outcomeQueued.remove(transfer);
                 var spin = ledger.spinByTransfer(transfer);
                 answerSpin(spin.intent().actionId(), spinReply(spin));
@@ -931,11 +992,13 @@ public final class RoomHost {
             case BetRoomCodec.SETTLEMENT -> issueSettlement(BetRoomCodec.readPayout(rec.payload()).transferId());
             case BetRoomCodec.BET_EXPIRED -> {
                 UUID transfer = BetRoomCodec.readTransferId(rec.payload());
+                retryAttempts.remove(transfer);
                 outcomeQueued.remove(transfer);
                 issueSettlement(transfer);
             }
             case BetRoomCodec.BET_SETTLED -> {
                 UUID transfer = BetRoomCodec.readTransferId(rec.payload());
+                retryAttempts.remove(transfer);
                 outcomeQueued.remove(transfer);
                 answerSettlement(transfer, SettlementStatus.FINISHED);
             }
@@ -1065,6 +1128,7 @@ public final class RoomHost {
         phase = Phase.FAULTED;
         faultStage = stage;
         faultCause = cause;
+        retryAttempts.clear();
         queue.clear();
         inFlight = null;
         uncommittedActions.clear();
@@ -1108,6 +1172,7 @@ public final class RoomHost {
         List.copyOf(settlementWaiters.keySet()).forEach(t -> answerSettlement(t, SettlementStatus.MOVED));
         deferred.forEach(d -> io.reply(d.replyTo(), moved(d.cmd())));
         deferred.clear();
+        retryAttempts.clear();
         queue.clear();
         inFlight = null;
         io.stopped(roomId, reason);

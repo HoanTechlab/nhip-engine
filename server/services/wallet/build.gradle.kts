@@ -11,7 +11,7 @@ dependencies {
 }
 
 tasks.test {
-    useJUnitPlatform { excludeTags("load") }
+    useJUnitPlatform { excludeTags("load", "bound") }
 }
 
 // T-S3-6: đo tải trên PostgreSQL ghi bền. Tham số: -Pload.players=100000 -Pload.seconds=60 -Pload.clients=512
@@ -45,4 +45,13 @@ tasks.register<Sync>("drillDist") {
     from(tasks.jar, drillJar)
     from(sourceSets.test.get().runtimeClasspath.filter { it.isFile && it.name.endsWith(".jar") })
     into(layout.buildDirectory.dir("drill/lib"))
+}
+
+tasks.register<Test>("boundTest") {
+    description = "T-BOUND: tải gấp đôi mức đo trên ví cục bộ trong 60 giây"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("bound") }
+    outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true }
 }

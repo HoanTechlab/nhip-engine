@@ -17,6 +17,8 @@ class RoundWalletTest {
 
     @Test
     void settlementWithoutStateIsRetriedNotRejected() {
+        assertThat(RoundWallet.settlementOutcome(WalletResult.of(WalletStatus.OVERLOADED), TxState.POSTED))
+                .isEqualTo(SettlementOutcome.UNKNOWN);
         assertThat(RoundWallet.settlementOutcome(WalletResult.of(WalletStatus.DUPLICATE), TxState.POSTED))
                 .isEqualTo(SettlementOutcome.UNKNOWN);
         assertThat(RoundWallet.settlementOutcome(WalletResult.of(WalletStatus.OK), TxState.COMMITTED))

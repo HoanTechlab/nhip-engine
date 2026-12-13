@@ -76,7 +76,7 @@ final class StateRoom {
             return null;
         }
         if (pending != null) {
-            if (!pending.actionId().equals(actionId)) {
+            if (!pending.actionId().equals(actionId) || waiters.size() >= RoomHost.MAX_WAITERS) {
                 reject(target, RoomHost.CommandStatus.BUSY);
             } else if (!pending.matches(request)) {
                 reject(target, RoomHost.CommandStatus.MISMATCH);

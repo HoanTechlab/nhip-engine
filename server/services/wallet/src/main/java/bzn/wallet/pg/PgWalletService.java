@@ -105,6 +105,21 @@ public final class PgWalletService implements WalletService {
     private final List<Future<?>> laneTasks = new ArrayList<>();
     private volatile boolean running;
     private int sampleEvery;
+    private int queueCapacity = 1024;
+    private int reserved = 128;
+
+    public PgWalletService queueLimits(int capacity, int reservedForCompletion) {
+        if (running || reservedForCompletion < 1 || reservedForCompletion >= capacity) {
+            throw new IllegalArgumentException("Cần chừa từ 1 đến capacity - 1 chỗ trước khi chạy ví");
+        }
+        queueCapacity = capacity;
+        reserved = reservedForCompletion;
+        return this;
+    }
+
+    public int queueDepth(int lane) {
+        return lanes[lane].queue.size();
+    }
 
     /** 0 tắt, 1 đo hết, N lấy mẫu trung bình 1/N lệnh. Cấu hình trước khi khởi động. */
     public PgWalletService measureEvery(int n) {
@@ -192,7 +207,7 @@ public final class PgWalletService implements WalletService {
                     mine.add(p);
                 }
             }
-            lanes[i] = new Lane(this, i, mine.stream().mapToInt(Integer::intValue).toArray());
+            lanes[i] = new Lane(this, i, mine.stream().mapToInt(Integer::intValue).toArray(), queueCapacity, reserved);
             laneTasks.add(threads.submit(lanes[i]));
         }
         if (config.applierEveryMillis() > 0) {
@@ -319,7 +334,11 @@ public final class PgWalletService implements WalletService {
         }
         Op op = new Op(r, p, epoch, hash, f, timing);
         Lane lane = lanes[p % lanes.length];
-        lane.queue.add(op);
+        if (!lane.offer(op)) {
+            metrics.overloaded.increment();
+            finish(op, WalletResult.of(WalletStatus.OVERLOADED));
+            return f;
+        }
         if (!running && lane.queue.remove(op)) {
             // Dừng đúng lúc đang thêm: làn có thể đã thoát; lệnh chưa chạy, bên gọi gửi lại.
             finish(op, WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));

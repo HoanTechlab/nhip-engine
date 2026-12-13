@@ -118,6 +118,8 @@ public final class WalletMain {
         try (var wallet = new PgWalletService(pool, settings, Clock.system(),
                 WalletBalanceRoutes.publisher(nats.jetStream(), stream),
                 Boolean.parseBoolean(setting("RETAIN_BALANCE_EVENTS", "false")))
+                .queueLimits(Integer.parseInt(setting("QUEUE_CAPACITY", "1024")),
+                        Integer.parseInt(setting("QUEUE_RESERVED", "128")))
                 .measureEvery(Integer.parseInt(setting("MEASURE_EVERY", "0")))) {
             if (managed) {
                 wallet.startManaged();

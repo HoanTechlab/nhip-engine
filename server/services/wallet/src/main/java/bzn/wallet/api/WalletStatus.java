@@ -22,5 +22,7 @@ public enum WalletStatus {
     /** Node này không còn là chủ phân vùng (đã bị rào): gửi tới chủ mới. */
     NOT_OWNER,
     OUTCOME_UNKNOWN,
-    INVALID
+    INVALID,
+    /** Chưa nhận lần gửi này. Lần trước cùng mã có thể đã ghi, luôn thử lại đúng mã. */
+    OVERLOADED
 }
