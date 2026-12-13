@@ -6,6 +6,8 @@ import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import io.nats.client.Nats;
+import io.nats.client.Options;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -52,11 +54,16 @@ public final class IdentityMain {
 
         Clock clock = Clock.system();
         var shutdown = new CountDownLatch(1);
+        boolean standalone = Boolean.parseBoolean(get("STANDALONE", "false"));
+        var bus = standalone ? null : Nats.connect(new Options.Builder()
+                .servers(required("WALLET_NATS_URLS").split(",")).maxReconnects(-1)
+                .connectionName("identity-wallet").build());
         try (var pool = new HikariDataSource(config);
                 var scheduler = Executors.newSingleThreadScheduledExecutor()) {
             var service = new IdentityService(pool, clock, (user, id, otp) -> deliver(inbox, user, id, otp),
                     otpKey, keys, required("ACTIVE_KID"), get("ISSUER", IdentityService.ISSUER),
-                    get("AUDIENCE", IdentityService.AUDIENCE));
+                    get("AUDIENCE", IdentityService.AUDIENCE),
+                    standalone ? user -> { } : new PlayerWalletClient(bus, required("WALLET_REGION")));
             int port = Integer.parseInt(get("PORT", "0"));
             boolean secure = !Boolean.parseBoolean(get("LOCAL_HTTP_COOKIE", "false"));
             try (var http = new IdentityHttpServer(service, clock, port, required("ORIGIN"), secure)) {
@@ -64,6 +71,10 @@ public final class IdentityMain {
                 Runtime.getRuntime().addShutdownHook(new Thread(shutdown::countDown, "identity-stop"));
                 System.out.println("IDENTITY_READY port=" + http.port());
                 shutdown.await();
+            }
+        } finally {
+            if (bus != null) {
+                bus.close();
             }
         }
     }

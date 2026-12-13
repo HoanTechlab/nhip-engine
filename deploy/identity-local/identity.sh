@@ -61,6 +61,7 @@ case "${1:-}" in
         systemd-run --user --unit="$unit" --working-directory="$root" --property=Restart=on-failure \
             --setenv="JAVA_HOME=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")}" \
             --setenv="BZN_ID_DB_URL=jdbc:postgresql://127.0.0.1:$BZN_ID_LOCAL_DB_PORT/identity" \
+            --setenv="BZN_ID_STANDALONE=true" \
             --setenv="BZN_ID_DB_USER=identity" \
             --setenv="BZN_ID_PORT=$port" \
             --setenv="BZN_ID_ORIGIN=http://127.0.0.1:$port" \

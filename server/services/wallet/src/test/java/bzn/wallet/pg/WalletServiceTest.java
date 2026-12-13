@@ -77,6 +77,28 @@ class WalletServiceTest {
     }
 
     @Test
+    void openTwoCurrenciesOnceWithoutResetAndRefuseFencedCreator() throws Exception {
+        long user = newPlayer(129);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var a = pool.submit(() -> svc.ensurePlayer(user));
+            var b = pool.submit(() -> svc.ensurePlayer(user));
+            assertThat(a.get()).isTrue();
+            assertThat(b.get()).isTrue();
+        }
+        assertBalance(user, 129, 0);
+        assertThat(db.balance(user, CHIP)).containsExactly(0, 0);
+        assertThat(svc.balances(user).get()).hasSize(2);
+        assertThat(svc.ensurePlayer(-1)).isFalse();
+        long fresh = NEXT_USER.getAndIncrement();
+        try (var replacement = service("next", 1, AccountIds.partition(fresh)).start()) {
+            assertThat(svc.ensurePlayer(fresh)).isFalse();
+            assertThat(svc.balances(fresh).get()).isEmpty();
+            assertThat(replacement.ensurePlayer(fresh)).isTrue();
+            assertThat(replacement.balances(fresh).get()).hasSize(2);
+        }
+    }
+
+    @Test
     void admissionReservesCompletionCapacityWithoutReordering() throws Exception {
         long user = newPlayer(1000);
         int partition = AccountIds.partition(user);

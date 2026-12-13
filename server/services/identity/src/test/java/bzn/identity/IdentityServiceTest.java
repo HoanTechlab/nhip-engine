@@ -3,7 +3,11 @@ package bzn.identity;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import bzn.cell.PlayerWalletRoutes;
 import bzn.core.time.Clock;
+import bzn.wallet.WalletSchema;
+import bzn.wallet.pg.PgWalletService;
+import io.nats.client.Nats;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
@@ -106,6 +110,48 @@ class IdentityServiceTest {
         var second = identity.login("bob", PASSWORD);
         rejects(IdentityService.Error.INVALID_OTP, () -> identity.verify(first.challengeId(), valid));
         assertThat(identity.verify(second.challengeId(), codes.get(second.challengeId())).accessToken()).isNotEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("try")
+    void opensVinAndXuAcrossNatsBeforeGrantEvenIfFirstResponseIsLost() throws Exception {
+        try (var pg = BznContainers.postgres(); var bus = BznContainers.nats()) {
+            pg.start();
+            bus.start();
+            var wallets = new PGSimpleDataSource();
+            wallets.setURL(pg.getJdbcUrl());
+            wallets.setUser(pg.getUsername());
+            wallets.setPassword(pg.getPassword());
+            WalletSchema.migrate(wallets);
+            var nats = Nats.connect(BznContainers.natsUrl(bus));
+            try (var wallet = new PgWalletService(wallets, PgWalletService.Config.defaults("id").withLanes(1),
+                    Clock.system(), null).start(); var routes = new PlayerWalletRoutes(nats, "test", wallet)) {
+                nats.flush(java.time.Duration.ofSeconds(3));
+                var client = new PlayerWalletClient(nats, "test");
+                var attempts = new AtomicLong();
+                var identity = new IdentityService(ds, time::get, (user, id, code) -> codes.put(id, code),
+                        OTP_KEY, keys, "test", IdentityService.ISSUER, IdentityService.AUDIENCE, user -> {
+                            client.accept(user);
+                            if (attempts.incrementAndGet() == 1) {
+                                throw new IllegalStateException("Mất phản hồi mở ví");
+                            }
+                        });
+                var signup = identity.register("dora.wallet", PASSWORD);
+                UUID id = signup.challengeId();
+                assertThatThrownBy(() -> identity.verify(id, codes.get(id))).isInstanceOf(IllegalStateException.class);
+                var grant = identity.verify(id, codes.get(id));
+                long user = Long.parseLong(SignedJWT.parse(grant.accessToken()).getJWTClaimsSet().getSubject());
+                var balances = wallet.balances(user).get();
+                assertThat(balances).extracting(b -> b.currency()).containsExactly(1, 2);
+                assertThat(balances).allMatch(b -> b.available() == 0 && b.held() == 0);
+                assertThat(identity.refresh(grant.refreshToken()).accessToken()).isNotEmpty();
+                assertThat(wallet.balances(user).get()).isEqualTo(balances);
+                assertThat(attempts.get()).isEqualTo(3);
+                rejects(IdentityService.Error.INVALID_OTP, () -> identity.verify(id, codes.get(id)));
+            } finally {
+                nats.close();
+            }
+        }
     }
 
     @Test
