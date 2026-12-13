@@ -196,7 +196,7 @@ public final class RoundRoomRoutes implements AutoCloseable {
     private void dispatch(RoomHost host, RoomHead head, String inbox, java.util.function.Consumer<RoomHost> action) {
         if (host.phase() == RoomHost.Phase.SERVING && host.epoch() == head.ownerEpoch()) {
             action.accept(host);
-        } else if (host.phase() == RoomHost.Phase.FAULTED) {
+        } else if (host.phase() == RoomHost.Phase.FAULTED || host.phase() == RoomHost.Phase.RECONCILING) {
             error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
         } else {
             error(inbox, ErrorCode.ERROR_CODE_ROOM_MOVED);

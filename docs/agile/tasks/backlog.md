@@ -35,6 +35,14 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | C2 | Sảnh mẫu dùng một kết nối cho nhiều trò, hai màn hình chung ví, tự sửa khi lỡ sự kiện cuối | Có khung ứng dụng, thành phần hiển thị và sảnh web. Chưa nghiệm thu hũ và toàn bộ bộ trò theo kế hoạch |
 | E3 | Biên nhận bền và giới hạn lịch sử trong ảnh chụp | Đạt 1.000 và 10.000 ván, gồm đổi chủ trên PostgreSQL. [Biên bản E10-02](../sprints/E10-02.md) |
 
+### Đợt II · Lõi mở rộng
+
+| ID | Điều kiện nghiệm thu | Kết quả |
+| --- | --- | --- |
+| E4 | Tách bộ xử lý, kiểm thứ tự, ảnh V1 đến V4, sổ tiền và qua nửa đêm | Đạt trên mô phỏng và PostgreSQL cục bộ. [Biên bản E10-02](../sprints/E10-02.md) |
+| E5 | Hạn tuyệt đối và phiên bản luật của kết quả có thể phát lại | Còn kiểm lệch đồng hồ, trùng lịch và ranh giới truy cập của luật |
+| E6 | Ràng buộc mã băm gói luật với phiên bản, loại và quyền đọc | Chưa nghiệm thu nâng gói luật khi đang có phòng |
+
 ### Engine nạp luật (đã xong)
 
 | ID | Phụ trách | Tiêu chí chấp nhận | Trạng thái |

@@ -132,7 +132,7 @@ class OwnershipWalletNetworkTest {
         assertThat(originalReply).isNotDone();
 
         b.claim(1);
-        b.awaitPhase(Phase.SERVING);
+        b.awaitPhase(exclude ? Phase.RECONCILING : Phase.SERVING);
         assertThat(journal.head(ROOM)).hasValueSatisfying(h -> {
             assertThat(h.ownerNode()).isEqualTo("B");
             assertThat(h.ownerEpoch()).isEqualTo(2);
@@ -147,6 +147,7 @@ class OwnershipWalletNetworkTest {
             firstRequest = oldHold; // giữ lại đúng nội dung, mã và hạn của ý định trước rào
         }
         BetStatus end = exclude ? BetStatus.EXCLUDED : BetStatus.HELD;
+        b.awaitPhase(Phase.SERVING);
         BetReply onB = (BetReply) b.place(bet);
         assertThat(onB.status()).isEqualTo(end);
         assertThat(onB.transferId()).isEqualTo(transfer);

@@ -28,6 +28,7 @@ final class RoomHarness implements RoomIo {
     Snapshot snapshot;
     ReceiptIo receipts;
     int releases;
+    final List<RoomHost.Phase> announcements = new ArrayList<>();
 
     @Override public ReceiptIo receipts() { return receipts; }
 
@@ -70,6 +71,7 @@ final class RoomHarness implements RoomIo {
     @Override public void cancel(Journaled<ExcludeDecision> decision) { cancels.add(decision.value()); }
     @Override public void settle(Journaled<SettlementDecision> decision) { settlements.add(decision.value()); }
     @Override public void spin(Journaled<SpinIntent> intent) { spins.add(intent.value()); }
+    @Override public void stateChanged(RoomHost h) { announcements.add(h.phase()); }
     @Override public void saveSnapshot(long room, Snapshot value) { snapshot = value; }
     @Override public void reply(Object target, RoomHost.Reply value) { replies.add(value); }
     @Override public void later(long delay, Runnable action) { timers.add(action); }

@@ -30,6 +30,7 @@ import bzn.wallet.api.WalletService;
 import bzn.wallet.api.WalletStatus;
 import bzn.wallet.pg.PgWalletService;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -92,6 +93,68 @@ class RoundSettlementTest {
             rig.assertBalance(2, 1_150);
             rig.assertBalance(3, 1_000);
             rig.assertBalance(4, 1_000);
+            rig.assertBalancedLedger();
+            assertThat(rig.errors).isEmpty();
+        }
+    }
+
+    @Test
+    void twoBurstsAndFullReplayAfterTakeoverMoveMoneyExactlyOnce() throws Exception {
+        try (var rig = new Rig()) {
+            var a = rig.claim("A", 0, rig.wallet);
+            var commands = new ArrayList<PlaceBet>();
+            var transfers = new ArrayList<UUID>();
+            for (int round = 1; round <= 2; round++) {
+                var sent = new ArrayList<CompletableFuture<BetReply>>();
+                for (int i = 0; i < 64; i++) {
+                    var cmd = new PlaceBet(IDS.next(), round, 1, VIN, 5);
+                    commands.add(cmd);
+                    sent.add(sendBet(a, cmd));
+                }
+                var ids = new ArrayList<UUID>();
+                for (var future : sent) {
+                    var reply = await(future);
+                    assertThat(reply.status()).isEqualTo(BetStatus.HELD);
+                    ids.add(reply.transferId());
+                }
+                transfers.addAll(ids);
+                closeBets(a);
+                var posted = ids.stream().map(id -> settle(a, id, 6)).toList();
+                for (var future : posted) {
+                    assertThat(await(future).status()).isEqualTo(SettlementStatus.FINISHED);
+                }
+                a.submit(h -> h.advanceRound(null));
+                long next = round + 1L;
+                until(() -> read(a, h -> h.ledger().round()) == next);
+                long seq = read(a, RoomHost::lastSeq);
+                until(() -> rig.journal.latestSnapshot(ROOM, seq)
+                        .filter(image -> image.seq() == seq && image.state()[0] == 5).isPresent());
+                rig.assertBalance(1, 1_000 + round * 64L);
+            }
+            assertThat(transfers).hasSize(128).doesNotHaveDuplicates();
+            var events = rig.events();
+            assertThat(events).filteredOn(e -> e.kind() == BetRoomCodec.BET_INTENT)
+                    .extracting(e -> BetRoomCodec.readIntent(e.payload()).actionId())
+                    .containsExactlyElementsOf(commands.stream().map(PlaceBet::actionId).toList());
+            assertThat(events).filteredOn(e -> e.kind() == BetRoomCodec.BET_SETTLED).hasSize(128);
+            var walletCalls = new CopyOnWriteArrayList<WalletRequest>();
+            var b = rig.claim("B", 1, rig.walletThrough(request -> {
+                walletCalls.add(request);
+                return rig.wallet.submit(request);
+            }));
+            int retained = read(b, h -> h.ledger().bets().size());
+            assertThat(retained).isZero();
+            var replay = commands.stream().map(cmd -> sendBet(b, cmd)).toList();
+            var settleAgain = transfers.stream().map(id -> settle(b, id, 6)).toList();
+            for (int i = 0; i < commands.size(); i++) {
+                var cmd = commands.get(i);
+                assertThat(await(replay.get(i)))
+                        .isEqualTo(new BetReply(cmd.actionId(), BetStatus.HELD, transfers.get(i), cmd.round()));
+                assertThat(await(settleAgain.get(i)).status()).isEqualTo(SettlementStatus.FINISHED);
+            }
+            assertThat(walletCalls).isEmpty();
+            assertThat(rig.events()).hasSameSizeAs(events);
+            rig.assertBalance(1, 1_128);
             rig.assertBalancedLedger();
             assertThat(rig.errors).isEmpty();
         }
@@ -212,10 +275,14 @@ class RoundSettlementTest {
         }
     }
 
-    private static UUID putBet(HostHandle handle, PlaceBet bet) throws Exception {
+    private static CompletableFuture<BetReply> sendBet(HostHandle handle, PlaceBet bet) {
         var reply = new CompletableFuture<BetReply>();
         handle.submit(host -> host.placeBet(bet, (RoundRoomRoutes.ReplyTo) r -> reply.complete((BetReply) r)));
-        BetReply accepted = await(reply);
+        return reply;
+    }
+
+    private static UUID putBet(HostHandle handle, PlaceBet bet) throws Exception {
+        BetReply accepted = await(sendBet(handle, bet));
         assertThat(accepted.status()).isEqualTo(BetStatus.HELD);
         return accepted.transferId();
     }
