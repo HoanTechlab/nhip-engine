@@ -32,15 +32,18 @@ import java.util.function.Consumer;
 
 /**
  * {@link RoomIo} thật: lời gọi chặn tới PostgreSQL và ví chạy trên luồng ảo; kết quả đưa lại hộp thư của phòng.
- * Lỗi CSDL/ví ({@link JournalUnavailableException}, ngoại lệ của cổng ví) được hiểu là KHÔNG RÕ kết quả. Lỗi bất ngờ
- * khác khi ghi hoặc đọc journal cô lập phòng (E1) thay vì để phòng chờ mãi một kết quả không bao giờ tới. Lỗi khi gửi
- * trả lời không bao giờ lọt vào máy trạng thái của phòng: trả lời mất thì client gửi lại cùng mã.
+ * Lỗi CSDL/ví ({@link JournalUnavailableException}, ngoại lệ của cổng ví) được hiểu là KHÔNG RÕ kết quả; lỗi bất ngờ
+ * của ví được ghi log (có giới hạn) để vòng gửi lại không âm thầm. Lỗi bất ngờ khác khi ghi hoặc đọc journal cô lập
+ * phòng (E1) thay vì để phòng chờ mãi một kết quả không bao giờ tới. Lỗi khi gửi trả lời hoặc khi phát trạng thái phòng
+ * (phần trình bày) không bao giờ lọt vào máy trạng thái của phòng: client gửi lại cùng mã hoặc đọc lại ảnh chụp.
  */
 public final class JdbcRoomIo implements RoomIo {
 
     private static final Logger LOG = System.getLogger(JdbcRoomIo.class.getName());
-    private static final long RULE_LOG_EVERY_NANOS = TimeUnit.SECONDS.toNanos(10);
+    private static final long LOG_EVERY_NANOS = TimeUnit.SECONDS.toNanos(10);
     private static final int DETAIL_LIMIT = 2_000;
+    private static final long FAULT_RECORD_RETRY_MS = 1_000;
+    private static final long FAULT_RECORD_RETRY_MAX_MS = 30_000;
 
     private final String node;
     private final JournalStore store;
@@ -54,9 +57,9 @@ public final class JdbcRoomIo implements RoomIo {
     private final Consumer<RoomHost> onStateChanged;
     private final Clock clock;
     private RoomHost host;
-    private long ruleLoggedAt;
-    private boolean ruleLogged;
-    private long rulesSuppressed;
+    private final Throttle ruleLog = new Throttle();
+    private final Throttle walletLog = new Throttle();
+    private final Throttle presentationLog = new Throttle();
 
     public JdbcRoomIo(String node, JournalStore store, WalletPort wallet, Executor blocking, Mailbox mailbox,
                       ScheduledExecutorService timer, BiConsumer<Object, RoomHost.Reply> replies, HostHandle handle,
@@ -108,8 +111,21 @@ public final class JdbcRoomIo implements RoomIo {
     }
 
     /** Lỗi bất ngờ ở tầng journal: cô lập phòng thay vì để phòng chờ mãi. */
-    private void unexpected(String stage, RuntimeException failure) {
+    private void unexpected(String stage, Throwable failure) {
         post(h -> h.fault(stage, failure));
+    }
+
+    /** Ví lỗi bất ngờ: coi như không rõ (phòng gửi lại cùng mã) nhưng không để vòng gửi lại âm thầm. */
+    private void walletFailed(String op, UUID transferId, Throwable failure) {
+        long skipped = walletLog.admit(clock.nanos());
+        if (skipped >= 0) {
+            LOG.log(Level.ERROR, "Gọi ví " + op + " cho " + transferId + " ở phòng " + handle.roomId()
+                    + " lỗi bất ngờ; coi như chưa rõ, sẽ gửi lại cùng mã" + suppressed(skipped), failure);
+        }
+    }
+
+    private static String suppressed(long skipped) {
+        return skipped > 0 ? " (bỏ qua " + skipped + " lỗi trong 10 giây trước)" : "";
     }
 
     @Override
@@ -120,7 +136,7 @@ public final class JdbcRoomIo implements RoomIo {
                 r = store.fence(roomId, node, seenEpoch);
             } catch (JournalUnavailableException e) {
                 r = OptionalLong.empty(); // không rõ: node thấy mình là chủ mà không giữ phòng thì giành lại
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 LOG.log(Level.ERROR, "Rào phòng " + roomId + " lỗi bất ngờ; coi như không rõ", e);
                 r = OptionalLong.empty();
             }
@@ -139,7 +155,7 @@ public final class JdbcRoomIo implements RoomIo {
                         .orElse(Recovery.failure());
             } catch (JournalUnavailableException e) {
                 r = Recovery.failure();
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 unexpected("journal.recover", e);
                 return;
             }
@@ -160,7 +176,7 @@ public final class JdbcRoomIo implements RoomIo {
                 o = new AppendOutcome.Denied(e.rateLimited());
             } catch (JournalUnavailableException e) {
                 o = new AppendOutcome.Unknown();
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 unexpected("journal.append", e); // có thể đã ghi: chủ sau đọc lại journal
                 return;
             }
@@ -176,7 +192,8 @@ public final class JdbcRoomIo implements RoomIo {
             HoldOutcome o;
             try {
                 o = wallet.hold(intent);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
+                walletFailed("hold", t, e);
                 o = HoldOutcome.UNKNOWN;
             }
             HoldOutcome result = o;
@@ -191,7 +208,8 @@ public final class JdbcRoomIo implements RoomIo {
             boolean ok;
             try {
                 ok = wallet.cancel(decision);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
+                walletFailed("cancel", t, e);
                 ok = false;
             }
             boolean result = ok;
@@ -206,8 +224,18 @@ public final class JdbcRoomIo implements RoomIo {
             SettlementOutcome outcome;
             try {
                 outcome = wallet.settle(decision);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
+                walletFailed("settle", transferId, e);
                 outcome = SettlementOutcome.UNKNOWN;
+            }
+            if (outcome == SettlementOutcome.REJECTED) {
+                // Chốt đã ghi journal mà ví từ chối dứt khoát: ván không đi tiếp được. Phòng chưa tự cô lập vì cổng ví
+                // diễn tập trả REJECTED cho mọi lệnh chốt; ít nhất không để việc này âm thầm.
+                long skipped = walletLog.admit(clock.nanos());
+                if (skipped >= 0) {
+                    LOG.log(Level.ERROR, "Ví từ chối chốt " + transferId + " ở phòng " + handle.roomId()
+                            + "; vé chưa chốt được, cần kiểm sổ ví và journal" + suppressed(skipped));
+                }
             }
             SettlementOutcome result = outcome;
             post(h -> h.onSettlementResult(transferId, result));
@@ -220,7 +248,8 @@ public final class JdbcRoomIo implements RoomIo {
             SpinOutcome outcome;
             try {
                 outcome = wallet.spin(intent);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
+                walletFailed("spin", intent.value().transferId(), e);
                 outcome = SpinOutcome.of(SpinOutcome.Status.UNKNOWN);
             }
             SpinOutcome result = outcome;
@@ -230,7 +259,16 @@ public final class JdbcRoomIo implements RoomIo {
 
     @Override
     public void roundChanged(RoomHost room) {
-        onStateChanged.accept(room);
+        try {
+            onStateChanged.accept(room);
+        } catch (RuntimeException e) {
+            // Phần trình bày (NATS, view hoặc outcome của luật) lỗi không được cô lập một phòng đang chạy đúng: client
+            // đọc lại ảnh chụp khi cần, lần phát sau sẽ đúng.
+            long skipped = presentationLog.admit(clock.nanos());
+            if (skipped >= 0) {
+                LOG.log(Level.ERROR, "Không phát được trạng thái phòng " + room.roomId() + suppressed(skipped), e);
+            }
+        }
     }
 
     @Override
@@ -240,7 +278,7 @@ public final class JdbcRoomIo implements RoomIo {
             try {
                 store.saveSnapshot(roomId, snapshot);
                 ok = true;
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 LOG.log(Level.WARNING, "Chưa lưu được ảnh chụp phòng " + roomId + " tại seq " + snapshot.seq(), e);
                 ok = false;
             }
@@ -255,7 +293,7 @@ public final class JdbcRoomIo implements RoomIo {
             boolean ok;
             try {
                 ok = store.release(roomId, node, epoch);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 LOG.log(Level.WARNING, "Chưa trả được phòng " + roomId, e);
                 ok = false;
             }
@@ -292,28 +330,36 @@ public final class JdbcRoomIo implements RoomIo {
     public void faulted(long roomId, long epoch, String stage, Throwable cause) {
         LOG.log(Level.ERROR, "Phòng " + roomId + " bị cô lập ở bước " + stage + " (node " + node + ", thế hệ " + epoch
                 + "); vẫn giữ quyền chủ, cần sửa luật hoặc dữ liệu rồi khởi động lại node", cause);
-        String detail = describe(cause);
+        recordFault(roomId, epoch, stage, describe(cause), FAULT_RECORD_RETRY_MS);
+    }
+
+    /**
+     * Ghi lỗi cô lập cho giám sát; kho journal lỗi thì thử lại có giãn cách chừng nào phòng còn bị cô lập (ghi trùng
+     * không sao: mỗi thế hệ một dòng). Không ghi được thì cảnh báo không bật, nên không bỏ cuộc sau một lần.
+     */
+    private void recordFault(long roomId, long epoch, String stage, String detail, long retryMs) {
         submit(() -> {
             try {
                 store.recordFault(roomId, epoch, node, stage, detail);
-            } catch (RuntimeException e) {
-                LOG.log(Level.WARNING, "Chưa ghi được lỗi cô lập của phòng " + roomId, e);
+            } catch (RuntimeException | Error e) {
+                LOG.log(Level.WARNING, "Chưa ghi được lỗi cô lập của phòng " + roomId + "; thử lại sau " + retryMs
+                        + " ms", e);
+                later(retryMs, () -> {
+                    if (host != null && host.phase() == RoomHost.Phase.FAULTED) {
+                        recordFault(roomId, epoch, stage, detail, Math.min(retryMs * 2, FAULT_RECORD_RETRY_MAX_MS));
+                    }
+                });
             }
         });
     }
 
     @Override
     public void ruleRejected(long roomId, String stage, RuntimeException cause) {
-        long now = clock.nanos();
-        if (ruleLogged && now - ruleLoggedAt < RULE_LOG_EVERY_NANOS) {
-            rulesSuppressed++;
-            return;
+        long skipped = ruleLog.admit(clock.nanos());
+        if (skipped >= 0) {
+            LOG.log(Level.ERROR, "Luật của phòng " + roomId + " lỗi ở bước " + stage + "; chỉ từ chối lệnh"
+                    + suppressed(skipped), cause);
         }
-        LOG.log(Level.ERROR, "Luật của phòng " + roomId + " lỗi ở bước " + stage + "; chỉ từ chối lệnh"
-                + (rulesSuppressed > 0 ? " (bỏ qua " + rulesSuppressed + " lỗi trong 10 giây trước)" : ""), cause);
-        ruleLogged = true;
-        ruleLoggedAt = now;
-        rulesSuppressed = 0;
     }
 
     /** Tên lỗi, thông điệp và vài khung đầu của ngăn xếp: đủ để biết lỗi nằm ở module luật nào. */
@@ -333,5 +379,25 @@ public final class JdbcRoomIo implements RoomIo {
     public void stopped(long roomId, RoomHost.Phase reason) {
         handle.markStopped();
         onStopped.accept(reason);
+    }
+
+    /** Tối đa một dòng log mỗi 10 giây cho một loại lỗi của một phòng; gọi từ nhiều luồng ảo nên có khoá. */
+    private static final class Throttle {
+        private boolean used;
+        private long at;
+        private long skipped;
+
+        /** Số dòng đã bỏ qua kể từ dòng trước nếu được ghi lần này; -1 nếu lần này cũng bỏ qua. */
+        synchronized long admit(long now) {
+            if (used && now - at < LOG_EVERY_NANOS) {
+                skipped++;
+                return -1;
+            }
+            long out = skipped;
+            used = true;
+            at = now;
+            skipped = 0;
+            return out;
+        }
     }
 }

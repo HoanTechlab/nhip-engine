@@ -8,11 +8,18 @@ import bzn.cluster.node.Rendezvous;
 import bzn.cluster.room.BetIntent;
 import bzn.cluster.room.BetLedger;
 import bzn.cluster.room.BetRoomCodec;
+import bzn.cluster.room.ExcludeDecision;
+import bzn.cluster.room.HoldOutcome;
+import bzn.cluster.room.Journaled;
 import bzn.cluster.room.RoomHost;
 import bzn.cluster.room.RoomHost.BetReply;
 import bzn.cluster.room.RoomHost.BetStatus;
 import bzn.cluster.room.RoomHost.PlaceBet;
 import bzn.cluster.room.RoundRules;
+import bzn.cluster.room.SettlementDecision;
+import bzn.cluster.room.SettlementOutcome;
+import bzn.cluster.room.SpinIntent;
+import bzn.cluster.room.SpinOutcome;
 import bzn.core.id.Uuid7;
 import bzn.core.id.Uuid7Generator;
 import bzn.core.time.Clock;
@@ -25,6 +32,7 @@ import bzn.journal.RoomHead;
 import bzn.journal.RoomLoad;
 import bzn.journal.Snapshot;
 import bzn.runtime.RuntimeNode;
+import bzn.runtime.WalletPort;
 import bzn.testkit.containers.BznContainers;
 import bzn.wallet.WalletSchema;
 import bzn.wallet.api.TxState;
@@ -37,12 +45,14 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.AfterAll;
@@ -120,7 +130,7 @@ class RoomFaultIsolationTest {
         long healthy = 72;
         journal.createRoom(faulty);
         journal.createRoom(healthy);
-        var rules = Map.of(faulty, new TestRules(2_000), healthy, new TestRules(2_000));
+        var rules = Map.of(faulty, new TestRules(5_000), healthy, new TestRules(5_000));
         rules.get(faulty).drawFails.set(true);
         rules.get(healthy).acceptsBroken.set(true);
         RuntimeNode a = node("draw-a", "draw", journal, rules);
@@ -150,8 +160,8 @@ class RoomFaultIsolationTest {
 
         // Phòng khác trên cùng node vẫn chạy hết ván.
         until(() -> transaction(other).state() == TxState.POSTED);
-        // Không ai nhận lại phòng lỗi: qua nhiều lượt quét vẫn đúng chủ, đúng thế hệ, không dừng, không rút lại.
-        Thread.sleep(6 * RENEW_MS);
+        // Không ai nhận lại phòng lỗi: qua hai lần hạn lease vẫn đúng chủ, đúng thế hệ, không dừng, không rút lại.
+        Thread.sleep(2 * TTL_MS);
         assertThat(journal.head(faulty).orElseThrow().ownerEpoch()).isEqualTo(epoch);
         assertThat(phase(a, faulty)).isEqualTo(RoomHost.Phase.FAULTED);
         assertThat(stops).noneMatch(s -> s.contains(":" + faulty + ":"));
@@ -182,7 +192,7 @@ class RoomFaultIsolationTest {
     void payoutFaultOnTheSecondTicketKeepsTheResultAndSettlesEveryTicketOnce() throws Exception {
         long room = 73;
         journal.createRoom(room);
-        var rules = Map.of(room, new TestRules(2_000));
+        var rules = Map.of(room, new TestRules(5_000));
         rules.get(room).payoutFailsOnCall.set(2);
         RuntimeNode a = node("payout-a", "payout", journal, rules);
         long round = openRound(a, room);
@@ -254,6 +264,7 @@ class RoomFaultIsolationTest {
         journal.createRoom(room);
         var rules = Map.of(room, new TestRules(10_000));
         var flaky = new FlakyStore(journal);
+        flaky.faultRecordFailures.set(1); // lần ghi lỗi cô lập đầu tiên gặp kho tạm lỗi: phải thử lại, không bỏ cuộc
         RuntimeNode a = node("append-a", "append", flaky, rules);
         long round = openRound(a, room);
         flaky.appendFailure = new IllegalStateException("lỗi lập trình trong kho journal");
@@ -263,6 +274,7 @@ class RoomFaultIsolationTest {
         assertThat(phase(a, room)).isEqualTo(RoomHost.Phase.FAULTED);
         assertThat(read(a, room, RoomHost::faultStage)).isEqualTo("journal.append");
         until(() -> faulted(room).stream().anyMatch(f -> f.stage().equals("journal.append")));
+        assertThat(flaky.faultRecordAttempts.get()).isGreaterThanOrEqualTo(2);
         assertBalance(21, 1_000); // ý định chưa ghi nên chưa giữ tiền
         assertThat(errors).isEmpty();
     }
@@ -279,7 +291,7 @@ class RoomFaultIsolationTest {
             }
             RoundRoomRoutes.reply(target, reply);
         };
-        RuntimeNode a = node("reply-a", "reply", journal, rules, replies);
+        RuntimeNode a = node("reply-a", "reply", journal, rules, replies, port(), host -> { });
         long round = openRound(a, room);
         var cmd = new PlaceBet(IDS.next(), round, 22, VIN, BET, 1);
 
@@ -295,22 +307,109 @@ class RoomFaultIsolationTest {
         assertThat(errors).isEmpty();
     }
 
+    @Test
+    void unhandledErrorOnTheRoomMailboxFaultsOnlyThatRoom() throws Exception {
+        long room = 77;
+        journal.createRoom(room);
+        var rules = Map.of(room, new TestRules(10_000));
+        RuntimeNode a = node("unhandled-a", "unhandled", journal, rules);
+        long round = openRound(a, room);
+        var failure = new IllegalStateException("lỗi lập trình trong phòng");
+        handle(a, room).orElseThrow().submit(host -> {
+            throw failure;
+        });
+
+        until(() -> phase(a, room) == RoomHost.Phase.FAULTED);
+        assertThat(read(a, room, RoomHost::faultStage)).isEqualTo("room.unhandled");
+        assertThat(errors).containsExactly(failure); // vẫn báo cho bộ ghi lỗi của node
+        until(() -> faulted(room).stream().anyMatch(f -> f.stage().equals("room.unhandled")));
+        assertThat(bet(a, room, new PlaceBet(IDS.next(), round, 24, VIN, BET, 1)).get(10, TimeUnit.SECONDS).status())
+                .isEqualTo(BetStatus.UNAVAILABLE);
+        assertBalance(24, 1_000);
+    }
+
+    @Test
+    void presentationErrorDoesNotFaultTheRoom() throws Exception {
+        long room = 75;
+        journal.createRoom(room);
+        var rules = Map.of(room, new TestRules(3_000));
+        var published = new AtomicInteger();
+        Consumer<RoomHost> broken = host -> {
+            published.incrementAndGet();
+            throw new IllegalArgumentException("bản tin trạng thái quá lớn");
+        };
+        RuntimeNode a = node("view-a", "view", journal, rules, RoundRoomRoutes::reply, port(), broken);
+        long round = openRound(a, room);
+        UUID ticket = held(a, room, round, 25, 1);
+
+        // Phát trạng thái lỗi ở mọi lần, nhưng ván vẫn chạy hết và chốt đúng tiền.
+        until(() -> transaction(ticket).state() == TxState.POSTED, 30);
+        assertThat(published.get()).isGreaterThan(1);
+        assertThat(phase(a, room)).isEqualTo(RoomHost.Phase.SERVING);
+        assertThat(faulted(room)).isEmpty();
+        assertBalance(25, 1_100);
+        assertBalancedLedger();
+        assertThat(errors).isEmpty();
+    }
+
+    @Test
+    void walletReplyArrivingAfterTheFaultIsIgnoredAndTheNewOwnerHoldsExactlyOnce() throws Exception {
+        long room = 78;
+        journal.createRoom(room);
+        var rules = Map.of(room, new TestRules(10_000));
+        var gated = new GatedWallet(port());
+        RuntimeNode a = node("late-a", "late", journal, rules, RoundRoomRoutes::reply, gated, host -> { });
+        long round = openRound(a, room);
+        var cmd = new PlaceBet(IDS.next(), round, 31, VIN, BET, 1);
+
+        CompletableFuture<BetReply> first = bet(a, room, cmd);
+        until(() -> gated.holdsStarted.get() == 1); // ý định đã ghi journal, lệnh giữ tiền đang ở ví
+        handle(a, room).orElseThrow().submit(host -> host.fault("test.manual",
+                new IllegalStateException("cô lập khi ví đang xử lý")));
+        assertThat(first.get(10, TimeUnit.SECONDS).status()).isEqualTo(BetStatus.UNAVAILABLE);
+        UUID transfer = read(a, room, h -> h.ledger().byAction(cmd.actionId()).orElseThrow().intent().transferId());
+
+        // Ví trả lời muộn, sau khi phòng đã bị cô lập: tiền đã giữ ở ví nhưng phòng không ghi gì thêm.
+        gated.gate.countDown();
+        until(() -> gated.holdsDone.get() == 1);
+        assertThat(transaction(transfer)).isEqualTo(new Tx(TxState.PENDING, BET));
+        Thread.sleep(300);
+        assertThat(count(room, BetRoomCodec.BET_HELD)).isZero();
+        assertThat(phase(a, room)).isEqualTo(RoomHost.Phase.FAULTED);
+
+        // Chủ mới hỏi lại ví với cùng mã: ví chống trùng, giữ đúng một lần; client gửi lại cùng actionId nhận cùng vé.
+        close(a);
+        RuntimeNode b = node("late-b", "late", journal, rules);
+        BetReply again = bet(b, room, cmd, 30).get(10, TimeUnit.SECONDS);
+        assertThat(again.status()).isEqualTo(BetStatus.HELD);
+        assertThat(again.transferId()).isEqualTo(transfer);
+        until(() -> count(room, BetRoomCodec.BET_SETTLED) == 1, 30);
+        assertThat(count(room, BetRoomCodec.BET_HELD)).isEqualTo(1);
+        assertThat(transaction(transfer)).isEqualTo(new Tx(TxState.POSTED, BET));
+        assertBalance(31, 1_100);
+        assertBalancedLedger();
+        assertThat(errors).isEmpty();
+    }
+
     // ---------------------------------------------------------------- dựng node và đọc trạng thái
 
     private RuntimeNode node(String name, String cell, JournalStore store, Map<Long, TestRules> rules) {
-        return node(name, cell, store, rules, RoundRoomRoutes::reply);
+        return node(name, cell, store, rules, RoundRoomRoutes::reply, port(), host -> { });
     }
 
     private RuntimeNode node(String name, String cell, JournalStore store, Map<Long, TestRules> rules,
-                             BiConsumer<Object, RoomHost.Reply> replies) {
-        var port = RoundWallet.withSettlementDeadlines(wallet, GAME, round -> DEADLINE);
+                             BiConsumer<Object, RoomHost.Reply> replies, WalletPort port, Consumer<RoomHost> events) {
         var node = new RuntimeNode(new NodeAgent.Config(name, TTL_MS, RENEW_MS), cell, store,
-                id -> new RuntimeNode.RoomConfig(rules.get(id), port, host -> { }), replies,
+                id -> new RuntimeNode.RoomConfig(rules.get(id), port, events), replies,
                 (from, room, reason) -> stops.add(from + ":" + room + ":" + reason), errors::add, () -> true,
                 rules.keySet());
         nodes.add(node);
         node.start();
         return node;
+    }
+
+    private static WalletPort port() {
+        return RoundWallet.withSettlementDeadlines(wallet, GAME, round -> DEADLINE);
     }
 
     private void close(RuntimeNode node) {
@@ -332,6 +431,13 @@ class RoomFaultIsolationTest {
 
     private static RoomHost.Phase phase(RuntimeNode node, long room) {
         return handle(node, room).isPresent() ? read(node, room, RoomHost::phase) : null;
+    }
+
+    /** Đợi node phục vụ phòng (chủ mới vừa nhận) rồi đặt cược. */
+    private static CompletableFuture<BetReply> bet(RuntimeNode node, long room, PlaceBet cmd, int seconds)
+            throws InterruptedException {
+        until(() -> phase(node, room) == RoomHost.Phase.SERVING, seconds);
+        return bet(node, room, cmd);
     }
 
     private static CompletableFuture<BetReply> bet(RuntimeNode node, long room, PlaceBet cmd) {
@@ -509,6 +615,8 @@ class RoomFaultIsolationTest {
         volatile boolean failSnapshots;
         volatile RuntimeException appendFailure;
         final AtomicInteger snapshotAttempts = new AtomicInteger();
+        final AtomicInteger faultRecordFailures = new AtomicInteger();
+        final AtomicInteger faultRecordAttempts = new AtomicInteger();
 
         FlakyStore(JournalStore delegate) {
             this.delegate = delegate;
@@ -558,7 +666,7 @@ class RoomFaultIsolationTest {
         public void saveSnapshot(long roomId, Snapshot snapshot) {
             if (failSnapshots) {
                 snapshotAttempts.incrementAndGet();
-                throw new JournalUnavailableException(new SQLException("kho ảnh chụp lỗi"));
+                throw new IllegalStateException("kho ảnh chụp lỗi"); // lỗi bất ngờ, không phải lỗi kết nối
             }
             delegate.saveSnapshot(roomId, snapshot);
         }
@@ -585,7 +693,54 @@ class RoomFaultIsolationTest {
 
         @Override
         public void recordFault(long roomId, long epoch, String node, String stage, String detail) {
+            faultRecordAttempts.incrementAndGet();
+            if (faultRecordFailures.getAndDecrement() > 0) {
+                throw new JournalUnavailableException(new SQLException("kho journal tạm lỗi"));
+            }
             delegate.recordFault(roomId, epoch, node, stage, detail);
+        }
+    }
+
+    /** Cổng ví giữ lệnh giữ tiền tới khi mở cổng: mô phỏng ví trả lời muộn, sau khi phòng đã bị cô lập. */
+    static final class GatedWallet implements WalletPort {
+        private final WalletPort delegate;
+        final CountDownLatch gate = new CountDownLatch(1);
+        final AtomicInteger holdsStarted = new AtomicInteger();
+        final AtomicInteger holdsDone = new AtomicInteger();
+
+        GatedWallet(WalletPort delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public HoldOutcome hold(Journaled<BetIntent> intent) {
+            holdsStarted.incrementAndGet();
+            try {
+                if (!gate.await(30, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("cổng ví không mở");
+                }
+                return delegate.hold(intent);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            } finally {
+                holdsDone.incrementAndGet();
+            }
+        }
+
+        @Override
+        public boolean cancel(Journaled<ExcludeDecision> decision) {
+            return delegate.cancel(decision);
+        }
+
+        @Override
+        public SpinOutcome spin(Journaled<SpinIntent> intent) {
+            return delegate.spin(intent);
+        }
+
+        @Override
+        public SettlementOutcome settle(Journaled<SettlementDecision> decision) {
+            return delegate.settle(decision);
         }
     }
 }

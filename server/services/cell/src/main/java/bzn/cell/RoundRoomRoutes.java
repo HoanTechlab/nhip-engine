@@ -180,8 +180,17 @@ public final class RoundRoomRoutes implements AutoCloseable {
         });
     }
 
+    /** Chỉ đọc: view hoặc outcome của luật lỗi thì trả "chưa phục vụ được", không cô lập phòng đang chạy đúng. */
     private void snapshot(String inbox, RoomHost host) {
-        respond(inbox, Envelope.newBuilder().setBody(roomSnapshot(host).toByteString()).build());
+        RoomSnapshotResponse snapshot;
+        try {
+            snapshot = roomSnapshot(host);
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.ERROR, "Không dựng được ảnh chụp phòng " + roomId, e);
+            error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
+            return;
+        }
+        respond(inbox, Envelope.newBuilder().setBody(snapshot.toByteString()).build());
     }
 
     static void publishState(Connection nats, RoomHost host) {
