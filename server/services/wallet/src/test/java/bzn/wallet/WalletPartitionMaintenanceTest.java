@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -37,7 +38,7 @@ class WalletPartitionMaintenanceTest {
     private static final PostgreSQLContainer PG = BznContainers.postgres();
     private static final String[] TABLES = {"tx_registry", "ledger_entry", "action_registry", "outbox"};
 
-    record Status(int created, Instant coveredUntil, int gaps) {
+    record Status(int created, Instant coveredUntil, int gaps, int failed, String problems) {
     }
 
     @BeforeAll
@@ -60,11 +61,13 @@ class WalletPartitionMaintenanceTest {
     }
 
     private static Status maintain(Connection c, LocalDate today) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement("SELECT created, covered_until, gaps FROM bzn_wallet_maintain(?)")) {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT created, covered_until, gaps, failed, problems FROM bzn_wallet_maintain(?)")) {
             ps.setObject(1, today);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
-                return new Status(rs.getInt(1), rs.getObject(2, OffsetDateTime.class).toInstant(), rs.getInt(3));
+                return new Status(rs.getInt(1), rs.getObject(2, OffsetDateTime.class).toInstant(), rs.getInt(3),
+                        rs.getInt(4), rs.getString(5));
             }
         }
     }
@@ -120,6 +123,22 @@ class WalletPartitionMaintenanceTest {
         }
     }
 
+    private static String bound(YearMonth month) {
+        return Uuid7.lowerBound(monthStart(month).toEpochMilli()).toString();
+    }
+
+    private static String attachSql(String table, String name, YearMonth month) {
+        return "ALTER TABLE " + table + " ATTACH PARTITION " + name + " FOR VALUES FROM ('" + bound(month) + "') TO ('"
+                + bound(month.plusMonths(1)) + "')";
+    }
+
+    private static UUID oldestOnline(Connection c) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT bzn_wallet_oldest_online()")) {
+            rs.next();
+            return rs.getObject(1, UUID.class);
+        }
+    }
+
     private static Instant coveredUntil(Connection c) throws SQLException {
         try (Statement s = c.createStatement();
              ResultSet rs = s.executeQuery("SELECT bzn_wallet_partitions_covered_until()")) {
@@ -154,6 +173,8 @@ class WalletPartitionMaintenanceTest {
         try (Connection c = connect()) {
             Status first = maintain(c, LocalDate.parse("2035-12-15"));
             assertThat(first.created()).isEqualTo(5 * TABLES.length); // 11/2035 … 03/2036
+            assertThat(first.failed()).isZero();
+            assertThat(first.problems()).isNull();
             assertThat(first.coveredUntil()).isEqualTo(Instant.parse("2036-04-01T00:00:00Z"));
             Status again = maintain(c, LocalDate.parse("2035-12-15"));
             assertThat(again.created()).isZero();
@@ -242,20 +263,116 @@ class WalletPartitionMaintenanceTest {
     }
 
     @Test
-    void detachedMonthIsNotRecreatedUntilAnOperatorDecides() throws SQLException {
+    void detachedMonthIsReportedNotRecreatedAndDoesNotBlockOtherMonths() throws SQLException {
         try (Connection c = connect(); Statement s = c.createStatement()) {
             s.execute("SELECT bzn_wallet_ensure_partitions('2045-01-01', 1)");
             s.execute("ALTER TABLE tx_registry DETACH PARTITION tx_registry_204501");
-            assertThatThrownBy(() -> maintain(c, LocalDate.parse("2045-02-10")))
-                    .isInstanceOf(PSQLException.class)
-                    .hasMessageContaining("tx_registry_204501");
-            assertThat(attached(c, YearMonth.of(2045, 2))).isFalse(); // lỗi thì không tạo dở tháng nào
-            s.execute("ALTER TABLE tx_registry ATTACH PARTITION tx_registry_204501 FOR VALUES FROM ('"
-                    + Uuid7.lowerBound(monthStart(YearMonth.of(2045, 1)).toEpochMilli()) + "') TO ('"
-                    + Uuid7.lowerBound(monthStart(YearMonth.of(2045, 2)).toEpochMilli()) + "')");
+            Status blocked = maintain(c, LocalDate.parse("2045-02-10"));
+            assertThat(blocked.failed()).isEqualTo(1);
+            assertThat(blocked.problems()).contains("tx_registry 2045-01").contains("tx_registry_204501");
+            assertThat(attached(c, YearMonth.of(2045, 1))).isFalse(); // không tạo lại tháng có thể đã lưu trữ
+            assertThat(blocked.created()).isEqualTo(4 * TABLES.length); // 02 … 05/2045 vẫn được tạo
+            assertThat(blocked.coveredUntil()).isEqualTo(Instant.parse("2045-06-01T00:00:00Z"));
+            s.execute(attachSql("tx_registry", "tx_registry_204501", YearMonth.of(2045, 1)));
             Status reopened = maintain(c, LocalDate.parse("2045-02-10"));
-            assertThat(reopened.created()).isEqualTo(4 * TABLES.length); // 02 … 05/2045
-            assertThat(reopened.coveredUntil()).isEqualTo(Instant.parse("2045-06-01T00:00:00Z"));
+            assertThat(reopened.created()).isZero();
+            assertThat(reopened.failed()).isZero();
+            assertThat(reopened.problems()).isNull();
+            assertThat(attached(c, YearMonth.of(2045, 1))).isTrue();
+        }
+    }
+
+    @Test
+    void oneBrokenTableMonthDoesNotStopTheCurrentMonth() throws SQLException {
+        try (Connection c = connect(); Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE outbox_205504 (LIKE outbox)"); // bảng lạ trùng tên chuẩn, chưa gắn
+            Status broken = maintain(c, LocalDate.parse("2055-03-10"));
+            assertThat(broken.failed()).isEqualTo(1);
+            assertThat(broken.problems()).contains("outbox 2055-04").contains("outbox_205504");
+            assertThat(broken.created()).isEqualTo(5 * TABLES.length - 1); // 02 … 06/2055 trừ outbox 04/2055
+            assertThat(broken.coveredUntil()).isEqualTo(Instant.parse("2055-04-01T00:00:00Z"));
+            s.execute("DROP TABLE outbox_205504");
+            Status fixed = maintain(c, LocalDate.parse("2055-03-10"));
+            assertThat(fixed.failed()).isZero();
+            assertThat(fixed.created()).isEqualTo(1);
+            assertThat(fixed.coveredUntil()).isEqualTo(Instant.parse("2055-07-01T00:00:00Z"));
+        }
+    }
+
+    @Test
+    void archivedOldestMonthOfOneTableIsNeitherRecreatedNorAnError() throws SQLException {
+        YearMonth prev = YearMonth.now(ZoneOffset.UTC).minusMonths(1);
+        String name = "ledger_entry_" + prev.format(DateTimeFormatter.ofPattern("yyyyMM"));
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        try (Connection c = connect(); Statement s = c.createStatement()) {
+            s.execute("ALTER TABLE ledger_entry DETACH PARTITION " + name); // lưu trữ lệch: tx_registry vẫn còn tháng này
+            try {
+                Status kept = maintain(c, today); // bảng đã tách còn giữ tên chuẩn
+                assertThat(kept.failed()).isZero();
+                assertThat(kept.created()).isZero();
+                s.execute("ALTER TABLE " + name + " RENAME TO ledger_entry_archived");
+                Status moved = maintain(c, today); // bảng đã chuyển đi nơi khác
+                assertThat(moved.failed()).isZero();
+                assertThat(moved.created()).isZero();
+                assertThat(partitions(c, "ledger_entry", prev, prev)).isZero();
+            } finally {
+                s.execute("DO $$ BEGIN IF to_regclass('ledger_entry_archived') IS NOT NULL THEN"
+                        + " ALTER TABLE ledger_entry_archived RENAME TO " + name + "; END IF; END $$");
+                s.execute(attachSql("ledger_entry", name, prev));
+            }
+        }
+    }
+
+    @Test
+    void oldestOnlineSkipsAPartitionBeingDetachedConcurrently() throws Exception {
+        try (Connection c = connect(); Statement s = c.createStatement()) {
+            s.execute("SELECT bzn_wallet_ensure_partitions('2020-01-01', 1)"); // tháng cũ nhất, chỉ cho ca này
+            try {
+                assertThat(oldestOnline(c)).isEqualTo(UUID.fromString(bound(YearMonth.of(2020, 1))));
+                UUID next;
+                try (Connection reader = connect(); Connection detacher = connect()) {
+                    reader.setAutoCommit(false);
+                    try (Statement r = reader.createStatement()) {
+                        r.executeQuery("SELECT count(*) FROM tx_registry").close(); // giữ snapshot cũ: tách phải chờ
+                    }
+                    CompletableFuture<Void> detach = CompletableFuture.runAsync(() -> {
+                        try (Statement d = detacher.createStatement()) {
+                            d.execute("ALTER TABLE tx_registry DETACH PARTITION tx_registry_202001 CONCURRENTLY");
+                        } catch (SQLException e) {
+                            throw new IllegalStateException(e);
+                        }
+                    });
+                    try {
+                        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                        while (!detachPending(c, "tx_registry_202001")) {
+                            assertThat(System.nanoTime()).as("chờ cờ tách dở").isLessThan(deadline);
+                            Thread.sleep(20);
+                        }
+                        assertThat(detach).isNotDone();
+                        next = oldestOnline(c);
+                    } finally {
+                        reader.commit();
+                    }
+                    detach.get(10, TimeUnit.SECONDS);
+                }
+                assertThat(next).isNotNull().isGreaterThan(UUID.fromString(bound(YearMonth.of(2020, 2))));
+            } finally {
+                s.execute("DO $$ BEGIN IF to_regclass('tx_registry_202001') IS NOT NULL THEN"
+                        + " DROP TABLE tx_registry_202001; END IF; END $$");
+                for (String table : new String[] {"ledger_entry", "action_registry", "outbox"}) {
+                    s.execute("DROP TABLE " + table + "_202001");
+                }
+            }
+        }
+    }
+
+    private static boolean detachPending(Connection c, String partition) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT inhdetachpending FROM pg_inherits WHERE inhrelid = to_regclass(?)")) {
+            ps.setString(1, partition);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getBoolean(1);
+            }
         }
     }
 

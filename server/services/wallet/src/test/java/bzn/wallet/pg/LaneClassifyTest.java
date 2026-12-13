@@ -6,10 +6,13 @@ import bzn.core.id.Uuid7;
 import bzn.core.id.Uuid7Generator;
 import bzn.wallet.api.WalletRequest;
 import bzn.wallet.api.WalletStatus;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Random;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
 
 /** T-W0-ERR: lỗi của một lệnh đã rollback chỉ thành kết quả cuối khi chắc chắn (W0b). */
 class LaneClassifyTest {
@@ -63,5 +66,17 @@ class LaneClassifyTest {
         for (String state : new String[] {"40001", "40P01", "57014", "08006", "XX000", "22003", null}) {
             assertThat(Lane.classify(state, hold(current), OLDEST)).as(state).isEqualTo(WalletStatus.OUTCOME_UNKNOWN);
         }
+    }
+
+    @Test
+    void constraintNameSeparatesBadDataFromAMissingPartition() {
+        var check = new PSQLException(new ServerErrorMessage("SERROR\0VERROR\0C23514\0Mnew row for relation \"account\""
+                + " violates check constraint \"account_held_check\"\0taccount\0naccount_held_check\0"));
+        var noPartition = new PSQLException(new ServerErrorMessage("SERROR\0VERROR\0C23514\0Mno partition of relation"
+                + " \"tx_registry\" found for row\0ttx_registry\0"));
+        assertThat(check.getSQLState()).isEqualTo(Lane.CHECK_VIOLATION);
+        assertThat(Lane.constraintOf(check)).isEqualTo("account_held_check");
+        assertThat(Lane.constraintOf(noPartition)).isNull();
+        assertThat(Lane.constraintOf(new SQLException("x", Lane.CHECK_VIOLATION))).isNull();
     }
 }

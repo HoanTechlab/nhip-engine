@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import org.postgresql.util.PSQLException;
 
 /**
  * Một làn của chủ phân vùng: một kết nối, xử lý TUẦN TỰ các lệnh của các phân vùng thuộc làn, nên mỗi tài khoản người
@@ -399,7 +400,12 @@ final class Lane implements Runnable {
             if (CHECK_VIOLATION.equals(e.getSQLState())) {
                 // Hết hạn ghi sự kiện số dư vào outbox theo thời điểm hiện tại: thường là thiếu phân vùng tháng này.
                 service.metrics().checkViolations.increment();
-                service.requestMaintenance();
+                if (constraintOf(e) == null) {
+                    service.requestMaintenance();
+                } else {
+                    service.metrics().constraintViolations.increment();
+                    LOG.log(Level.SEVERE, "lane " + index + ": hết hạn khoản giữ vi phạm ràng buộc " + constraintOf(e), e);
+                }
             }
             LOG.log(Level.FINE, "expire", e);
         }
@@ -456,24 +462,47 @@ final class Lane implements Runnable {
     /**
      * Một lệnh chạy riêng bị lỗi: transaction đã rollback nên chưa ghi gì. Khi 23514 có thể do mốc trực tuyến trong bộ
      * nhớ đã cũ (phân vùng vừa chuyển ra kho), nên đọc lại mốc trước khi quyết định. Mọi trường hợp khác cần bên gọi
-     * gửi lại cùng mã; nếu là thiếu phân vùng thì gọi bảo trì ngay để lần gửi lại thành công.
+     * gửi lại cùng mã. Thiếu phân vùng thì gọi bảo trì ngay để lần gửi lại thành công; vi phạm một ràng buộc có tên
+     * (dữ liệu sai) hoặc mã thuộc tháng chưa tạo trước thì gửi lại không tự khỏi, nên báo mức nghiêm trọng.
      */
     private WalletStatus failure(Op op, SQLException e) {
         String state = e.getSQLState();
-        boolean check = CHECK_VIOLATION.equals(state);
-        if (check) {
-            service.metrics().checkViolations.increment();
-            readOldestOnline();
-        } else if (UNIQUE_VIOLATION.equals(state)) {
-            service.metrics().uniqueViolations.increment();
-            warn(op, e);
+        if (!CHECK_VIOLATION.equals(state)) {
+            if (UNIQUE_VIOLATION.equals(state)) {
+                service.metrics().uniqueViolations.increment();
+                warn(Level.SEVERE, op, e, "trùng khoá ngoài hàm SQL");
+            }
+            return classify(state, op.request(), service.oldestOnline());
         }
+        service.metrics().checkViolations.increment();
+        readOldestOnline();
         WalletStatus status = classify(state, op.request(), service.oldestOnline());
-        if (check && status == WalletStatus.OUTCOME_UNKNOWN) {
+        if (status != WalletStatus.OUTCOME_UNKNOWN) {
+            return status;
+        }
+        String constraint = constraintOf(e);
+        if (constraint != null) {
+            service.metrics().constraintViolations.increment();
+            warn(Level.SEVERE, op, e, "vi phạm ràng buộc " + constraint + ", cần người vận hành sửa dữ liệu");
+        } else if (beyondPartitions(op.request())) {
+            warn(Level.SEVERE, op, e, "mã thuộc tháng chưa có phân vùng tạo trước; kiểm đồng hồ nơi sinh mã");
+        } else {
             service.requestMaintenance();
-            warn(op, e);
+            warn(Level.WARNING, op, e, "thiếu phân vùng tháng, đã gọi bảo trì");
         }
         return status;
+    }
+
+    /** Tên ràng buộc bị vi phạm theo báo lỗi của PostgreSQL; {@code null} nếu lỗi không gắn với ràng buộc nào. */
+    static String constraintOf(SQLException e) {
+        return e instanceof PSQLException p && p.getServerErrorMessage() != null
+                ? p.getServerErrorMessage().getConstraint() : null;
+    }
+
+    /** Mã mang thời điểm từ mốc hết phân vùng đã tạo trở đi: bảo trì không tạo xa như vậy. */
+    private boolean beyondPartitions(WalletRequest request) {
+        long coveredUntil = service.metrics().partitionsCoveredUntilMillis();
+        return coveredUntil > 0 && Uuid7.isV7(request.txId()) && Uuid7.timestampMillis(request.txId()) >= coveredUntil;
     }
 
     /**
@@ -498,8 +527,6 @@ final class Lane implements Runnable {
         if (oldestRead && now - oldestReadAt < OLDEST_REFRESH_NANOS) {
             return;
         }
-        oldestRead = true;
-        oldestReadAt = now;
         try {
             try (ResultSet rs = ps("SELECT bzn_wallet_oldest_online()").executeQuery()) {
                 if (rs.next() && rs.getObject(1) != null) {
@@ -507,21 +534,23 @@ final class Lane implements Runnable {
                 }
             }
             conn().rollback();
+            oldestRead = true; // chỉ tính lần đọc thành công, để lỗi kế tiếp còn đọc lại được
+            oldestReadAt = now;
         } catch (SQLException e) {
             resetAfter(e);
             LOG.log(Level.FINE, "oldest online", e);
         }
     }
 
-    private void warn(Op op, SQLException e) {
+    private void warn(Level level, Op op, SQLException e, String reason) {
         long now = service.clock().nanos();
         if (warned && now - warnedAt < WARN_EVERY_NANOS) {
             warningsSuppressed++;
             return;
         }
-        LOG.log(Level.WARNING, "lane " + index + ": lệnh " + op.request().txId() + " lỗi " + e.getSQLState()
-                + ", trả OUTCOME_UNKNOWN" + (warningsSuppressed > 0 ? " (bỏ qua " + warningsSuppressed
-                + " lỗi tương tự)" : ""), e);
+        LOG.log(level, "lane " + index + ": lệnh " + op.request().txId() + " lỗi " + e.getSQLState() + " (" + reason
+                + "), trả OUTCOME_UNKNOWN" + (warningsSuppressed > 0 ? "; bỏ qua " + warningsSuppressed
+                + " lỗi trong 10 giây trước" : ""), e);
         warned = true;
         warnedAt = now;
         warningsSuppressed = 0;

@@ -76,11 +76,17 @@ public final class PgWalletService implements WalletService {
         }
     }
 
-    /** Kết quả một lần bảo trì phân vùng tháng: số bảng vừa tạo, mốc hết phân vùng liên tục, số tháng cũ còn hổng. */
-    public record PartitionStatus(int created, Instant coveredUntil, int gaps) {
+    /**
+     * Kết quả một lần bảo trì phân vùng tháng: số bảng vừa tạo, mốc hết phân vùng liên tục, số tháng cũ còn hổng, số
+     * cặp bảng–tháng không gắn được và mô tả lỗi của chúng ({@code null} nếu không có).
+     */
+    public record PartitionStatus(int created, Instant coveredUntil, int gaps, int failed, String problems) {
     }
 
-    /** Bảo trì phân vùng (W0a) mỗi giờ; khi lệnh gặp lỗi 23514 thì chạy sớm nhưng không quá một lần mỗi 10 giây. */
+    /**
+     * Bảo trì phân vùng (W0a) mỗi giờ; khi lệnh thiếu phân vùng thì chạy sớm nhưng không quá một lần mỗi 10 giây. Lỗi
+     * liên tiếp (thường là thiếu quyền đổi cấu trúc bảng) giãn nhịp gấp đôi mỗi lần, tối đa một giờ.
+     */
     static final long PARTITION_EVERY_MILLIS = TimeUnit.HOURS.toMillis(1);
     static final long PARTITION_RETRY_MILLIS = 10_000;
     /** Báo khi phân vùng đã tạo trước chỉ còn đủ dưới 45 ngày. */
@@ -104,6 +110,7 @@ public final class PgWalletService implements WalletService {
     private final BlockingQueue<Boolean> maintenanceWake = new ArrayBlockingQueue<>(1);
     private volatile long lastPartitionRun;
     private volatile long nextPartitionRun;
+    private volatile int partitionFailuresInRow;
 
     public PgWalletService(DataSource ds, Config config, Clock clock, OutboxPublisher publisher) {
         this(ds, config, clock, publisher, false);
@@ -367,10 +374,12 @@ public final class PgWalletService implements WalletService {
     public static PartitionStatus maintainPartitions(DataSource ds) throws SQLException {
         try (Connection c = ds.getConnection()) {
             c.setAutoCommit(true);
-            try (PreparedStatement ps = c.prepareStatement("SELECT created, covered_until, gaps FROM bzn_wallet_maintain()");
+            try (PreparedStatement ps = c.prepareStatement(
+                         "SELECT created, covered_until, gaps, failed, problems FROM bzn_wallet_maintain()");
                  ResultSet rs = ps.executeQuery()) {
                 rs.next();
-                return new PartitionStatus(rs.getInt(1), rs.getObject(2, OffsetDateTime.class).toInstant(), rs.getInt(3));
+                return new PartitionStatus(rs.getInt(1), rs.getObject(2, OffsetDateTime.class).toInstant(), rs.getInt(3),
+                        rs.getInt(4), rs.getString(5));
             }
         }
     }
@@ -396,21 +405,32 @@ public final class PgWalletService implements WalletService {
                     + "chỉ tạo bù bằng bzn_wallet_ensure_partitions sau khi xác nhận tháng đó chưa chuyển ra kho",
                     status.gaps());
         }
+        if (status.failed() > 0) {
+            metrics.partitionMaintenanceFailures.increment();
+            LOG.log(Level.SEVERE, "Không gắn được {0} phân vùng ví: {1}", new Object[] {status.failed(), status.problems()});
+        }
         return status;
     }
 
     private boolean maintainPartitionsQuietly() {
         boolean ok;
         try {
-            maintainPartitions();
-            ok = true;
+            ok = maintainPartitions().failed() == 0;
         } catch (SQLException e) {
             metrics.partitionMaintenanceFailures.increment();
             LOG.log(Level.SEVERE, "Bảo trì phân vùng ví thất bại", e);
             ok = false;
         }
-        nextPartitionRun = lastPartitionRun + (ok ? PARTITION_EVERY_MILLIS : PARTITION_RETRY_MILLIS);
+        partitionFailuresInRow = ok ? 0 : partitionFailuresInRow + 1;
+        nextPartitionRun = lastPartitionRun + (ok ? PARTITION_EVERY_MILLIS : partitionRetryDelay());
         return ok;
+    }
+
+    /** 10 giây sau lần lỗi đầu, rồi gấp đôi mỗi lần lỗi liên tiếp, tối đa một giờ. */
+    long partitionRetryDelay() {
+        int failures = partitionFailuresInRow;
+        return failures <= 1 ? PARTITION_RETRY_MILLIS
+                : Math.min(PARTITION_EVERY_MILLIS, PARTITION_RETRY_MILLIS << Math.min(failures - 1, 16));
     }
 
     /** Một lệnh vừa gặp lỗi 23514: có thể đang thiếu phân vùng. Không chặn làn; vòng bảo trì tự giãn nhịp. */
@@ -424,7 +444,7 @@ public final class PgWalletService implements WalletService {
             try {
                 long wait = Math.max(1, Math.min(nextOldest, nextPartitionRun) - clock.millis());
                 if (maintenanceWake.poll(wait, TimeUnit.MILLISECONDS) != null) {
-                    nextPartitionRun = Math.min(nextPartitionRun, lastPartitionRun + PARTITION_RETRY_MILLIS);
+                    nextPartitionRun = Math.min(nextPartitionRun, lastPartitionRun + partitionRetryDelay());
                 }
                 long now = clock.millis();
                 if (now >= nextPartitionRun) {

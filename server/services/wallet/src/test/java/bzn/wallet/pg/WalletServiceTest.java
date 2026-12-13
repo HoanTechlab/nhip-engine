@@ -621,9 +621,11 @@ class WalletServiceTest {
         WalletRequest.Hold h = hold(tx, u, 100);
         WalletRequest.Spin s = new WalletRequest.Spin(action, IDS.next(), u, VND, GAME, POT, 10, 0, 0);
         long checks = svc.metrics().checkViolations();
+        long constraints = svc.metrics().constraintViolations();
         assertResult(await(svc.submit(h)), WalletStatus.OUTCOME_UNKNOWN, null);
         assertResult(await(svc.submit(s)), WalletStatus.OUTCOME_UNKNOWN, null);
         assertThat(svc.metrics().checkViolations()).isGreaterThan(checks);
+        assertThat(svc.metrics().constraintViolations()).as("thiếu phân vùng không có tên ràng buộc").isEqualTo(constraints);
         assertBalance(u, 1_000, 0);
         db.exec("SELECT bzn_wallet_ensure_partitions('2031-05-01', 1)");
         assertResult(await(svc.submit(h)), WalletStatus.OK, TxState.PENDING);
@@ -641,8 +643,10 @@ class WalletServiceTest {
         UUID account = AccountIds.player(u, VND);
         db.exec("UPDATE account SET held = 0 WHERE account_id = '" + account + "'"); // sổ hỏng: held - 100 < 0
         WalletRequest.Settle settle = new WalletRequest.Settle(tx, u, 150);
+        long constraints = svc.metrics().constraintViolations();
         assertResult(await(svc.submit(settle)), WalletStatus.OUTCOME_UNKNOWN, null);
         assertThat(db.state(tx)).isEqualTo(TxState.PENDING);
+        assertThat(svc.metrics().constraintViolations()).isEqualTo(constraints + 1);
         db.exec("UPDATE account SET held = 100 WHERE account_id = '" + account + "'");
         assertResult(await(svc.submit(settle)), WalletStatus.OK, TxState.POSTED);
         assertResult(await(svc.submit(settle)), WalletStatus.DUPLICATE, TxState.POSTED);

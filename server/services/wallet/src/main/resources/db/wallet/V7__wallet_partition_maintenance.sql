@@ -5,9 +5,10 @@
 -- - Tạo bảng riêng rồi ATTACH. ATTACH chỉ giữ khoá SHARE UPDATE EXCLUSIVE trên bảng cha nên không chặn các làn
 --   đang ghi; CREATE TABLE ... PARTITION OF cần ACCESS EXCLUSIVE và sẽ dồn hàng đợi khoá trên đường ghi tiền.
 -- - Khoá tư vấn chung: nhiều tiến trình ví chạy cùng lúc thì lần lượt kiểm, chỉ một bên tạo.
--- - Bảo trì tự động không tạo tháng cũ hơn tháng trước hoặc cũ hơn phân vùng trực tuyến cũ nhất. Tháng đã tách ra
---   kho phải tiếp tục bị từ chối (ADR-0009). Tháng cũ còn hổng chỉ được tạo bằng bzn_wallet_ensure_partitions sau khi
---   người vận hành xác nhận tháng đó chưa từng được lưu trữ.
+-- - Bảo trì tự động không tạo tháng cũ hơn tháng trước hoặc cũ hơn phân vùng trực tuyến cũ nhất của chính bảng đó.
+--   Tháng đã tách ra kho phải tiếp tục bị từ chối (ADR-0009). Tháng cũ còn hổng chỉ được tạo bằng
+--   bzn_wallet_ensure_partitions sau khi người vận hành xác nhận tháng đó chưa từng được lưu trữ.
+-- - Lỗi ở một bảng–tháng không làm mất các tháng khác: tháng hiện tại và các tháng tới luôn được thử trước.
 
 -- Thời điểm mang trong 48 bit đầu của UUIDv7 hoặc của cận bzn_uuid7_lower_bound.
 CREATE FUNCTION bzn_uuid7_time(p uuid) RETURNS timestamptz
@@ -26,54 +27,57 @@ LANGUAGE sql STABLE AS $$
      WHERE i.inhparent = p_parent AND NOT i.inhdetachpending AND r.m IS NOT NULL
 $$;
 
--- Cả bốn bảng có đúng phân vùng [đầu tháng, đầu tháng sau) đang gắn.
+-- Mốc trực tuyến cũ nhất (ADR-0009) bỏ qua phân vùng đang tách dở: tháng đang chuyển ra kho đã hết hạn với lệnh mới.
+CREATE OR REPLACE FUNCTION bzn_wallet_oldest_online() RETURNS uuid
+LANGUAGE sql STABLE AS $$
+    SELECT b.lo FROM bzn_wallet_partition_bounds('tx_registry'::regclass) b ORDER BY b.lo LIMIT 1
+$$;
+
+-- Các tháng UTC mà từng bảng có đúng phân vùng [đầu tháng, đầu tháng sau) đang gắn. Đọc danh mục một lần.
+CREATE FUNCTION bzn_wallet_attached_months() RETURNS TABLE (tbl text, month timestamp)
+LANGUAGE sql STABLE AS $$
+    SELECT x.tbl, x.month
+      FROM (SELECT t AS tbl, b.lo, b.hi, date_trunc('month', bzn_uuid7_time(b.lo) AT TIME ZONE 'UTC') AS month
+              FROM unnest(ARRAY['tx_registry', 'ledger_entry', 'action_registry', 'outbox']) AS t
+              CROSS JOIN LATERAL bzn_wallet_partition_bounds(t::regclass) b) x
+     WHERE x.lo = bzn_uuid7_lower_bound(x.month AT TIME ZONE 'UTC')
+       AND x.hi = bzn_uuid7_lower_bound((x.month + interval '1 month') AT TIME ZONE 'UTC')
+$$;
+
+-- Các tháng mà cả bốn bảng đều có phân vùng đúng tháng.
+CREATE FUNCTION bzn_wallet_full_months() RETURNS SETOF timestamp
+LANGUAGE sql STABLE AS $$
+    SELECT a.month FROM bzn_wallet_attached_months() a GROUP BY a.month HAVING count(DISTINCT a.tbl) = 4
+$$;
+
 CREATE FUNCTION bzn_wallet_month_attached(p_month timestamp) RETURNS boolean
 LANGUAGE sql STABLE AS $$
-    SELECT bool_and(EXISTS (
-               SELECT 1 FROM bzn_wallet_partition_bounds(t::regclass) b
-                WHERE b.lo = bzn_uuid7_lower_bound(p_month AT TIME ZONE 'UTC')
-                  AND b.hi = bzn_uuid7_lower_bound((p_month + interval '1 month') AT TIME ZONE 'UTC')))
-      FROM unnest(ARRAY['tx_registry', 'ledger_entry', 'action_registry', 'outbox']) AS t
+    SELECT EXISTS (SELECT 1 FROM bzn_wallet_full_months() m WHERE m = p_month)
 $$;
 
 -- Hết khoảng liên tục (UTC) mà cả bốn bảng đã có phân vùng, tính từ tháng chứa p_today. Nếu bằng đầu tháng hiện tại
 -- thì chính tháng này đang thiếu: mọi lệnh ghi tiền sẽ bị cơ sở dữ liệu từ chối.
 CREATE FUNCTION bzn_wallet_partitions_covered_until(p_today date DEFAULT NULL) RETURNS timestamptz
-LANGUAGE plpgsql STABLE AS $$
-DECLARE
-    v_month timestamp := date_trunc('month', coalesce(p_today, (now() AT TIME ZONE 'UTC')::date)::timestamp);
-BEGIN
-    FOR i IN 1 .. 600 LOOP
-        EXIT WHEN NOT bzn_wallet_month_attached(v_month);
-        v_month := v_month + interval '1 month';
-    END LOOP;
-    RETURN v_month AT TIME ZONE 'UTC';
-END
+LANGUAGE sql STABLE AS $$
+    WITH full_months AS MATERIALIZED (SELECT m FROM bzn_wallet_full_months() m),
+         cur AS (SELECT date_trunc('month', coalesce(p_today, (now() AT TIME ZONE 'UTC')::date)::timestamp) AS month)
+    SELECT min(s.month) AT TIME ZONE 'UTC'
+      FROM cur CROSS JOIN LATERAL generate_series(cur.month, cur.month + interval '600 months', interval '1 month') AS s(month)
+     WHERE NOT EXISTS (SELECT 1 FROM full_months f WHERE f.m = s.month)
 $$;
 
--- Số tháng còn hổng giữa phân vùng trực tuyến cũ nhất và tháng trước tháng p_today. Mã thuộc các tháng này không được
--- coi là hết hạn và cũng không được bảo trì tự động tạo bù; lệnh của chúng sẽ chờ người vận hành xử lý.
+-- Số tháng còn hổng giữa phân vùng trực tuyến cũ nhất của tx_registry và tháng trước tháng p_today, kể cả khi chỉ một
+-- bảng thiếu (lưu trữ lệch). Mã thuộc các tháng này không được coi là hết hạn và cũng không được bảo trì tự động tạo
+-- bù; lệnh của chúng sẽ chờ người vận hành xử lý.
 CREATE FUNCTION bzn_wallet_partition_gaps(p_today date DEFAULT NULL) RETURNS int
-LANGUAGE plpgsql STABLE AS $$
-DECLARE
-    v_oldest uuid := bzn_wallet_oldest_online();
-    v_prev   timestamp := date_trunc('month', coalesce(p_today, (now() AT TIME ZONE 'UTC')::date)::timestamp)
-                          - interval '1 month';
-    v_month  timestamp;
-    v_gaps   int := 0;
-BEGIN
-    IF v_oldest IS NULL THEN
-        RETURN 0;
-    END IF;
-    v_month := date_trunc('month', bzn_uuid7_time(v_oldest) AT TIME ZONE 'UTC');
-    WHILE v_month < v_prev LOOP
-        IF NOT bzn_wallet_month_attached(v_month) THEN
-            v_gaps := v_gaps + 1;
-        END IF;
-        v_month := v_month + interval '1 month';
-    END LOOP;
-    RETURN v_gaps;
-END
+LANGUAGE sql STABLE AS $$
+    WITH full_months AS MATERIALIZED (SELECT m FROM bzn_wallet_full_months() m)
+    SELECT count(*)::int
+      FROM generate_series(date_trunc('month', bzn_uuid7_time(bzn_wallet_oldest_online()) AT TIME ZONE 'UTC'),
+                           date_trunc('month', coalesce(p_today, (now() AT TIME ZONE 'UTC')::date)::timestamp)
+                               - interval '2 months',
+                           interval '1 month') AS s(month)
+     WHERE NOT EXISTS (SELECT 1 FROM full_months f WHERE f.m = s.month)
 $$;
 
 -- Gắn phân vùng tháng p_month cho p_table nếu còn thiếu; trả 1 nếu vừa tạo. Không đoán khi bố trí lệch chuẩn: phân
@@ -129,38 +133,59 @@ BEGIN
 END
 $$;
 
--- Bảo trì tự động: từ tháng trước (không cũ hơn phân vùng trực tuyến cũ nhất) tới hết tháng hiện tại + p_ahead.
--- Dịch vụ ví gọi lúc khởi động, mỗi giờ và ngay khi một lệnh gặp lỗi 23514; lệnh `maintain` của WalletMain chạy
--- cùng hàm cho bản triển khai mà tài khoản dịch vụ không có quyền đổi cấu trúc bảng.
+-- Bảo trì tự động: từ tháng trước tới hết tháng hiện tại + p_ahead. Mỗi bảng không tạo tháng cũ hơn phân vùng
+-- trực tuyến cũ nhất của chính nó (các bảng có thể được lưu trữ lệch nhau). Làm tháng hiện tại trước, rồi các tháng
+-- tới, cuối cùng tháng trước; mỗi cặp bảng–tháng chạy trong khối riêng nên một chỗ lệch chuẩn (bảng cùng tên đã tách,
+-- thiếu quyền...) chỉ được đếm vào failed và ghi vào problems, không chặn các tháng khác. Hết thời gian chờ khoá thì
+-- dừng lượt này, để lần sau làm tiếp. Dịch vụ ví gọi lúc khởi động, mỗi giờ và ngay khi một lệnh gặp lỗi thiếu phân
+-- vùng; lệnh `maintain` của WalletMain chạy cùng hàm cho bản triển khai mà tài khoản dịch vụ không có quyền đổi cấu trúc.
 CREATE FUNCTION bzn_wallet_maintain(p_today date DEFAULT NULL, p_ahead int DEFAULT 3)
-    RETURNS TABLE (created int, covered_until timestamptz, gaps int)
+    RETURNS TABLE (created int, covered_until timestamptz, gaps int, failed int, problems text)
 LANGUAGE plpgsql
 SET lock_timeout = '5s'
 AS $$
 DECLARE
-    v_today   date := coalesce(p_today, (now() AT TIME ZONE 'UTC')::date);
-    v_current timestamp := date_trunc('month', v_today::timestamp);
-    v_oldest  uuid;
-    v_month   timestamp;
-    v_created int := 0;
-    t         text;
+    v_today    date := coalesce(p_today, (now() AT TIME ZONE 'UTC')::date);
+    v_current  timestamp := date_trunc('month', v_today::timestamp);
+    v_prev     timestamp := v_current - interval '1 month';
+    v_tables   text[] := ARRAY['tx_registry', 'ledger_entry', 'action_registry', 'outbox'];
+    v_start    timestamp[] := ARRAY[]::timestamp[];
+    v_months   timestamp[];
+    v_month    timestamp;
+    v_created  int := 0;
+    v_failed   int := 0;
+    v_problems text[] := ARRAY[]::text[];
 BEGIN
     IF p_ahead NOT BETWEEN 1 AND 24 THEN
         RAISE EXCEPTION 'Số tháng tạo trước phải thuộc 1..24';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('bzn-wallet-partitions', 0));
-    v_oldest := bzn_wallet_oldest_online();
-    v_month := v_current - interval '1 month';
-    IF v_oldest IS NOT NULL THEN
-        v_month := greatest(v_month, date_trunc('month', bzn_uuid7_time(v_oldest) AT TIME ZONE 'UTC'));
-    END IF;
-    WHILE v_month <= v_current + make_interval(months => p_ahead) LOOP
-        FOREACH t IN ARRAY ARRAY['tx_registry', 'ledger_entry', 'action_registry', 'outbox'] LOOP
-            v_created := v_created + bzn_wallet_attach_month(t, v_month);
-        END LOOP;
-        v_month := v_month + interval '1 month';
+    FOR i IN 1 .. 4 LOOP
+        v_start := v_start || greatest(v_prev, coalesce(
+            (SELECT date_trunc('month', bzn_uuid7_time(b.lo) AT TIME ZONE 'UTC')
+               FROM bzn_wallet_partition_bounds(v_tables[i]::regclass) b ORDER BY b.lo LIMIT 1), v_prev));
     END LOOP;
-    RETURN QUERY SELECT v_created, bzn_wallet_partitions_covered_until(v_today), bzn_wallet_partition_gaps(v_today);
+    v_months := ARRAY(SELECT m FROM generate_series(v_current, v_current + make_interval(months => p_ahead),
+                                                    interval '1 month') AS m ORDER BY m) || v_prev;
+    <<months>>
+    FOREACH v_month IN ARRAY v_months LOOP
+        FOR i IN 1 .. 4 LOOP
+            CONTINUE WHEN v_month < v_start[i];
+            BEGIN
+                v_created := v_created + bzn_wallet_attach_month(v_tables[i], v_month);
+            EXCEPTION
+                WHEN lock_not_available THEN
+                    v_failed := v_failed + 1;
+                    v_problems := v_problems || format('%s %s: %s', v_tables[i], to_char(v_month, 'YYYY-MM'), SQLERRM);
+                    EXIT months;
+                WHEN OTHERS THEN
+                    v_failed := v_failed + 1;
+                    v_problems := v_problems || format('%s %s: %s', v_tables[i], to_char(v_month, 'YYYY-MM'), SQLERRM);
+            END;
+        END LOOP;
+    END LOOP;
+    RETURN QUERY SELECT v_created, bzn_wallet_partitions_covered_until(v_today), bzn_wallet_partition_gaps(v_today),
+                        v_failed, nullif(array_to_string(v_problems, '; '), '');
 END
 $$;
 
