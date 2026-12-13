@@ -16,6 +16,7 @@ bản cài độc lập và chuyển chủ giữa hai cụm.
 
 Thiết kế dựa trên kế hoạch bản 2.1 (`docs/project/GAME_ENGINE_PLAN_V2_2026-11-29.md` trong repo
 `game-vin-full`) và [các quyết định kiến trúc](docs/agile/architecture/decisions/README.md).
+Lộ trình đến bản 1.0 nằm trong [kế hoạch engine 1.0](docs/agile/architecture/ENGINE-1.0-PLAN.md).
 Theo dõi tiến độ ở [backlog](docs/agile/tasks/backlog.md),
 [sprint](docs/agile/sprints/), [kế hoạch nhiều tiến trình và nhiều cụm](docs/agile/architecture/MULTI-INSTANCE-MULTI-CLUSTER.md).
 
