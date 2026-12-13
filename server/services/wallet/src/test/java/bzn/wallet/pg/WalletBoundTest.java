@@ -15,7 +15,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-/** T-BOUND. Một làn, một lệnh mỗi lần ghi bền để đo trần cùng cấu hình với chi phí thử nhỏ. */
+/** So sánh tải cố định của một người với phép cố tình vượt sức phục vụ (T-BOUND). */
 @Tag("bound")
 class WalletBoundTest {
     private static final int CAPACITY = 32;
@@ -30,6 +30,16 @@ class WalletBoundTest {
     /** Đối chứng W2. Cùng một người, cùng 372 lệnh/giây trong 60 giây, không gửi lại. */
     @Test
     void sameHotAccountWithDefaultBatching() throws Exception {
+        fixedRate(false);
+    }
+
+    /** Giữ nguyên một làn, trần 32 và 8 chỗ dự phòng của T-BOUND. Chỉ bật gom tối đa 64 lệnh. */
+    @Test
+    void sameSmallQueueWithOnlyBatchingChanged() throws Exception {
+        fixedRate(true);
+    }
+
+    private void fixedRate(boolean smallQueue) throws Exception {
         final int rate = 372;
         int total = rate * 60;
         try (var postgres = BznContainers.postgresDurable(2, "128MB")) {
@@ -37,7 +47,14 @@ class WalletBoundTest {
             var db = new WalletDb(postgres).migrate();
             db.openPlayers(17, 17, 1, INITIAL);
             var config = PgWalletService.Config.defaults("normal");
-            try (var wallet = new PgWalletService(db.ds, config, Clock.system(), new CapturingPublisher()).start()) {
+            if (smallQueue) {
+                config = config.withLanes(1);
+            }
+            var service = new PgWalletService(db.ds, config, Clock.system(), new CapturingPublisher());
+            if (smallQueue) {
+                service.queueLimits(CAPACITY, RESERVED);
+            }
+            try (var wallet = service.start()) {
                 int warm = 0;
                 long before = System.nanoTime();
                 do {
@@ -70,15 +87,21 @@ class WalletBoundTest {
                 }
                 java.util.Arrays.sort(times);
                 long accepted = sent.stream().filter(f -> f.join().status() == WalletStatus.OK).count();
-                System.out.printf("T-NORMAL rate=%d sent=%d ok=%d refused=%d within=%d peak=%d drainMs=%d "
+                System.out.printf("%s rate=%d sent=%d ok=%d refused=%d within=%d peak=%d drainMs=%d "
                         + "p50us=%d p95us=%d p99us=%d maxUs=%d batches=%d%n",
-                        rate, total, accepted, wallet.metrics().overloaded(), within, peak, drainMs,
+                        smallQueue ? "T-SINGLE" : "T-NORMAL", rate, total, accepted, wallet.metrics().overloaded(),
+                        within, peak, drainMs,
                         times[total / 2] / 1000, times[total * 95 / 100] / 1000, times[total * 99 / 100] / 1000,
                         times[total - 1] / 1000, wallet.metrics().batches() - batches);
+                long refused = sent.stream().filter(f -> f.join().status() == WalletStatus.OVERLOADED).count();
+                assertThat(accepted + refused).isEqualTo(total);
+                assertThat(wallet.metrics().submitted()).isEqualTo(accepted + warm).isEqualTo(wallet.metrics().finished());
+                assertThat(wallet.metrics().overloaded()).isEqualTo(refused);
+                if (smallQueue) {
+                    assertThat(peak).isLessThanOrEqualTo(CAPACITY - RESERVED);
+                }
                 assertThat(accepted).isEqualTo(total);
-                assertThat(wallet.metrics().submitted()).isEqualTo(total + warm).isEqualTo(wallet.metrics().finished());
-                assertThat(wallet.metrics().overloaded()).isZero();
-                assertThat(db.balance(17, 1)).containsExactly(INITIAL - warm - total, 0);
+                assertThat(db.balance(17, 1)).containsExactly(INITIAL - warm - accepted, 0);
                 assertThat(db.violations()).isEmpty();
             }
         }
