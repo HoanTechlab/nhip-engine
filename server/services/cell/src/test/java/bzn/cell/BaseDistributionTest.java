@@ -18,6 +18,15 @@ import org.postgresql.ds.PGSimpleDataSource;
 class BaseDistributionTest {
     @Test
     void baseProcessOwnsARoomWithoutExamplesAndRefusesMissingModule(@TempDir Path scratch) throws Exception {
+        verifyDistribution(scratch, false);
+    }
+
+    @Test
+    void separateJarCompiledWithOnlyPublicApiCanOwnASecondRoom(@TempDir Path scratch) throws Exception {
+        verifyDistribution(scratch, true);
+    }
+
+    private void verifyDistribution(Path scratch, boolean sample) throws Exception {
         Path lib = Path.of(System.getProperty("bzn.cell.lib"));
         try (var jars = Files.list(lib)) {
             for (var jar : jars.filter(p -> p.toString().endsWith(".jar")).toList()) {
@@ -51,7 +60,17 @@ class BaseDistributionTest {
             assertThat(runMigration(process)).isNotZero();
             assertThat(Files.readString(output)).contains("Thiếu module", "test-counter");
 
-            env.put("BZN_ROOM_BINDINGS", "11:manual:1");
+            if (sample) {
+                var example = Path.of(System.getProperty("bzn.sdk.example"));
+                var build = new ProcessBuilder("bash", example.resolve("build.sh").toString(),
+                        lib.resolve("bzn-archetypes.jar").toString(), scratch.toString())
+                        .redirectErrorStream(true).redirectOutput(output.toFile());
+                assertThat(runMigration(build)).as(Files.readString(output)).isZero();
+                process.command().set(2, lib.resolve("*") + java.io.File.pathSeparator + scratch.resolve("signals.jar"));
+                env.put("BZN_ROOM_BINDINGS", "11:manual:1,12:signals:0");
+            } else {
+                env.put("BZN_ROOM_BINDINGS", "11:manual:1");
+            }
             assertThat(runMigration(process)).as(Files.readString(output)).isZero();
             env.put("BZN_ROOM_NATS_URLS", BznContainers.natsUrl(bus));
             env.put("BZN_ROOM_NODE", "base-node");
@@ -66,12 +85,17 @@ class BaseDistributionTest {
                 var child = process.start();
                 try {
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-                    while (child.isAlive() && journal.head(11).orElseThrow().ownerNode() == null
+                    while (child.isAlive() && (journal.head(11).orElseThrow().ownerNode() == null
+                            || sample && journal.head(12).orElseThrow().ownerNode() == null)
                             && System.nanoTime() < deadline) {
                         Thread.sleep(50);
                     }
                     assertThat(journal.head(11).orElseThrow().ownerNode()).as(Files.readString(output))
                             .startsWith("base-node-");
+                    if (sample) {
+                        assertThat(journal.head(12).orElseThrow().ownerNode()).as(Files.readString(output))
+                                .isEqualTo(journal.head(11).orElseThrow().ownerNode());
+                    }
                     assertThat(child.isAlive()).isTrue();
                 } finally {
                     child.destroy();

@@ -23,4 +23,7 @@ tasks.test {
     val lib = layout.buildDirectory.dir("install/cell/lib")
     inputs.dir(lib).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("bzn.cell.lib", lib.get().asFile.absolutePath)
+    val sample = rootProject.layout.projectDirectory.dir("tools/sdk/example")
+    inputs.dir(sample).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("bzn.sdk.example", sample.asFile.absolutePath)
 }

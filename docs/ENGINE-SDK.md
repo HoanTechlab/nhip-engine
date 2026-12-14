@@ -1,0 +1,47 @@
+# Bộ công cụ thử bitzero-next
+
+Bản nội bộ cho JDK 25 và Node 24.11 trở lên. Dùng Bash, GNU tar, pnpm 12.26 và TypeScript 7.0.2.
+Bản đóng gói tách thư viện công khai viết luật, chương trình máy chủ cụm và bảy thư viện máy khách.
+Danh mục `manifest.json` ghi tên, phiên bản, phụ thuộc trực tiếp và dải giao thức. Đối chiếu danh mục
+với nguồn tin cậy trước khi chạy mã. Băm kiểm nội dung trong gói chưa thay thế chữ ký phát hành.
+
+## Thử với thư mục vừa giải nén
+
+Chạy trong thư mục có `SHA256SUMS`. Thử Java không cần kết nối mạng hoặc cơ sở dữ liệu.
+
+```bash
+sha256sum -c SHA256SUMS
+bash example/build.sh bzn-archetypes-*.jar local
+```
+
+Bản mẫu tạo `local/signals.jar`, nạp qua ServiceLoader và kiểm chuyển đèn số 2 trong một phòng.
+Để viết luật khác, đổi tên module, trạng thái đầu, cách nhận lệnh, phản hồi và phép kiểm
+trong `example/SignalModule.java` và `example/Probe.java`. Mỗi phòng có một trạng thái. Không dùng
+lớp từ bản cài máy chủ khi biên dịch module. Chọn tên bền và tăng phiên bản nếu thay nội dung gói.
+
+```bash
+pnpm install --frozen-lockfile --ignore-scripts
+tsc --ignoreConfig --module NodeNext --target es2023 --strict --outDir local/app example/client.mts
+node local/app/client.mjs
+```
+
+Dùng `--offline` nếu đã lưu sẵn protobuf. Các thư viện nội bộ lấy từ tệp nén cạnh danh mục.
+Ví dụ TypeScript kiểm giao diện lúc khởi động. Truyền kết nối đã xác thực, phòng, mã UUIDv7
+và vị trí đèn vào `toggle` để gửi lệnh. Mã lệnh tiền và lệnh trạng thái phải được giữ khi gửi lại.
+
+## Máy chủ thử
+
+Giải nén `cell-*.tgz` vào thư mục mới. Dùng cơ sở dữ liệu PostgreSQL và NATS dành riêng cho thử nghiệm.
+Kiểm tra dịch vụ và cổng trước khi chạy. Cấu hình các biến `BZN_ROOM_DB_URL`, `BZN_ROOM_DB_USER`,
+`BZN_ROOM_DB_PASSWORD_FILE`, `BZN_ROOM_NATS_URLS`, `BZN_ROOM_REGION`, `BZN_ROOM_CELL` và `BZN_ROOM_NODE`.
+Cần có đầu mối kiểm tra sức khoẻ NATS của cụm. Ví dụ sau dành cho một phòng không dùng tiền.
+
+```bash
+export BZN_ROOM_BINDINGS=12:signals:0
+java -cp 'cell/lib/*:local/signals.jar' bzn.cell.WalletMain room-migrate
+java -cp 'cell/lib/*:local/signals.jar' bzn.cell.WalletMain room
+```
+
+Bản cài phòng không kèm dịch vụ cấp phiên hoặc cổng WebSocket. Trong repo, dùng
+`./gradlew :server:services:cell:test --tests '*BaseDistributionTest'` để tự dựng máy thử trên
+loopback, kiểm cả bản cài trống và bản có module ngoài. Lệnh dọn môi trường sau khi kiểm.
