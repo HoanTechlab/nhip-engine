@@ -73,6 +73,45 @@ class JournalSchemaTest {
     }
 
     @Test
+    void reportReplaysTwiceWithoutPrivateFieldsAndRejectsGapsOrReusedEventIds() throws SQLException {
+        try (var c = connect(); var s = c.createStatement()) {
+            s.execute("SELECT bzn_room_create(5089)");
+            s.execute("INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms) "
+                    + "VALUES(5089,'test-instant',1,'instant',17,0)");
+            assertThat(fence(c, 5089, "hist", 0)).isOne();
+            assertThat(append(c, 5089, 1, 0, "private-a")).isOne();
+            assertThat(append(c, 5089, 1, 1, "private-b")).isEqualTo(2);
+            assertThat(append(c, 5089, 1, 2, "private-c")).isEqualTo(3);
+            assertThat(scalar(s, "SELECT bzn_room_history_step(5089,NULL,2)")).isEqualTo(2);
+            assertThat(scalar(s, "SELECT bzn_room_history_step(5089,NULL,2)")).isEqualTo(3);
+            for (int pass = 0; pass < 2; pass++) {
+                assertThat(scalar(s, "SELECT bzn_room_history_step(5089,0,512)")).isEqualTo(3);
+                assertThat(scalar(s, "SELECT count(DISTINCT event_id) FROM room_event_history WHERE room_id=5089"))
+                        .isEqualTo(3);
+            }
+            assertThat(scalar(s, "SELECT jackpot_id FROM game_room_catalog WHERE room_id=5089")).isEqualTo(17);
+            assertThat(scalar(s, "SELECT count(*) FROM information_schema.columns WHERE table_name='room_event_history' "
+                    + "AND column_name IN ('payload','user_id','action_id','input_hash','balance')")).isZero();
+            s.execute("DELETE FROM room_journal WHERE room_id=5089 AND seq=2");
+            assertThatThrownBy(() -> s.execute("SELECT bzn_room_history_step(5089,0,512)"))
+                    .isInstanceOf(SQLException.class).hasMessageContaining("gap");
+            s.execute("INSERT INTO room_journal(day,room_id,seq,owner_epoch,kind,payload,record_id) "
+                    + "SELECT day,room_id,4,owner_epoch,kind,payload,record_id FROM room_journal WHERE room_id=5089 AND seq=1");
+            s.execute("UPDATE room_head SET last_seq=4 WHERE room_id=5089");
+            assertThatThrownBy(() -> s.execute("SELECT bzn_room_history_step(5089,NULL,512)"))
+                    .isInstanceOf(SQLException.class).hasMessageContaining("conflict");
+            assertThat(scalar(s, "SELECT last_seq FROM room_report_cursor WHERE room_id=5089")).isEqualTo(3);
+        }
+    }
+
+    private static long scalar(Statement s, String query) throws SQLException {
+        try (var r = s.executeQuery(query)) {
+            r.next();
+            return r.getLong(1);
+        }
+    }
+
+    @Test
     void migrationCreatesPartitionsAroundToday() throws SQLException {
         try (Connection c = connect(); Statement s = c.createStatement();
              ResultSet rs = s.executeQuery("SELECT count(*) FROM pg_inherits WHERE inhparent = 'room_journal'::regclass")) {
