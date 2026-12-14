@@ -106,7 +106,7 @@ export class RoundRoom extends RoundClient<RoundView> {
 
 export abstract class InstantClient<T> {
   constructor(
-    private readonly connection: Connection,
+    protected readonly connection: Connection,
     readonly roomId: bigint,
   ) {}
 

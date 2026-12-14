@@ -32,7 +32,7 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | B1 | Khôi phục tới điểm trước huỷ và khớp nhật ký, sổ, mã, thông báo chờ | Đạt bài thử tách thư mục dữ liệu. Chưa diễn tập trên cụm dự phòng |
 | W1 | Mở VIN và XU một lần trước khi cấp phiên. Mất phản hồi hoặc mở đồng thời không đặt lại tiền | Đạt trong môi trường tích hợp cục bộ. Còn nghiệm thu trên nhiều cụm |
 | S1 | Danh mục có chữ ký, hiện diện, bảo trì, thông báo, trò chuyện | Có danh mục phòng phân trang, số người theo tài khoản và quyền theo phòng. Đã gắn số ván H1, còn kiểm xuyên vùng |
-| C2 | Sảnh mẫu dùng một kết nối cho nhiều trò, hai màn hình chung ví, tự sửa khi lỡ sự kiện cuối | Có khung ứng dụng, thành phần hiển thị và sảnh web. Đã cập nhật hũ từ ví trên ba trình duyệt. Còn ghép bộ điều khiển lượt và ván |
+| C2 | Sảnh mẫu dùng một kết nối cho nhiều trò, hai màn hình chung ví, tự sửa khi lỡ sự kiện cuối | Đạt thử trên ba trình duyệt với hai màn hình, hũ, bộ lượt và ván, xem [E10-07](../sprints/E10-07.md) |
 | E3 | Biên nhận bền và giới hạn lịch sử trong ảnh chụp | Đạt 1.000 và 10.000 ván, gồm đổi chủ trên PostgreSQL. [Biên bản E10-02](../sprints/E10-02.md) |
 
 ### Đợt II · Lõi mở rộng
