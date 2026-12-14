@@ -54,6 +54,15 @@ public final class Session {
 
     private long seq;
     private Outbound out;
+    private boolean watchingLobby;
+
+    public synchronized void watchLobby() {
+        watchingLobby = true;
+    }
+
+    public synchronized void sendJackpots(byte[] frame) {
+        if (watchingLobby && !closed && out != null) out.send(frame);
+    }
     private long detachedAtNanos;
     private volatile long tokenExpiryMs;
     private boolean closed;

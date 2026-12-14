@@ -110,3 +110,74 @@ it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng 
   await expect(a.chat("test")).rejects.toThrow();
   shell.close();
 });
+
+it("chỉ hiện hũ của trò trong sảnh, xoá ảnh cũ và huỷ đăng ký khi đóng", async () => {
+  vi.useFakeTimers();
+  const rig = makeRig();
+  const unwatch = vi.fn();
+  const watch = vi.spyOn(Lobby.prototype, "watchJackpots").mockReturnValue(unwatch);
+  vi.spyOn(Lobby.prototype, "list").mockResolvedValue({
+    onlinePlayers: 1,
+    rooms: [
+      {
+        $typeName: "bzn.client.v1alpha1.LobbyRoom",
+        roomId: 45n,
+        jackpotId: 7n,
+        feeCode: "",
+        completedRounds: 0n,
+        cancelledRounds: 0n,
+        moduleId: "quick",
+        gameId: 7n,
+        gameName: "Lượt",
+        archetype: "instant",
+        rulesVersion: 1,
+        availability: RoomAvailability.ONLINE,
+        onlinePlayers: 0,
+        notice: "",
+      },
+    ],
+  });
+  const shell = new AppShell(
+    { gatewayUrls: [GW_A], games: [{ name: "Lượt", id: "quick" }], version: 1, expiresAtMs: Date.now() + 60000 },
+    {
+      getToken: async () => "jwt:42",
+      environment: "test",
+      clientVersion: "it",
+      platform: "vitest",
+      storage: rig.storage,
+      socketFactory: rig.net.socketFactory,
+    },
+  );
+  const start = shell.start();
+  await tick();
+  await start;
+  const publish = () =>
+    watch.mock.calls[0]?.[0]({
+      $typeName: "bzn.client.v1alpha1.JackpotSnapshot",
+      serverTimeMs: BigInt(Math.floor(shell.serverNow())),
+      pots: [7n, 8n].map((gameId) => ({
+        $typeName: "bzn.client.v1alpha1.JackpotBalance",
+        gameId,
+        jackpotId: gameId + 33n,
+        stake: 10n,
+        currency: Currency.VIN,
+        amount: 500n,
+        epoch: 1n,
+        version: 3n,
+      })),
+    });
+  publish();
+  expect(shell.jackpots.get().map((p) => p.jackpotId)).toEqual([40n]);
+  await tick(2500);
+  publish();
+  await tick(2000);
+  expect(shell.jackpots.get()).toHaveLength(1);
+  await tick(2010);
+  expect(shell.jackpots.get()).toEqual([]);
+  publish();
+  rig.a.dropConnections();
+  await tick();
+  expect(shell.jackpots.get()).toEqual([]);
+  shell.close();
+  expect(unwatch).toHaveBeenCalledOnce();
+});

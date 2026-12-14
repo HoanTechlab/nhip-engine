@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { Harness, serveDist } from "./support.js";
 
-test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chạy hai phòng", async ({ page, context }) => {
+test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chơi ba phòng và cập nhật hũ thật", async ({ page, context }) => {
   test.setTimeout(240_000);
   const h = await Harness.start("round");
   let web: Awaited<ReturnType<typeof serveDist>> | undefined;
@@ -17,7 +17,7 @@ test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chạy hai p
     await expect(other.locator("#VIN strong")).toHaveText("1.000");
     await expect(other.locator("#online")).toContainText("1 người");
     await page.locator("#catalog button").first().click();
-    await page.locator("#catalog button").last().click();
+    await page.locator("#catalog button").nth(1).click();
     await expect(page.locator("#open article")).toHaveCount(2);
     await page.getByRole("button", { name: "Tăng 1" }).click();
     await expect(page.locator("#open article").last().locator(".action p")).toHaveText("1");
@@ -41,6 +41,16 @@ test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chạy hai p
     await expect(other.locator("h1")).toHaveText("Game lobby");
     expect(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await h.roundLedger()).toMatchObject({ intents: 1, confirmed: 1, holds: 1, held: 10, errors: 0 });
+    await expect(page.locator("#jackpots")).toContainText("Hũ Tức thời · 0 VIN");
+    await page.locator("#catalog button").nth(2).click();
+    await expect(page.locator("#open article")).toHaveCount(2);
+    await page.getByRole("button", { name: "Chơi 10 VIN" }).click();
+    await expect(page.locator("#open article").last().locator(".action p")).toHaveText("+2 VIN");
+    for (const tab of [page, other]) {
+      await expect(tab.locator("#VIN strong")).toHaveText("982");
+      await expect(tab.locator("#XU strong")).toHaveText("80");
+      await expect(tab.locator("#jackpots")).toContainText("1 VIN");
+    }
     await other.close();
     await page.close();
   } finally {

@@ -228,7 +228,10 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             case SystemOp.SYSTEM_OP_AUTH_VALUE -> onAuth(env);
             case SystemOp.SYSTEM_OP_RESUME_VALUE -> onResume(env);
             case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> onRoomJoin(env, t0);
-            case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE -> forward(env, Subjects.LOBBY, true, t0, null);
+            case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE ->
+                    forward(env, Subjects.LOBBY, true, t0, ok -> {
+                        if (ok) session.watchLobby();
+                    });
             case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE -> {
                 if (!session.rooms().contains(env.getRoom())) {
                     send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_PERMISSION_DENIED,

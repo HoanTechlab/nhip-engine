@@ -1,5 +1,6 @@
 package bzn.gateway.dev;
 
+import bzn.cell.JackpotPublisher;
 import bzn.cell.LobbyRoutes;
 import bzn.cell.RoundRoomRoutes;
 import bzn.cell.RoundWallet;
@@ -72,6 +73,7 @@ final class RoundFixture implements AutoCloseable {
     private RoundRoomRoutes counterRoutes;
     private RoundRoomRoutes instantRoutes;
     private LobbyRoutes lobbyRoutes;
+    private JackpotPublisher jackpots;
     private WalletBalanceRoutes balanceRoutes;
     private WalletCommandRoutes walletCommands;
     private WalletOwnerRoutes walletDirectory;
@@ -106,7 +108,7 @@ final class RoundFixture implements AutoCloseable {
                 .subjects("user.*.out").storageType(StorageType.File).maxAge(Duration.ofMinutes(10)).build());
         int partition = AccountIds.partition(PLAYER);
         var walletConfig = PgWalletService.Config.defaults(WALLET_NODE).withLanes(1)
-                .withPartitions(partition);
+                .withPartitions(partition, AccountIds.partition(GAME));
         wallet = new PgWalletService(walletDs, walletConfig, clock,
                 WalletBalanceRoutes.publisher(nats.jetStream(), BALANCES));
         wallet.start();
@@ -121,6 +123,7 @@ final class RoundFixture implements AutoCloseable {
         counterRoutes = new RoundRoomRoutes(nats, journal, room + 100, Map.of(A, a, B, b));
         instantRoutes = new RoundRoomRoutes(nats, journal, room + 200, Map.of(A, a, B, b));
         balanceRoutes = new WalletBalanceRoutes(nats, wallet);
+        jackpots = new JackpotPublisher(nats, "local", walletDs);
         nats.flush(Duration.ofSeconds(5));
         a.start();
         awaitRoom(a, 1, true);
@@ -178,15 +181,18 @@ final class RoundFixture implements AutoCloseable {
 
     private void seedWallet() throws Exception {
         try (var c = walletDs.getConnection();
-             var aggregate = c.prepareStatement("SELECT bzn_wallet_open_aggregate(?, ?, ?, true)");
+             var aggregate = c.prepareStatement("SELECT bzn_wallet_open_aggregate(?, ?, ?, ?)");
              var player = c.prepareStatement("SELECT bzn_wallet_open_players(?, ?, ?, ?, ?)")) {
             for (int currency : new int[] {VIN, XU}) {
                 aggregate.setLong(2, GAME);
                 aggregate.setInt(3, currency);
+                aggregate.setBoolean(4, true);
                 aggregate.setInt(1, AccountIds.HOUSE);
                 aggregate.execute();
+                aggregate.setBoolean(4, false);
                 aggregate.setInt(1, AccountIds.JACKPOT);
                 aggregate.execute();
+                aggregate.setBoolean(4, true);
                 aggregate.setInt(1, AccountIds.EXTERNAL);
                 aggregate.execute();
                 player.setLong(1, PLAYER);
@@ -286,7 +292,7 @@ final class RoundFixture implements AutoCloseable {
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
         try (var db = pg; var service = wallet; var nodeA = a; var nodeB = b;
              var commands = walletCommands; var directory = walletDirectory;
-             var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes) {
+             var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes; var pots = jackpots) {
             // Các tài nguyên tự đóng ở cuối khối.
         }
     }

@@ -357,7 +357,16 @@ public final class PgWalletService implements WalletService {
             case WalletRequest.Hold h -> h.amount() > 0 ? null : WalletStatus.INVALID;
             case WalletRequest.Settle s -> s.payout() >= 0 ? null : WalletStatus.INVALID;
             case WalletRequest.Cancel c -> null;
-            case WalletRequest.Credit c -> c.amount() > 0 ? null : WalletStatus.INVALID;
+            case WalletRequest.Credit c -> {
+                UUID from = c.fromAccount();
+                if (c.amount() <= 0 || c.currency() <= 0 || c.currency() > Short.MAX_VALUE || from == null) {
+                    yield WalletStatus.INVALID;
+                }
+                long ref = from.getLeastSignificantBits();
+                boolean allowed = from.equals(AccountIds.house(ref, c.currency()))
+                        || from.equals(AccountIds.external(ref, c.currency()));
+                yield allowed ? null : WalletStatus.INVALID;
+            }
             case WalletRequest.Spin s -> {
                 if (s.bet() <= 0 || s.win() < 0 || s.contribution() < 0 || s.contribution() > s.bet()) {
                     yield WalletStatus.INVALID;

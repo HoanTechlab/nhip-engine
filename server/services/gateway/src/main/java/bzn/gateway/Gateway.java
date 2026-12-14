@@ -5,12 +5,15 @@ import bzn.gateway.auth.JwtVerifier;
 import bzn.gateway.bus.EventRouter;
 import bzn.gateway.bus.NatsBus;
 import bzn.gateway.bus.RegionalProbe;
+import bzn.gateway.bus.Subjects;
 import bzn.gateway.metrics.GatewayMetrics;
 import bzn.gateway.session.Outbound;
 import bzn.gateway.session.Session;
 import bzn.gateway.session.SessionRegistry;
 import bzn.gateway.wire.Frames;
+import bzn.protocol.client.v1alpha1.JackpotSnapshot;
 import bzn.protocol.client.v1alpha1.SystemOp;
+import bzn.protocol.client.v1alpha1.WalletOp;
 import bzn.protocol.common.v1alpha1.ErrorCode;
 import bzn.protocol.internal.lobby.v1alpha1.GatewayPresence;
 import bzn.protocol.internal.lobby.v1alpha1.OnlineSession;
@@ -72,14 +75,22 @@ public final class Gateway implements AutoCloseable {
         this.transport = Transport.select(config.transport());
         // Router nhận sự kiện từ dispatcher NATS; tạo sau bus nên dùng tham chiếu trễ.
         EventRouter[] routerRef = new EventRouter[1];
+        String jackpots = Subjects.jackpots(region == null ? "local" : region);
         this.bus = new NatsBus(config.natsUrl(), "bzn-gateway-" + config.gatewayId(), config.natsDispatchers(),
-                msg -> routerRef[0].onMessage(msg));
+                msg -> {
+                    if (jackpots.equals(msg.getSubject())) {
+                        publishJackpots(msg.getData());
+                    } else {
+                        routerRef[0].onMessage(msg);
+                    }
+                });
         this.regionalProbe = region == null ? null : bus.probeRegion(region);
         this.router = new EventRouter(bus);
         routerRef[0] = router;
         this.boss = transport.newGroup(1);
         this.workers = transport.newGroup(config.ioThreads());
         try {
+            bus.subscribe(0, jackpots);
             ServerBootstrap b = new ServerBootstrap()
                     .group(boss, workers)
                     .channel(transport.serverChannel())
@@ -102,6 +113,25 @@ public final class Gateway implements AutoCloseable {
                 TimeUnit.MILLISECONDS);
         log.info("gateway {} lắng nghe {} (transport {})", config.gatewayId(), serverChannel.localAddress(),
                 transport.kind());
+    }
+
+    // Một dispatcher duy nhất. Mỗi ảnh thay thế ảnh trước, không chiếm bộ đệm phát lại.
+    private long lastSampleMs;
+
+    private void publishJackpots(byte[] data) {
+        if (data.length == 0 || data.length > config.maxFrameBytes()) return;
+        try {
+            var snapshot = JackpotSnapshot.parseFrom(data);
+            if (snapshot.getServerTimeMs() <= lastSampleMs || snapshot.getPotsCount() > 512) return;
+            byte[] frame = Frames.response(WalletOp.WALLET_OP_JACKPOT_EVENT_VALUE, 0, 0, snapshot).toByteArray();
+            if (frame.length > config.maxFrameBytes()) return;
+            lastSampleMs = snapshot.getServerTimeMs();
+            for (Session session : registry.all()) {
+                session.sendJackpots(frame);
+            }
+        } catch (com.google.protobuf.InvalidProtocolBufferException ex) {
+            log.warn("Bỏ ảnh hũ sai định dạng");
+        }
     }
 
     public static Gateway start(GatewayConfig config, Clock clock) throws IOException, InterruptedException {
