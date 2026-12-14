@@ -15,6 +15,7 @@ public final class AccountIds {
     public static final int PROMO = 5;
     public static final int EXTERNAL = 6;
     public static final int CLEARING = 7;
+    public static final int ESCROW = 8;
     public static final int PARTITIONS = 1024;
 
     private AccountIds() {

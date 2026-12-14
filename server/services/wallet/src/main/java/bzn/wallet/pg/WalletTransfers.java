@@ -75,7 +75,7 @@ public final class WalletTransfers {
         }
     }
 
-    private long fence(Connection c, int part) throws SQLException {
+    long fence(Connection c, int part) throws SQLException {
         long epoch = wallet.epoch(part);
         if (wallet.running() && epoch > 0) {
             try (var lock = c.prepareStatement("SELECT h.owner_epoch FROM " + wallet.ownershipRows()
