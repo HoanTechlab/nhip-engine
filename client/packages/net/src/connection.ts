@@ -29,6 +29,7 @@ import {
 } from "@bzn/protocol";
 import { backoffDelay } from "./backoff.js";
 import { ServerClock } from "./clock.js";
+import { checkActionSize, encodeFrame, FRAME_LIMIT, validateAction } from "./contract.js";
 import { Emitter } from "./emitter.js";
 import {
   AccountChangedError,
@@ -50,8 +51,9 @@ import {
 import { defaultSocketFactory, defaultTimers, type SocketFactory, type SocketLike, type Timers } from "./socket.js";
 import { type KeyValueStorage, MemoryStorage } from "./storage.js";
 
-/** Số hiệu phiên bản giao thức mà client này nói (HelloRequest.protocol_version). */
-export const PROTOCOL_VERSION = 1;
+/** Dải phiên bản giao thức máy khách hỗ trợ. */
+export const MIN_PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export type ConnectionState =
   | "idle"
@@ -259,6 +261,15 @@ export class Connection {
   private pingTimer: unknown;
   private deadTimer: unknown;
   private heartbeatMs = DEFAULT_HEARTBEAT_MS;
+  private selectedVersion = 0;
+  private frameLimit = FRAME_LIMIT;
+
+  get protocolVersion(): number {
+    return this.selectedVersion;
+  }
+  get maxFrameBytes(): number {
+    return this.frameLimit;
+  }
   private lastRx = 0;
   private ridCounter = 0;
   private readonly requests = new Map<bigint, PendingRequest>();
@@ -526,6 +537,9 @@ export class Connection {
     if (!store) return Promise.reject(new NotConnectedError(this.currentState));
     const existing = this.waiters.get(actionId);
     try {
+      // Chừa đủ chỗ cho rid lớn nhất khi gửi lại sau khi đổi kết nối.
+      checkActionSize(op, body, big(room), this.frameLimit);
+      validateAction(op, body, actionId);
       // Chép body: người gọi có thể dùng lại bộ đệm; bản trong bộ nhớ phải giống bản đã lưu bền.
       store.add({ actionId, op, room: big(room), body: body.slice(), createdAt: this.now() });
     } catch (e) {
@@ -701,6 +715,8 @@ export class Connection {
 
   private async runLink(gen: number, url: string): Promise<void> {
     try {
+      this.selectedVersion = 0;
+      this.frameLimit = FRAME_LIMIT;
       this.setState("handshaking");
       const sentAt = this.now();
       const hello = await this.send(
@@ -711,11 +727,33 @@ export class Connection {
           create(HelloRequestSchema, {
             clientVersion: this.clientVersion,
             platform: this.platform,
-            protocolVersion: PROTOCOL_VERSION,
+            protocolVersion: MIN_PROTOCOL_VERSION,
+            maxProtocolVersion: PROTOCOL_VERSION,
           }),
         ),
       );
+      if (gen !== this.gen) return;
       const helloBody = fromBinary(HelloResponseSchema, hello.body);
+      const { protocolVersion, maxFrameBytes } = helloBody;
+      if (
+        protocolVersion < MIN_PROTOCOL_VERSION ||
+        protocolVersion > PROTOCOL_VERSION ||
+        ((protocolVersion >= 2 || maxFrameBytes !== 0) && maxFrameBytes < 64)
+      ) {
+        const error = gatewayErrorFrom(
+          {
+            code: ErrorCode.VERSION_UNSUPPORTED,
+            message: "Phiên bản hoặc giới hạn khung không hợp lệ",
+            retryAfterMs: 0,
+          },
+          SystemOp.HELLO,
+        );
+        this.emitter.emit("error", { error, where: "handshake" });
+        this.stop();
+        return;
+      }
+      this.selectedVersion = protocolVersion;
+      this.frameLimit = Math.min(FRAME_LIMIT, maxFrameBytes || FRAME_LIMIT);
       this.clock.sample(sentAt, this.now(), Number(big(helloBody.serverTimeMs)));
       this.heartbeatMs = helloBody.heartbeatMs > 0 ? helloBody.heartbeatMs : DEFAULT_HEARTBEAT_MS;
       this.startHeartbeat(gen);
@@ -1087,7 +1125,7 @@ export class Connection {
     const ping = () => {
       if (gen !== this.gen) return;
       this.pingTimer = this.timers.setTimeout(ping, hb);
-      this.sendRaw(gen, SystemOp.PING, EMPTY, undefined, ++this.ridCounter);
+      this.sendRaw(gen, encodeFrame(SystemOp.PING, EMPTY, ZERO, ++this.ridCounter, this.frameLimit));
     };
     this.pingTimer = this.timers.setTimeout(ping, hb);
     const check = () => {
@@ -1104,13 +1142,9 @@ export class Connection {
 
   // ---------------------------------------------------------------- gửi và nhận khung
 
-  private sendRaw(gen: number, op: number, body: Uint8Array, room: bigint | number | undefined, rid: number): boolean {
+  private sendRaw(gen: number, frame: Uint8Array): boolean {
     const sock = this.socket;
     if (!sock || gen !== this.gen) return false;
-    const frame = toBinary(
-      EnvelopeSchema,
-      create(EnvelopeSchema, { op, rid: BigInt(rid), room: room === undefined ? ZERO : big(room), body }),
-    );
     try {
       sock.send(frame);
       return true;
@@ -1132,13 +1166,14 @@ export class Connection {
     const rid = ++this.ridCounter;
     const ms = timeoutMs ?? this.opts.requestTimeoutMs;
     return new Promise<Envelope>((resolve, reject) => {
+      const frame = encodeFrame(op, body, room === undefined ? ZERO : big(room), rid, this.frameLimit);
       const key = BigInt(rid);
       const timer = this.timers.setTimeout(() => {
         this.requests.delete(key);
         reject(new RequestTimeoutError(op, ms));
       }, ms);
       this.requests.set(key, { resolve, reject, timer, op, onReply });
-      if (!this.sendRaw(gen, op, body, room, rid)) {
+      if (!this.sendRaw(gen, frame)) {
         this.timers.clearTimeout(timer);
         this.requests.delete(key);
         reject(new ConnectionLostError("không gửi được khung"));
@@ -1162,6 +1197,10 @@ export class Connection {
       // Khung văn bản: không thuộc giao thức.
       this.emitter.emit("error", { error: new Error("nhận khung văn bản"), where: "frame" });
       this.linkLost(gen, "text frame", true);
+      return;
+    }
+    if (bytes.byteLength > FRAME_LIMIT) {
+      this.linkLost(gen, "oversized response", true);
       return;
     }
     let env: Envelope;
@@ -1265,6 +1304,16 @@ export class Connection {
     // Chỉ lệnh trong kho của tài khoản đang xác thực: lệnh của tài khoản khác không có ở đây nên không bao giờ được gửi.
     const action = this.store?.get(actionId);
     if (!action || this.recovering.has(action.room)) return;
+    try {
+      checkActionSize(action.op, action.body, action.room, this.frameLimit);
+      validateAction(action.op, action.body, actionId);
+    } catch (error) {
+      // Có thể đã thực thi ở lần trước. Giữ biên nhận chờ đối chiếu, không lặp gửi trên liên kết lỗi.
+      this.waiters.get(actionId)?.reject(error);
+      this.waiters.delete(actionId);
+      this.emitter.emit("error", { error, where: "replay action" });
+      return;
+    }
     const gen = this.gen;
     this.inFlight.add(actionId);
     this.actionAttempts.set(actionId, (this.actionAttempts.get(actionId) ?? 0) + 1);

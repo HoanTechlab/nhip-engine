@@ -1,4 +1,4 @@
-import { Currency, ErrorCode } from "@bzn/protocol";
+import { Currency, ErrorCode, RoundOp } from "@bzn/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type ActionSettled,
@@ -44,6 +44,22 @@ async function ready(
 }
 
 describe("lệnh đang chờ (actionId lưu bền)", () => {
+  it("giữ lại lệnh cũ sai mã để đối soát và không lặp gửi", async () => {
+    const r = makeRig();
+    const store = new PendingActionStore(r.storage, KEY, { environment: "test", userId: USER });
+    store.add({ actionId: "x", op: RoundOp.BET, room: ROOM, body: new Uint8Array([10, 1, 121]), createdAt: 0 });
+    const conn = r.make();
+    const failures: string[] = [];
+    conn.on("error", ({ where }) => failures.push(where));
+    conn.start();
+    await tick(5000);
+    expect(conn.state).toBe("ready");
+    expect(failures.filter((s) => s === "replay action")).toHaveLength(1);
+    expect(conn.pendingActionCount).toBe(1);
+    expect(r.net.world.commandLog.filter((c) => c.op === RoundOp.BET)).toHaveLength(0);
+    conn.stop();
+  });
+
   it("lưu bền TRƯỚC khi gửi, xoá khi có trả lời dứt khoát, báo đúng một lần", async () => {
     const r = makeRig();
     const order: string[] = [];

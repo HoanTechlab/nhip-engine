@@ -172,6 +172,9 @@ export class FakeGateway {
   authCount = 0;
   /** Từ chối HELLO với VERSION_UNSUPPORTED (client quá cũ). */
   rejectProtocol = false;
+  helloVersion = 1;
+  helloLimit = 0;
+  offeredVersion = 0;
 
   constructor(
     readonly net: FakeNetwork,
@@ -306,6 +309,7 @@ export class FakeGateway {
         return;
       case SystemOp.HELLO: {
         const req = fromBinary(HelloRequestSchema, env.body);
+        this.offeredVersion = req.maxProtocolVersion;
         if (this.rejectProtocol || (req.protocolVersion !== 0 && req.protocolVersion !== 1)) {
           this.error(conn, op, rid, BigInt(0), ErrorCode.VERSION_UNSUPPORTED);
           conn.close(1008);
@@ -320,7 +324,8 @@ export class FakeGateway {
           bytesOf(HelloResponseSchema, {
             serverTimeMs: BigInt(this.net.now() + this.clockSkewMs),
             heartbeatMs: this.heartbeatMs,
-            protocolVersion: 1,
+            protocolVersion: this.helloVersion,
+            maxFrameBytes: this.helloLimit,
           }),
         );
         return;

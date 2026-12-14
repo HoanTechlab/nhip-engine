@@ -1,5 +1,5 @@
 import { create, toBinary } from "@bufbuild/protobuf";
-import { Currency, EnvelopeSchema, ErrorCode, SystemOp, WalletOp } from "@bzn/protocol";
+import { Currency, EnvelopeSchema, ErrorCode, RoundActionSchema, RoundOp, SystemOp, WalletOp } from "@bzn/protocol";
 import { BalanceStore, bindConnection } from "@bzn/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -25,6 +25,51 @@ afterEach(() => {
 });
 
 describe("handshake", () => {
+  it("dùng V1 với máy cũ, thoả thuận V2 và trần gói với máy mới", async () => {
+    for (const version of [1, 2]) {
+      const r = makeRig();
+      r.a.helloVersion = version;
+      r.a.helloLimit = version === 1 ? 0 : 1024;
+      const conn = r.make();
+      conn.start();
+      await tick();
+      expect(r.a.offeredVersion).toBe(2);
+      expect(conn.protocolVersion).toBe(version);
+      expect(conn.maxFrameBytes).toBe(version === 1 ? 65536 : 1024);
+      const body = new Uint8Array(conn.maxFrameBytes);
+      await expect(conn.sendAction(OP_PLACE_BET, ROOM, body, "oversize")).rejects.toMatchObject({ retryable: false });
+      await expect(conn.request(OP_ECHO, body)).rejects.toMatchObject({ retryable: false });
+      expect(conn.pendingActionCount).toBe(0);
+      conn.stop();
+    }
+  });
+
+  it("máy chủ chọn phiên bản ngoài dải thì dừng trước khi gửi mã xác thực", async () => {
+    const r = makeRig();
+    r.a.helloVersion = 3;
+    const getToken = vi.fn(async () => "bad");
+    const conn = r.make({ getToken });
+    conn.start();
+    await tick(5000);
+    expect(conn.state).toBe("stopped");
+    expect(getToken).not.toHaveBeenCalled();
+  });
+
+  it("chặn mã trong lệnh khác mã đã lưu hoặc lặp trường mã trước khi ghi", async () => {
+    const r = makeRig();
+    const conn = r.make();
+    conn.start();
+    await tick();
+    const id = "0197846e-e400-7000-b900-123456789abc";
+    const encoded = (actionId: string) => toBinary(RoundActionSchema, create(RoundActionSchema, { actionId }));
+    const other = encoded("0197846e-e400-7000-b900-123456789abd");
+    for (const body of [other, new Uint8Array([...other, ...encoded(id)])]) {
+      await expect(conn.sendAction(RoundOp.BET, ROOM, body, id)).rejects.toThrow(/actionId/);
+    }
+    expect(conn.pendingActionCount).toBe(0);
+    conn.stop();
+  });
+
   it("HELLO, AUTH rồi đồng bộ lại lần đầu; token không nằm trên URL", async () => {
     const r = makeRig();
     r.net.world.set(USER, Currency.VIN, 1000);

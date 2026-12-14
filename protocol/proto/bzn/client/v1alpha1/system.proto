@@ -11,13 +11,19 @@ option java_package = "bzn.protocol.client.v1alpha1";
 message HelloRequest {
   string client_version = 1;
   string platform = 2;
+  // Bản thấp nhất. 0 tương thích máy khách cũ, tương đương 1.
   uint32 protocol_version = 3;
+  // Bản cao nhất. Nếu bỏ trống, chỉ yêu cầu đúng bản ở trường 3.
+  uint32 max_protocol_version = 4;
 }
 
 message HelloResponse {
   uint64 server_time_ms = 1;
   uint32 heartbeat_ms = 2;
+  // Bản được chọn cho kết nối này.
   uint32 protocol_version = 3;
+  // Kích thước tối đa của cả Envelope mà máy chủ nhận. V1 cũ bỏ trống.
+  uint32 max_frame_bytes = 4;
 }
 
 message AuthRequest {
