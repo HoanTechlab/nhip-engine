@@ -149,7 +149,8 @@ final class RoundFixture implements AutoCloseable {
         escrow = new EscrowRoutes(nats, "local", WALLET_NODE, wallet);
         var recovery = new bzn.wallet.pg.WalletTransfers(wallet).startRecovery();
         transfers = recovery::close;
-        duel = new DuelTable(journalDs, walletClient);
+        duel = new DuelTable(journalDs, walletClient, Map.of(room + 300,
+                new DuelTable.Binding("test-duel", null, new DuelFixture())));
         balanceRoutes = new WalletBalanceRoutes(nats, wallet);
         jackpots = new JackpotPublisher(nats, "local", walletDs);
         nats.flush(Duration.ofSeconds(5));
@@ -167,7 +168,8 @@ final class RoundFixture implements AutoCloseable {
 
     synchronized void recoverTable() {
         duel.close();
-        duel = new DuelTable(journalDs, walletClient);
+        duel = new DuelTable(journalDs, walletClient, Map.of(room + 300,
+                new DuelTable.Binding("test-duel", null, new DuelFixture())));
     }
 
     String tableLedger() throws Exception {

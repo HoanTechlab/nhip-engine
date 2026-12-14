@@ -2,7 +2,7 @@
 
 Sản phẩm là engine máy chủ và bộ thư viện client. Một module cung cấp luật của phòng. Engine xử lý
 phiên, thứ tự lệnh, quyền ghi, lưu và khôi phục dữ liệu, chuyển chủ giữa các cụm và gọi ví khi cần.
-Bộ kiểm thử dùng hai game mẫu và một bộ đếm. Có thể bỏ toàn bộ gói mẫu khỏi đường dẫn nạp lớp khi chạy.
+Bộ kiểm thử có mẫu ván chung, lượt tức thời, bàn hai ghế và bộ đếm. Có thể bỏ toàn bộ gói mẫu khỏi đường dẫn nạp lớp khi chạy.
 
 ## Dùng bộ thư viện lõi
 
@@ -24,13 +24,14 @@ Từ gốc repo, chạy với JDK 25.
 | Cách vận hành | Java | Client | Dữ liệu do module quy định |
 | --- | --- | --- | --- |
 | Lệnh tùy chỉnh, trạng thái riêng, không dùng ví | `StateRules` | `StateRoom` | Trạng thái đầu, hàm chuyển trạng thái, dữ liệu công khai và phản hồi riêng |
+| Hai ghế có ký quỹ, một lựa chọn kín mỗi bên | `TableRules` | `TableKit` | So hai mã để xác định ghế thắng hoặc hoà |
 | Nhiều người tham gia cùng một ván | `RoundRules` | `RoundRoom` | Thời gian nhận, lựa chọn, mã kết quả nguyên, cách diễn giải kết quả và tính tiền |
 | Một lệnh có ngay một kết quả | `InstantRules` | `InstantRoom` | Điều kiện nhận, 0 đến 1.024 số nguyên 32 bit, tiền trả, đóng góp và cờ trúng hũ |
 
 Triển khai [GameModule](../server/engine/bzn-archetypes/src/main/java/bzn/cluster/room/GameModule.java)
 với hàm tạo công khai không tham số. Đặt `id()` ổn định theo mẫu `[a-z][a-z0-9-]{0,62}`.
 Tên `manual` dành cho engine. `create(context)` nhận mã phòng, bộ sinh số ngẫu nhiên có cận trên
-và thời gian nhận cược gợi ý. Trả về một trong ba giao diện trên. Tăng `version()` khi thay đổi
+và thời gian nhận cược gợi ý. Trả về một trong các giao diện trên. Tăng `version()` khi thay đổi
 cách diễn giải dữ liệu bền. Mọi dữ liệu cần phục hồi phải đi qua engine. Đối tượng luật có thể
 được dùng lại sau chuyển chủ. Tránh giữ dữ liệu ván trong biến của lớp, truy cập mạng, DB hoặc gọi ví từ luật.
 
@@ -66,7 +67,8 @@ java -cp "$cp_room" bzn.cell.WalletMain room
 ```
 
 Cấu hình có dạng `roomId:moduleId:gameId`, phân cách các phòng bằng dấu phẩy. Mã cuối là 0 cho
-`StateRules`. Hai loại có tiền và `manual` cần mã dương cùng tài khoản ví tương ứng. Thời gian nhận cược
+`StateRules` và `TableRules`. Bàn dùng tài khoản ký quỹ theo mã bàn. Ván chung, lượt tức thời
+và `manual` cần mã dương cùng tài khoản ví tương ứng. Thời gian nhận cược
 gợi ý cho module `my-round` lấy từ `BZN_ROOM_MY_ROUND_BET_MS`, mặc định 12.000 ms.
 
 Với client đã xác thực, mở phòng và gửi một lệnh. Biến `id` là UUIDv7 mới, cần lưu cùng nội dung
@@ -115,6 +117,25 @@ cấu hình gốc trước lần đăng ký đầu tiên. Engine chỉ suy đư�
 Với bản trước V12, dừng các chủ cũ và chạy `room-migrate` bằng gói đã xác minh trước khi nhận lại.
 V12 ghim SHA-256 của cả JAR. Cần tăng phiên bản cho từng luật bị thay đổi gói. Dùng phòng mới khi đổi
 mã ví, tên luật, kiểu phòng hoặc phạm vi dữ liệu riêng.
+
+### So hai lựa chọn kín của bàn
+
+[Đấu trí](../server/examples/test-games/src/main/java/bzn/games/DuelFixture.java) và
+[mã lớn thắng](../tools/sdk/example/HighChoiceModule.java) cùng nhận hai mã nhưng cho kết quả
+khác nhau với cặp 1 và 3. Dùng `TableRules` để triển khai hàm `winner`. Hàm phải là phép tính
+xác định chỉ dựa trên hai mã. Mã ghế, số dư, phí và quyền gọi ví do máy chủ quản lý. Luật
+không được truy cập chúng. Với bàn thử, đọc [hướng dẫn SDK](ENGINE-SDK.md) để chạy gói Java
+bên ngoài. Chọn màn hình và giải thích đúng quy tắc từng trò theo tên gói.
+
+Bàn dùng kiểu lưu trữ `state` với lệnh công khai mặc định bị chặn. Sau khi cấu hình
+`duel_table`, sảnh trả kiểu `table` để ứng dụng tạo `TableKit`. Không đổi cấu hình ghế,
+loại luật hay số tiền khi phòng đang nhận khách. Trước khi nâng gói, kiểm truy vấn sau
+trả về số 0 cho phòng cần nâng. Ví dụ với phòng thử 13.
+
+```sql
+SELECT count(*) FROM duel_entry
+ WHERE room_id=13 AND phase NOT IN ('CLOSED','DECLINED');
+```
 
 ### Nâng luật trong bảo trì
 

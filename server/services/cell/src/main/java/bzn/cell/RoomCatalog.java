@@ -6,6 +6,7 @@ import bzn.cluster.room.InstantRules;
 import bzn.cluster.room.RoomHost;
 import bzn.cluster.room.RoundRules;
 import bzn.cluster.room.StateRules;
+import bzn.cluster.room.TableRules;
 import bzn.core.id.Uuid7;
 import bzn.core.id.Uuid7Generator;
 import bzn.runtime.RuntimeNode;
@@ -172,7 +173,18 @@ final class RoomCatalog {
     }
 
     boolean usesWallet() {
-        return bindings.values().stream().anyMatch(b -> b.game() != 0);
+        return bindings.values().stream().anyMatch(b -> b.game() != 0 || b.rules() instanceof TableRules);
+    }
+
+    Map<Long, DuelTable.Binding> tables() {
+        var pins = pins();
+        var tables = new HashMap<Long, DuelTable.Binding>();
+        bindings.forEach((room, binding) -> {
+            if (binding.rules() instanceof TableRules rules) {
+                tables.put(room, new DuelTable.Binding(binding.module(), pins.get(room), rules));
+            }
+        });
+        return Map.copyOf(tables);
     }
 
     RuntimeNode.RoomConfig config(long room, WalletCommands commands, Consumer<RoomHost> events) {
@@ -312,7 +324,8 @@ final class RoomCatalog {
         try (var statement = connection.createStatement();
              var rows = statement.executeQuery("""
                      SELECT m.room_id,m.module_id,m.rules_version,m.archetype,m.game_id,m.betting_ms,
-                            m.package_sha256,m.view_scope,CASE WHEN p.module_id IS NOT NULL THEN h.binding_id END
+                            m.package_sha256,m.view_scope,CASE WHEN p.module_id IS NOT NULL THEN h.binding_id END,
+                            EXISTS (SELECT FROM duel_table t WHERE t.room_id=m.room_id)
                        FROM room_module m
                        LEFT JOIN room_package_history h USING (room_id,rules_version,package_sha256,binding_id)
                        LEFT JOIN room_rule_package p ON p.module_id=m.module_id AND p.rules_version=m.rules_version
@@ -325,7 +338,8 @@ final class RoomCatalog {
                 if (b == null || !b.module().equals(rows.getString(2)) || b.version() != rows.getInt(3)
                         || !b.type().equals(rows.getString(4)) || b.game() != rows.getLong(5)
                         || b.bettingMillis() != rows.getLong(6) || !b.sha().equals(rows.getString(7))
-                        || !b.scope().equals(rows.getString(8)) || rows.getObject(9) == null) {
+                        || !b.scope().equals(rows.getString(8)) || rows.getObject(9) == null
+                        || (rows.getBoolean(10) && !(b.rules() instanceof TableRules))) {
                     throw new IllegalStateException("Cấu hình module khác journal của phòng " + room);
                 }
                 pins.put(room, rows.getObject(9, UUID.class));

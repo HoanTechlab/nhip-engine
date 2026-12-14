@@ -62,7 +62,21 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | --- | --- | --- |
 | S2 | Giữ ghế có hạn, xác nhận, vào lại, quyền theo tài khoản | Đạt thử trên hai cổng và ba trình duyệt với ghế không tiền, xem [E10-09](../sprints/E10-09.md) |
 | W4 | Hai bàn tranh cùng tiền, quyết toán khớp phí và hoàn ra một lần | Đạt kiểm ví nội bộ, xem [E10-08](../sprints/E10-08.md) |
-| A4, C4 | Bàn có ký quỹ, hạn lựa chọn, người xem, dữ liệu riêng và quyết toán một lần | Đạt trên mẫu hai ghế, hai cổng và ba trình duyệt. Còn kiểm nhiều bàn và chuyển chủ xuyên cụm, xem [E10-10](../sprints/E10-10.md) |
+| A4, C4 | Bàn có ký quỹ, hạn lựa chọn, người xem, dữ liệu riêng và quyết toán một lần | Đạt trên mẫu hai ghế, hai cổng và ba trình duyệt. Đã [kiểm ký quỹ](../sprints/E10-10.md) và [thử gói luật ngoài](../sprints/E10-12.md). Còn kiểm nhiều bàn và chuyển chủ xuyên cụm |
+
+### Điều kiện còn mở của kế hoạch 1.0
+
+Các phần đã kiểm trên một máy vẫn phải chạy trên cấu hình đích. Đợt IV và V có các
+phần đã làm riêng nên chưa thể nghiệm thu toàn đợt.
+
+| Nhóm | Cần kiểm để đóng |
+| --- | --- |
+| A3, C3 | Phiên nhiều bước theo tài khoản, hai thiết bị dùng cùng quyền lợi, phục hồi từng bước và thử hai cấu hình ứng dụng. |
+| E7, G1, G2 | Chốt theo lô có thứ tự, giới hạn phiên và nguồn, mã hoá đường truyền, phát tổng hợp và xử lý máy khách chậm. |
+| H2 | Lịch sử và giới hạn, điều chỉnh qua hai người duyệt, tra soát bất biến và cổng nạp rút thử. |
+| W5, A5, A6, C5, S3 | Giới hạn trách nhiệm, quyết toán ván nhà cái, kỳ theo lịch và bộ thư viện cho sáu kiểu, gói ứng dụng có chữ ký. |
+| D2, D3, B2 | Phân quyền vận hành, phục hồi bản sao tách miền lỗi, ký bản ứng viên và kiểm tương thích nâng cấp. |
+| O2, L1–L4, F1–F3 | Kiểm lưu lượng, độ trễ, độ bền, chuyển vùng, phát lại và khôi phục trên cùng bản và đúng hạ tầng ở mục 6–7 của kế hoạch. |
 
 ### Engine nạp luật (đã xong)
 

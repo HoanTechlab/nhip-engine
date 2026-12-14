@@ -9,6 +9,10 @@ pnpm install --frozen-lockfile
 pnpm --filter @bzn/web-check demo:lobby
 ```
 
+Lệnh tôn trọng `JAVA_HOME` hoặc Java sẵn có trên đường dẫn thực thi. Nếu cả hai đều thiếu,
+chương trình thử dùng Temurin 25 đã được Gradle cài trong bộ nhớ đệm của người chạy.
+Thiết lập này chỉ tồn tại trong tiến trình thử. Khi chưa có JDK, cài JDK 25 và đặt `JAVA_HOME`.
+
 Lệnh kiểm tra các cổng đang lắng nghe rồi dùng cổng động trên loopback. Dùng hai địa chỉ có đuôi
 `lobby.html` được in sau khi kiểm tra kết nối. Chương trình dùng hai cổng WebSocket Java, NATS,
 PostgreSQL và dữ liệu thử tách biệt. Chỉ môi trường mẫu cấp trực tiếp phiên thử cho hai người chơi 21 và 22.

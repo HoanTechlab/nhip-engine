@@ -1,5 +1,6 @@
 package bzn.cell;
 
+import bzn.cluster.room.TableRules;
 import bzn.core.id.Uuid7;
 import bzn.gateway.bus.NatsHeaders;
 import bzn.protocol.client.v1alpha1.Envelope;
@@ -19,6 +20,8 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -28,12 +31,22 @@ import javax.sql.DataSource;
 /** Mẫu hai ghế. Các thay đổi tiền chỉ chạy sau khi quyết định của bàn đã ghi bền. */
 public final class DuelTable implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(DuelTable.class.getName());
+    /** Môi trường tích hợp dùng module thử không ghim. Dịch vụ thật lấy mã ghim từ RoomCatalog. */
+    public record Binding(String module, UUID pin, TableRules rules) {
+        public Binding {
+            Objects.requireNonNull(module);
+            Objects.requireNonNull(rules);
+        }
+    }
+
+    private final Map<Long, Binding> tables;
     private final DataSource db;
     private final WalletCommandClient wallet;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("duel-rooms").factory());
 
-    public DuelTable(DataSource db, WalletCommandClient wallet) {
+    public DuelTable(DataSource db, WalletCommandClient wallet, Map<Long, Binding> bindings) {
+        tables = Map.copyOf(bindings);
         this.db = db;
         this.wallet = wallet;
         worker.scheduleWithFixedDelay(this::run, 0, 100, TimeUnit.MILLISECONDS);
@@ -130,20 +143,50 @@ public final class DuelTable implements AutoCloseable {
 
     private List<Long> ready() throws SQLException {
         var rooms = new ArrayList<Long>();
-        try (var c = db.getConnection(); var query = c.createStatement(); var rs = query.executeQuery("""
-                SELECT room_id FROM duel_table t WHERE poll_at<=clock_timestamp()
+        try (var c = db.getConnection(); var query = c.prepareStatement("""
+                SELECT room_id FROM duel_table t WHERE room_id=ANY(?) AND poll_at<=clock_timestamp()
                   AND EXISTS (SELECT FROM duel_entry e WHERE e.room_id=t.room_id AND phase NOT IN ('CLOSED','DECLINED'))
                 ORDER BY poll_at,room_id LIMIT 32
                 """)) {
-            while (rs.next()) rooms.add(rs.getLong(1));
+            var ids = c.createArrayOf("bigint", tables.keySet().toArray(Long[]::new));
+            try {
+                query.setArray(1, ids);
+                try (var rs = query.executeQuery()) {
+                    while (rs.next()) rooms.add(rs.getLong(1));
+                }
+            } finally {
+                ids.free();
+            }
         }
         return rooms;
+    }
+
+    static void verifyBinding(Connection c, long room, Binding binding) throws SQLException {
+        try (var check = c.prepareStatement("""
+                SELECT 1 FROM room_module WHERE room_id=? AND module_id=? AND rules_version=?
+                  AND binding_id IS NOT DISTINCT FROM ? FOR SHARE
+                """)) {
+            check.setLong(1, room);
+            check.setString(2, binding.module());
+            check.setInt(3, binding.rules().version());
+            check.setObject(4, binding.pin(), java.sql.Types.OTHER);
+            try (var match = check.executeQuery()) {
+                if (!match.next()) throw new IllegalStateException("Gói bàn không còn hiệu lực");
+            }
+        }
+    }
+
+    static TableRules.Winner decideWinner(TableRules rules, int first, int second) {
+        if (first == 0 || second == 0) return TableRules.Winner.DRAW;
+        return Objects.requireNonNull(rules.winner(first, second), "Thiếu kết quả của luật bàn");
     }
 
     private List<EscrowCommand> decide(long room) throws SQLException {
         var jobs = new ArrayList<EscrowCommand>();
         try (var c = db.getConnection()) {
             c.setAutoCommit(false);
+            Binding binding = tables.get(room);
+            verifyBinding(c, room, binding);
             try (var tick = c.prepareStatement("SELECT bzn_duel_tick(?)")) {
                 tick.setLong(1, room);
                 tick.execute();
@@ -185,8 +228,9 @@ public final class DuelTable implements AutoCloseable {
                         if (r.getObject(9) == null) {
                             int first = r.getInt(5);
                             int second = r.getInt(6);
-                            if (first != 0 && second != 0 && first != second) {
-                                boolean firstWins = Math.floorMod(first - second, 3) == 1;
+                            var outcome = decideWinner(binding.rules(), first, second);
+                            if (outcome != TableRules.Winner.DRAW) {
+                                boolean firstWins = outcome == TableRules.Winner.FIRST;
                                 long stake = r.getLong(7);
                                 fee = r.getLong(8);
                                 a = firstWins ? stake - fee : -stake;

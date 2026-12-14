@@ -43,3 +43,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0036 | Ký quỹ theo lần nhận ghế và quyết toán bàn | W4 | [0036-table-escrow.md](0036-table-escrow.md) |
 | 0037 | Giữ ghế theo tài khoản và vào lại từ thiết bị khác | S2 | [0037-seat-reservations.md](0037-seat-reservations.md) |
 | 0038 | Bàn hai người và quyết toán theo quyết định đã ghi | A4, C4 | [0038-duel-table.md](0038-duel-table.md) |
+| 0039 | Tách luật so lựa chọn của bàn và kiểm phiên bản trước quyết toán | A4, E6 | [0039-table-rules.md](0039-table-rules.md) |

@@ -110,7 +110,7 @@ def build(version):
         output = stage / f"bzn-{version}"
         output.mkdir()
         (output / "example").mkdir()
-        for filename in ("SignalModule.java", "Probe.java", "client.mts", "build.sh"):
+        for filename in ("SignalModule.java", "HighChoiceModule.java", "Probe.java", "client.mts", "build.sh"):
             shutil.copy(EXAMPLE / filename, output / "example")
         shutil.copy(ROOT / "docs/ENGINE-SDK.md", output / "README.md")
         api = output / f"bzn-archetypes-{version}.jar"
@@ -136,7 +136,7 @@ def build(version):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", nargs="?", default="0.1.0-dev.3")
+    parser.add_argument("version", nargs="?", default="0.1.0-dev.4")
     args = parser.parse_args()
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-dev\.[1-9]\d*)?", args.version):
         parser.error("Cần phiên bản x.y.z hoặc x.y.z-dev.n")

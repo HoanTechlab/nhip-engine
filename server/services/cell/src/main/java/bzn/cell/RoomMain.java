@@ -86,8 +86,8 @@ final class RoomMain {
                 var routes = new ArrayList<AutoCloseable>();
                 try {
                     routes.add(new LobbyRoutes(nats, pool, Clock.system()));
-                    routes.add(new DuelTable(pool, commands != null ? commands
-                            : new WalletCommandClient(nats, regionName, IO_TIMEOUT)));
+                    var tables = catalog.tables();
+                    if (!tables.isEmpty()) routes.add(new DuelTable(pool, commands, tables));
                     for (long room : rooms) {
                         routes.add(new RoundRoomRouter(nats, journal, room, region));
                         routes.add(RoundRoomRoutes.forNode(nats, journal, room, runtime));

@@ -1,6 +1,8 @@
 package bzn.cell;
 
+import bzn.cluster.room.GameRules;
 import bzn.cluster.room.RuleUpgrade;
+import bzn.cluster.room.TableRules;
 import bzn.cluster.room.StateRules;
 import bzn.core.id.Uuid7Generator;
 import bzn.journal.JdbcJournalStore;
@@ -59,6 +61,22 @@ final class PackageUpgrade {
         }
     }
 
+    /** Gọi khi đã khoá room_module. Không đổi bộ luật khi còn người chờ nạp hoặc nhận tiền. */
+    static void checkTable(Connection c, long room, GameRules next) throws SQLException {
+        try (var q = c.prepareStatement("""
+                SELECT EXISTS (SELECT FROM duel_entry e WHERE e.room_id=t.room_id
+                                AND e.phase NOT IN ('CLOSED','DECLINED'))
+                  FROM duel_table t WHERE t.room_id=?
+                """)) {
+            q.setLong(1, room);
+            try (var row = q.executeQuery()) {
+                if (row.next() && (row.getBoolean(1) || !(next instanceof TableRules))) {
+                    throw new IllegalStateException("Cần luật bàn tương thích và hoàn hết ký quỹ trước khi đổi");
+                }
+            }
+        }
+    }
+
     private static void check(Connection c, long room, int previous, long seq, RoomCatalog.Binding next)
             throws SQLException {
         try (var query = c.prepareStatement("""
@@ -80,6 +98,7 @@ final class PackageUpgrade {
                 }
             }
         }
+        checkTable(c, room, next.rules());
         if (next.rules() instanceof StateRules state) {
             try (var history = c.prepareStatement("SELECT rules_version FROM room_package_history WHERE room_id=?")) {
                 history.setLong(1, room);

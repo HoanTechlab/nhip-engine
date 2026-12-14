@@ -14,7 +14,9 @@ sha256sum -c SHA256SUMS
 bash example/build.sh bzn-archetypes-*.jar local
 ```
 
-Bản mẫu tạo `local/signals.jar`, nạp qua ServiceLoader và kiểm chuyển đèn số 2 trong một phòng.
+Ví dụ tạo hai gói độc lập, nạp bằng ServiceLoader và kiểm qua cùng giao diện công khai.
+Gói `local/signals.jar` kiểm chuyển đèn số 2. Gói `local/high-choice.jar` dùng `TableRules`
+để so hai mã riêng, mã lớn hơn thắng. Phép kiểm xác nhận cả hai hướng thắng và trường hợp hoà.
 Để viết luật khác, đổi tên module, trạng thái đầu, cách nhận lệnh, phản hồi và phép kiểm
 trong `example/SignalModule.java` và `example/Probe.java`. Mỗi phòng có một trạng thái. Không dùng
 lớp từ bản cài máy chủ khi biên dịch module. Chọn tên bền và tăng phiên bản nếu thay nội dung gói.
@@ -58,6 +60,20 @@ thao tác. Khi `pendingActionId` có giá trị, hiển thị trạng thái ch�
 khi chưa biết kết quả. Không tự gọi lại `submit` để thay thế một lệnh chưa rõ kết quả. Khi mất
 mạng, ẩn hũ và đợi ảnh mới trên `shell.jackpots`. Chỉ hiển thị thưởng từ biên nhận máy chủ.
 Gọi `leave()` khi rời phòng và `close()` trên sảnh khi đổi tài khoản.
+
+## Luật của bàn hai ghế
+
+Ví dụ `example/HighChoiceModule.java` triển khai `TableRules.winner(first, second)`. Chỉ nhận hai
+mã thuộc tập 1, 2 và 3. Trả một trong `FIRST`, `SECOND` hoặc `DRAW`. Không giữ trạng thái,
+đọc giờ, lấy ngẫu nhiên hay truy cập ví khi so mã. Phòng lo việc giữ ghế, hạn, hoàn tiền khi
+thiếu lựa chọn, tính phí và ghi quyết định. Mã 1 gặp 3 sẽ thua theo luật ví dụ này.
+Ứng dụng của trò phải ghi rõ ý nghĩa các mã ứng với gói đang dùng.
+
+Dùng `13:high-choice:0` trong danh sách phòng và thêm `local/high-choice.jar` vào đường dẫn nạp
+lớp khi khởi tạo lẫn khi chạy. Sau khi đăng ký, cấu hình `room_seating` với hai ghế và
+`duel_table` với mức tiền, phí và hạn. Chỉ bật nhận khách sau khi kiểm đúng gói, đúng ví thử
+và thông số. Phòng dùng bộ ký quỹ theo mã bàn. Trước khi nâng phiên bản, dừng nhận người
+mới, chờ các khoản chuyển hoàn tất, đối soát và dừng chủ phòng cũ.
 
 ## Bàn hai người và ghế
 

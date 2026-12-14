@@ -9,7 +9,9 @@ Sau khi cài các công cụ xây dựng và Docker, chạy `pnpm install --froz
 `pnpm --filter @bzn/web-check demo:lobby`. Mở hai địa chỉ cục bộ do lệnh in ra để thử
 hai người đấu với nhau. Mở cùng địa chỉ trên hai thẻ để thử đồng bộ một tài khoản. Xem [hướng dẫn vận hành sảnh](docs/LOBBY.md) về số dư đang giữ,
 cách thử lại khi nghẽn và quy trình bảo trì. Dùng Ctrl+C để dừng, dữ liệu thử sẽ được dọn.
-[Biên bản bàn hai người](docs/agile/sprints/E10-10.md) ghi cách kiểm tra ký quỹ, tiền hoàn và phí.
+Xem [bàn hai người](docs/agile/sprints/E10-10.md) để kiểm tra ký quỹ, tiền hoàn và phí,
+[đo tải ví](docs/agile/sprints/E10-11.md) để phân biệt giao dịch và số lần gửi lại, hoặc
+[thử luật ngoài](docs/agile/sprints/E10-12.md) để thay cách so hai lựa chọn.
 
 ## Dùng engine
 
@@ -18,8 +20,8 @@ cách thử lại khi nghẽn và quy trình bảo trì. Dùng Ctrl+C để dừ
 ```
 
 Lệnh này tạo thư viện Java cho tác giả module và bản cài dịch vụ phòng độc lập với game mẫu.
-Xem [hướng dẫn viết module](docs/ENGINE-MODULES.md) để chọn phòng lệnh tùy chỉnh, ván chung
-hoặc lượt tức thời. [Bộ công cụ phát triển](docs/ENGINE-SDK.md) hướng dẫn cài ở thư mục trống
+Xem [hướng dẫn viết module](docs/ENGINE-MODULES.md) để chọn phòng lệnh tùy chỉnh, bàn hai ghế,
+ván chung hoặc lượt tức thời. [Bộ công cụ phát triển](docs/ENGINE-SDK.md) hướng dẫn cài ở thư mục trống
 và dùng thêm ghế cùng bàn hai người. [Biên bản kiểm thử](docs/agile/sprints/ENGINE-MODULES.md) có các bước kiểm tra
 bản cài độc lập và chuyển chủ giữa hai cụm.
 
@@ -35,7 +37,7 @@ Theo dõi tiến độ ở [backlog](docs/agile/tasks/backlog.md),
 | --- | --- |
 | `protocol/` | `.proto` của giao thức client ↔ gateway và kiểu dùng chung; `testdata/` dùng cho test hai phía |
 | `server/engine/bzn-core` | Tiền (`Money`, `Currency`), `Clock`, UUIDv7 và mã dẫn xuất |
-| `server/engine/bzn-archetypes` | Giao diện Java cho module và ba loại luật phòng |
+| `server/engine/bzn-archetypes` | Giao diện Java cho module và các luật phòng, gồm `TableRules` |
 | `server/engine/bzn-cluster` và `bzn-runtime` | Sở hữu và phục hồi phòng, tuần tự hóa lệnh, chuyển chủ |
 | `server/engine/bzn-protocol` | Mã Java sinh từ `protocol/` |
 | `server/engine/bzn-testkit` | Khung DST (mô phỏng tất định) và container test chỉ bind loopback |
