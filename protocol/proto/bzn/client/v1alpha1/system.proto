@@ -119,3 +119,20 @@ message RoomChatEvent {
   uint64 user_id = 2;
   string text = 3;
 }
+
+// Số đã áp dụng, không bao gồm các khoản góp còn chờ.
+message JackpotBalance {
+  uint64 game_id = 1;
+  uint64 jackpot_id = 2;
+  bzn.common.v1alpha1.Currency currency = 3;
+  // 0 cho hũ chung.
+  int64 stake = 4;
+  int64 amount = 5;
+  uint64 epoch = 6;
+  uint64 version = 7;
+}
+
+message JackpotSnapshot {
+  uint64 server_time_ms = 1;
+  repeated JackpotBalance pots = 2;
+}

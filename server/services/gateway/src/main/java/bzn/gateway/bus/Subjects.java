@@ -10,6 +10,10 @@ public final class Subjects {
     private Subjects() {
     }
 
+    public static String jackpots(String region) {
+        return "wallet." + region + ".jackpots.v1";
+    }
+
     public static String roomIn(long room) {
         return "room." + Long.toUnsignedString(room) + ".in";
     }

@@ -135,7 +135,8 @@ public final class WalletMain {
             try (var commands = new WalletCommandRoutes(nats, region, nodeId, wallet);
                  var directory = new WalletOwnerRoutes(nats, region, pool, managed);
                  var players = new PlayerWalletRoutes(nats, region, wallet);
-                 var balances = new WalletBalanceRoutes(nats, wallet)) {
+                 var balances = new WalletBalanceRoutes(nats, wallet);
+                 var jackpots = new JackpotPublisher(nats, region, pool)) {
                 nats.flush(NATS_TIMEOUT);
                 if (managed) {
                     membership.tick(wallet);

@@ -3,7 +3,7 @@ import { GatewayError, RoundRoom, StateRoom } from "@bzn/net";
 import { browserLifecycle } from "@bzn/platform";
 import { Currency, ErrorCode, RoomAvailability } from "@bzn/protocol";
 import { effect, signal } from "@bzn/state";
-import { type Locale, statusText, walletText } from "@bzn/ui-kit";
+import { type Locale, statusText, units, walletText } from "@bzn/ui-kit";
 
 const locale = signal<Locale>("vi");
 const tr = (vi: string, en: string) => (locale.get() === "vi" ? vi : en);
@@ -75,6 +75,7 @@ async function start() {
       games: [
         { id: "manual", name: "Ván chung" },
         { id: "test-counter", name: "Bộ đếm" },
+        { id: "test-instant", name: "Tức thời" },
       ],
     },
     {
@@ -91,7 +92,12 @@ async function start() {
       },
     },
   );
-  const roomName = (state: boolean) => (state ? tr("Bộ đếm", "Counter") : tr("Ván chung", "Shared round"));
+  const roomName = (type: string) =>
+    type === "instant"
+      ? tr("Tức thời", "Instant")
+      : type === "state"
+        ? tr("Bộ đếm", "Counter")
+        : tr("Ván chung", "Shared round");
   const actions = new Set<bigint>();
   function panel(handle: OpenRoom) {
     const { id, client } = handle;
@@ -118,7 +124,8 @@ async function start() {
           const snap = await client.state();
           await client.command(key, BigInt(snap.version), 1, Uint8Array.of(1));
         } else {
-          await client.spin(key, BigInt(10), Currency.VIN);
+          const receipt = await client.spin(key, BigInt(10), Currency.VIN, Uint8Array.of(2));
+          outcome.textContent = `+${units(BigInt(receipt.payout), locale.get())} VIN`;
         }
         await update();
       } finally {
@@ -161,7 +168,7 @@ async function start() {
     view.append(top, action, messages, form);
     el("open").append(view);
     const labels = effect(() => {
-      title.textContent = `${roomName(client instanceof StateRoom)} · ${id}`;
+      title.textContent = `${roomName(client instanceof StateRoom ? "state" : client instanceof RoundRoom ? "round" : "instant")} · ${id}`;
       leave.textContent = tr("Rời phòng", "Leave");
       send.textContent = tr("Gửi", "Send");
       input.placeholder = tr("Nhắn trong phòng", "Room message");
@@ -181,6 +188,19 @@ async function start() {
   }
   const active = new Map<bigint, () => void>();
   const cleanup = [
+    effect(() => {
+      const rooms = shell.directory.get()?.rooms;
+      el("jackpots").replaceChildren(
+        ...shell.jackpots.get().map((pot) => {
+          const room = rooms?.find((r) => r.archetype === "instant" && r.gameId === pot.gameId);
+          const name = room?.moduleId === "test-instant" ? roomName("instant") : (room?.gameName ?? String(pot.gameId));
+          const stake = BigInt(pot.stake);
+          const tier = stake ? ` · ${units(stake, locale.get())}` : "";
+          const amount = units(BigInt(pot.amount), locale.get());
+          return node("span", `${tr("Hũ ", "Jackpot ") + name + tier} · ${amount} ${Currency[pot.currency]}`);
+        }),
+      );
+    }),
     effect(() => {
       document.documentElement.lang = locale.get();
       el("lang").textContent = tr("EN", "VI");
@@ -229,7 +249,18 @@ async function start() {
           const id = BigInt(room.roomId);
           const count = active.has(id) && !room.onlinePlayers ? "…" : room.onlinePlayers;
           const text = `${statusText(room.availability, locale.get())}  ·  ${count}${tr(" người", count === 1 ? " player" : " players")}`;
-          info.append(node("h3", `${roomName(room.archetype === "state")} · ${id}`), node("p", text));
+          info.append(node("h3", `${roomName(room.archetype)} · ${id}`), node("p", text));
+          if (room.archetype === "manual" || room.archetype === "round") {
+            info.append(
+              node(
+                "p",
+                String(room.completedRounds) +
+                  tr(" ván đã chốt · ", " completed · ") +
+                  String(room.cancelledRounds) +
+                  tr(" ván huỷ", " cancelled"),
+              ),
+            );
+          }
           if (room.notice) info.append(node("p", room.notice));
           const inside = active.has(id);
           const enter = button(inside ? tr("Đã vào", "Joined") : tr("Vào phòng", "Join"), async () => {

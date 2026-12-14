@@ -1,5 +1,7 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import {
+  type JackpotSnapshot,
+  JackpotSnapshotSchema,
   LobbyListRequestSchema,
   LobbyListResponseSchema,
   type LobbyRoom,
@@ -7,6 +9,7 @@ import {
   RoomChatEventSchema,
   RoomChatRequestSchema,
   SystemOp,
+  WalletOp,
 } from "@bzn/protocol";
 import type { Connection } from "./connection.js";
 import type { AppConfig } from "./signed-config.js";
@@ -55,6 +58,33 @@ export class Lobby {
       if (last <= afterRoomId || last !== BigInt(page.nextAfterRoomId)) throw new Error("Trang phòng không hợp lệ");
       afterRoomId = last;
     }
+  }
+
+  /** Mỗi ảnh thay thế ảnh trước. Gateway bắt đầu phát sau khi đọc danh mục thành công. */
+  watchJackpots(listener: (snapshot: JackpotSnapshot) => void): () => void {
+    let last = 0;
+    return this.connection.subscribeMessage(WalletOp.JACKPOT_EVENT, JackpotSnapshotSchema, (snapshot) => {
+      const now = this.connection.serverNow();
+      const at = Number(snapshot.serverTimeMs);
+      if (
+        !this.connection.pendingOwner ||
+        now >= this.config.expiresAtMs ||
+        at <= last ||
+        at <= now - 4000 ||
+        at > now + 1000 ||
+        snapshot.pots.length > 512
+      )
+        return;
+      if (
+        snapshot.pots.some(
+          (p) =>
+            BigInt(p.amount) < BigInt(0) || BigInt(p.stake) < BigInt(0) || !BigInt(p.gameId) || !BigInt(p.jackpotId),
+        )
+      )
+        return;
+      last = at;
+      listener(snapshot);
+    });
   }
 
   async chat(room: bigint, text: string): Promise<void> {

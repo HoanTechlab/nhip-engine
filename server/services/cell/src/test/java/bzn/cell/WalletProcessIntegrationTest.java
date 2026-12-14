@@ -8,6 +8,7 @@ import bzn.gateway.bus.NatsHeaders;
 import bzn.gateway.bus.Subjects;
 import bzn.protocol.client.v1alpha1.BalancesGetResponse;
 import bzn.protocol.client.v1alpha1.Envelope;
+import bzn.protocol.client.v1alpha1.JackpotSnapshot;
 import bzn.protocol.client.v1alpha1.WalletOp;
 import bzn.protocol.common.v1alpha1.Balance;
 import bzn.protocol.internal.wallet.v1alpha1.WalletCommandResponse;
@@ -169,6 +170,11 @@ class WalletProcessIntegrationTest {
     }
 
     private static void runAutomaticScenario(PGSimpleDataSource ds, Connection nats, Workers workers) throws Exception {
+        long spinner = 1337;
+        seedPlayer(ds, spinner);
+        try (var c = ds.getConnection(); var cmd = c.createStatement()) {
+            cmd.execute("SELECT bzn_wallet_open_tier(1,10,1,440)");
+        }
         workers.startAuto(FIRST_NODE);
         await("một chủ giữ mọi phân vùng", () -> ownerCount(ds, FIRST_NODE) == AccountIds.PARTITIONS);
         Process b = workers.startAuto(SECOND_NODE);
@@ -197,6 +203,18 @@ class WalletProcessIntegrationTest {
         var client = new WalletCommandClient(nats, REGION, TIMEOUT);
         assertThat(client.submit(hold).get(5, TimeUnit.SECONDS).status()).isEqualTo(WalletStatus.OK);
 
+        var ids = Uuid7Generator.system();
+        var spin = new WalletRequest.Spin(ids.next(), ids.next(), spinner, VIN, GAME, GAME, 10, 0, 1);
+        var updates = nats.subscribe(Subjects.jackpots(REGION));
+        long observed;
+        try {
+            assertThat(client.submit(spin).get(5, TimeUnit.SECONDS).status()).isEqualTo(WalletStatus.OK);
+            observed = awaitAppliedPot(updates);
+            assertThat(awaitAppliedPot(updates)).isGreaterThanOrEqualTo(observed + 900);
+        } finally {
+            updates.unsubscribe();
+        }
+
         b.destroyForcibly();
         assertThat(b.waitFor(5, TimeUnit.SECONDS)).isTrue();
         await("nhận lại phân vùng khi hết hạn", () -> ownerCount(ds, FIRST_NODE) == AccountIds.PARTITIONS);
@@ -205,12 +223,40 @@ class WalletProcessIntegrationTest {
         await("gửi lại đúng giao dịch", () -> client.submit(hold).get(5, TimeUnit.SECONDS).status() == WalletStatus.DUPLICATE);
         assertThat(balance(nats, user).getAmount()).isEqualTo(880);
 
+        await("gửi lại lượt khi chuyển chủ", () ->
+                client.submit(spin).get(5, TimeUnit.SECONDS).status() == WalletStatus.DUPLICATE);
+        assertThat(balance(nats, spinner).getAmount()).isEqualTo(990);
+        var recovered = nats.subscribe(Subjects.jackpots(REGION));
+        try {
+            assertThat(awaitAppliedPot(recovered)).isGreaterThan(observed);
+        } finally {
+            recovered.unsubscribe();
+        }
+
         Process c = workers.startAuto(NEW_NODE);
         await("phân vùng sang tiến trình mới", () -> ownerCount(ds, NEW_NODE) > 300);
         c.destroy();
         assertThat(c.waitFor(8, TimeUnit.SECONDS)).isTrue();
         await("rút êm và nhận lại phân vùng", () -> ownerCount(ds, FIRST_NODE) == AccountIds.PARTITIONS);
         System.out.println("P1.3 wallet auto join=ok kill=ok drain=ok held_once=120");
+    }
+
+    private static long awaitAppliedPot(io.nats.client.Subscription updates) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+        do {
+            var msg = updates.nextMessage(TIMEOUT);
+            if (msg == null) continue;
+            var snapshot = JackpotSnapshot.parseFrom(msg.getData());
+            assertThat(snapshot.getPotsCount()).isOne();
+            var pot = snapshot.getPots(0);
+            assertThat(pot.getGameId()).isEqualTo(GAME);
+            assertThat(pot.getJackpotId()).isEqualTo(440);
+            assertThat(pot.getStake()).isEqualTo(10);
+            assertThat(pot.getCurrencyValue()).isEqualTo(VIN);
+            assertThat(pot.getAmount()).isIn(0L, 1L);
+            if (pot.getAmount() == 1L) return snapshot.getServerTimeMs();
+        } while (System.nanoTime() < end);
+        throw new AssertionError("Thiếu khoản góp đã áp dụng");
     }
 
     private static void await(String condition, Callable<Boolean> ready) throws Exception {

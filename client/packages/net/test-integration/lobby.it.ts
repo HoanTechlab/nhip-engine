@@ -27,6 +27,11 @@ it("đếm theo tài khoản trên hai cổng, chơi ở hai phòng và chỉ ch
   };
   const lobby = new Lobby(a, config);
   const other = new Lobby(b, config);
+  const samples: bigint[] = [];
+  const stopPots = other.watchJackpots((snapshot) => {
+    const pot = snapshot.pots.find((x) => x.currency === Currency.VIN && x.gameId === 1n && x.stake === 0n);
+    if (pot) samples.push(BigInt(pot.amount));
+  });
   const counter = new StateRoom(a, room + 100n);
   const chat: string[] = [];
   const stop = other.watchChat(room, (event) => chat.push(`${event.userId}|${event.text}`));
@@ -68,6 +73,7 @@ it("đếm theo tài khoản trên hai cổng, chơi ở hai phòng và chỉ ch
       .toEqual([0, 0]);
     expect((await h.roundLedger()).intents).toBe(0);
 
+    await waitFor("ảnh hũ trước lượt", () => samples.includes(0n));
     const first = new InstantRoom(a, room + 200n);
     const second = new InstantRoom(b, room + 200n);
     await Promise.all([first.join(), second.join()]);
@@ -90,8 +96,11 @@ it("đếm theo tài khoản trên hai cổng, chơi ở hai phòng và chỉ ch
     const balances = await b.refreshBalances();
     expect(balances.find((x) => x.currency === Currency.VIN)?.amount).toBe(992n);
     expect(balances.find((x) => x.currency === Currency.XU)?.amount).toBe(80n);
+    await waitFor("hũ đã ghi sổ qua cổng thứ hai", () => samples.includes(1n));
+    expect(samples.every((amount) => amount === 0n || amount === 1n)).toBe(true);
     await Promise.all([first.leave(), second.leave()]);
   } finally {
+    stopPots();
     stop();
     a.stop();
     b.stop();

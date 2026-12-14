@@ -6,6 +6,7 @@ import static bzn.wallet.pg.WalletDb.GATEWAY;
 import static bzn.wallet.pg.WalletDb.POT;
 import static bzn.wallet.pg.WalletDb.VND;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import bzn.core.id.Uuid7;
 import bzn.core.id.Uuid7Generator;
@@ -531,6 +532,7 @@ class WalletServiceTest {
         svc.close(); // làm tay bộ áp dụng, không để bộ áp dụng nền chen vào
         long u1 = newPlayer(1_000);
         long u2 = newPlayer(1_000);
+        db.openAggregate(AccountIds.HOUSE, 77, VND, true);
         UUID pot = db.openAggregate(AccountIds.JACKPOT, 77, VND, false);
         try (Connection a = db.connect(); Connection b = db.connect(); Connection applier = db.connect()) {
             a.setAutoCommit(false);
@@ -551,6 +553,53 @@ class WalletServiceTest {
     }
 
     @Test
+    void dedicatedPotChecksHouseStakeCurrencyAndOnlyPublishesAppliedFunds() throws Exception {
+        svc.close();
+        svc = new PgWalletService(db.ds, PgWalletService.Config.defaults("tiers").withLanes(4)
+                .withTiming(0, 0, 0), Clock.system(), publisher).start();
+        long game = 1100;
+        long pot = 1200;
+        long u = newPlayer(1_000);
+        db.openAggregate(AccountIds.HOUSE, game, VND, true);
+        db.openAggregate(AccountIds.HOUSE, game, CHIP, true);
+        try (var c = db.connect(); var s = c.createStatement()) {
+            s.execute("SELECT bzn_wallet_open_tier(1100,100," + VND + ",1200)");
+            s.execute("SELECT bzn_wallet_open_tier(1100,100," + VND + ",1200)");
+            assertThatThrownBy(() -> s.execute("SELECT bzn_wallet_open_tier(1100,200," + VND + ",1200)"))
+                    .isInstanceOf(SQLException.class);
+        }
+        var denied = new WalletRequest.Spin(IDS.next(), IDS.next(), u, VND, GAME, pot, 100, 0, 10);
+        assertThat(await(svc.submit(denied)).status()).isEqualTo(WalletStatus.NO_ACCOUNT);
+        var wrongStake = new WalletRequest.Spin(IDS.next(), IDS.next(), u, VND, game, pot, 101, 0, 0, true);
+        assertThat(await(svc.submit(wrongStake)).status()).isEqualTo(WalletStatus.NO_ACCOUNT);
+        var wrongCurrency = new WalletRequest.Spin(IDS.next(), IDS.next(), u, CHIP, game, pot, 100, 0, 0, true);
+        assertThat(await(svc.submit(wrongCurrency)).status()).isEqualTo(WalletStatus.NO_ACCOUNT);
+        assertThat(db.balance(u, VND)).containsExactly(1_000, 0);
+        var ok = new WalletRequest.Spin(IDS.next(), IDS.next(), u, VND, game, game, 100, 0, 12);
+        assertResult(await(svc.submit(ok)), WalletStatus.OK, TxState.COMMITTED);
+        String visible = "SELECT available FROM wallet_jackpot_balance WHERE game_id=1100 AND stake=100 AND currency=?";
+        assertThat(db.count(visible, VND)).isZero();
+        try (var c = db.connect()) {
+            c.setAutoCommit(false);
+            assertThat(apply(c, AccountIds.jackpot(pot, VND))).containsExactly(1, 12);
+        }
+        assertThat(db.count(visible, VND)).isEqualTo(12);
+        var viaCredit = new WalletRequest.Credit(IDS.next(), u, VND, AccountIds.jackpot(pot, VND), 12);
+        var otherCurrency = new WalletRequest.Credit(IDS.next(), u, VND, AccountIds.house(game, CHIP), 12);
+        assertThat(await(svc.submit(viaCredit)).status()).isEqualTo(WalletStatus.INVALID);
+        assertThat(await(svc.submit(otherCurrency)).status()).isEqualTo(WalletStatus.INVALID);
+        assertThat(db.count(visible, VND)).isEqualTo(12);
+        var theft = new WalletRequest.Spin(IDS.next(), IDS.next(), u, VND, GAME, pot, 100, 0, 0, true);
+        assertThat(await(svc.submit(theft)).status()).isEqualTo(WalletStatus.NO_ACCOUNT);
+        assertThat(db.count(visible, VND)).isEqualTo(12);
+        var jackpot = new WalletRequest.Spin(IDS.next(), IDS.next(), u, VND, game, game, 100, 0, 0, true);
+        assertThat(await(svc.submit(jackpot)).jackpot()).isEqualTo(12);
+        assertThat(await(svc.submit(jackpot)).jackpot()).isEqualTo(12);
+        assertThat(db.count(visible, VND)).isZero();
+        assertThat(db.balance(u, VND)).containsExactly(812, 0);
+    }
+
+    @Test
     void jackpotPaysTheAppliedPotOnceAcrossLanesAndLostReply() throws Exception {
         svc.close();
         svc = new PgWalletService(db.ds, PgWalletService.Config.defaults("jackpot").withLanes(4)
@@ -558,16 +607,17 @@ class WalletServiceTest {
         long first = newPlayer(1_000);
         long second = newPlayer(1_000);
         long potId = 78;
+        db.openAggregate(AccountIds.HOUSE, potId, VND, true);
         UUID pot = db.openAggregate(AccountIds.JACKPOT, potId, VND, false);
-        var contribution = new WalletRequest.Spin(IDS.next(), IDS.next(), first, VND, GAME, potId, 100, 0, 20);
+        var contribution = new WalletRequest.Spin(IDS.next(), IDS.next(), first, VND, potId, potId, 100, 0, 20);
         assertResult(await(svc.submit(contribution)), WalletStatus.OK, TxState.COMMITTED);
         try (Connection c = db.connect()) {
             c.setAutoCommit(false);
             assertThat(apply(c, pot)).containsExactly(1, 20);
         }
 
-        var win = new WalletRequest.Spin(IDS.next(), IDS.next(), first, VND, GAME, potId, 100, 5, 1, true);
-        var other = new WalletRequest.Spin(IDS.next(), IDS.next(), second, VND, GAME, potId, 100, 5, 1, true);
+        var win = new WalletRequest.Spin(IDS.next(), IDS.next(), first, VND, potId, potId, 100, 5, 1, true);
+        var other = new WalletRequest.Spin(IDS.next(), IDS.next(), second, VND, potId, potId, 100, 5, 1, true);
         loseFirstReplyOf(win.txId());
         var a = svc.submit(win);
         var b = svc.submit(other);
@@ -593,7 +643,7 @@ class WalletServiceTest {
             ps.setObject(1, null);
             ps.setObject(2, tx);
             ps.setObject(3, AccountIds.player(user, VND));
-            ps.setObject(4, HOUSE);
+            ps.setObject(4, AccountIds.house(77, VND));
             ps.setObject(5, pot);
             ps.setLong(6, 100);
             ps.setLong(7, 0);

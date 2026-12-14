@@ -14,7 +14,7 @@ import {
   type Timers,
 } from "@bzn/net";
 import { bindForeground, type Lifecycle } from "@bzn/platform";
-import { RoomAvailability, type RoomChatEvent } from "@bzn/protocol";
+import { type JackpotBalance, RoomAvailability, type RoomChatEvent } from "@bzn/protocol";
 import { BalanceStore, bindConnection, type ReadSignal, SessionStore, signal } from "@bzn/state";
 
 type Options = Omit<ConnectionOptions, "urls" | "storage"> & { storage: KeyValueStorage; lifecycle?: Lifecycle };
@@ -48,6 +48,9 @@ export class AppShell {
   readonly session = new SessionStore();
   private readonly listing = signal<LobbySnapshot | undefined>(undefined);
   readonly directory: ReadSignal<LobbySnapshot | undefined> = this.listing;
+  private readonly pots = signal<readonly JackpotBalance[]>([]);
+  readonly jackpots: ReadSignal<readonly JackpotBalance[]> = this.pots;
+  private potsTimer: unknown;
   private readonly membership = signal<readonly OpenRoom[]>([]);
   readonly rooms: ReadSignal<readonly OpenRoom[]> = this.membership;
   private readonly connection: Connection;
@@ -82,10 +85,19 @@ export class AppShell {
       conn.on("roomRejected", ({ room }) => {
         void this.games.leave(room).catch(() => undefined);
       }),
-      conn.on("disconnected", () => this.listing.set(undefined)),
+      this.lobby.watchJackpots((snapshot) => {
+        if (this.closed || !this.session.online.get()) return;
+        const now = this.serverNow();
+        const left = Math.min(Number(snapshot.serverTimeMs) + 4000, this.config.expiresAtMs) - now;
+        if (left <= 0) return;
+        this.timers.clearTimeout(this.potsTimer);
+        this.potsTimer = this.timers.setTimeout(() => this.pots.set([]), left);
+        this.showPots(snapshot.pots);
+      }),
+      conn.on("disconnected", () => this.clearLobby()),
       conn.on("state", ({ state }) => {
         if (state === "ready") {
-          void this.refresh().catch(() => this.listing.set(undefined));
+          void this.refresh().catch(() => this.clearLobby());
           this.refreshPresence();
         }
       }),
@@ -95,9 +107,44 @@ export class AppShell {
         bindForeground(
           options.lifecycle,
           () => this.onForeground(),
-          options.onHandlerError ?? (() => this.listing.set(undefined)),
+          options.onHandlerError ?? (() => this.clearLobby()),
         ),
       );
+  }
+
+  private clearLobby(): void {
+    this.timers.clearTimeout(this.potsTimer);
+    this.pots.set([]);
+    this.listing.set(undefined);
+  }
+
+  private showPots(pots: readonly JackpotBalance[]): void {
+    const games = new Set(
+      this.listing
+        .get()
+        ?.rooms.filter((room) => room.archetype === "instant")
+        .map((room) => room.gameId),
+    );
+    const next = pots.filter((pot) => games.has(pot.gameId));
+    const prev = this.pots.get();
+    if (
+      prev.length === next.length &&
+      prev.every((p, i) => {
+        const n = next[i];
+        return (
+          n &&
+          p.gameId === n.gameId &&
+          p.jackpotId === n.jackpotId &&
+          p.stake === n.stake &&
+          p.currency === n.currency &&
+          p.amount === n.amount &&
+          p.version === n.version &&
+          p.epoch === n.epoch
+        );
+      })
+    )
+      return;
+    this.pots.set(next);
   }
 
   async start(): Promise<LobbySnapshot> {
@@ -117,7 +164,10 @@ export class AppShell {
     const ready = this.lobby
       .list()
       .then((snapshot) => {
-        if (!this.closed && this.session.online.get()) this.listing.set(snapshot);
+        if (!this.closed && this.session.online.get()) {
+          this.listing.set(snapshot);
+          this.showPots(this.pots.get());
+        }
         return snapshot;
       })
       .finally(() => {
@@ -132,7 +182,7 @@ export class AppShell {
     this.timers.clearTimeout(this.presenceTimer);
     if (this.closed) return;
     this.presenceTimer = this.timers.setTimeout(() => {
-      if (this.session.online.get()) void this.refresh().catch(() => this.listing.set(undefined));
+      if (this.session.online.get()) void this.refresh().catch(() => this.clearLobby());
     }, 1500);
   }
 
@@ -149,7 +199,7 @@ export class AppShell {
     if (!this.session.online.get()) return;
     await Promise.all([
       this.connection.refreshBalances("lobby").catch(() => this.balances.markNeedsSync()),
-      this.refresh().catch(() => this.listing.set(undefined)),
+      this.refresh().catch(() => this.clearLobby()),
     ]);
   }
 
@@ -213,7 +263,7 @@ export class AppShell {
     this.timers.clearTimeout(this.presenceTimer);
     this.timers.clearTimeout(this.timer);
     void this.games.close().catch(() => undefined);
-    this.listing.set(undefined);
+    this.clearLobby();
     this.connection.signOut();
     for (const off of this.cleanup) off();
   }

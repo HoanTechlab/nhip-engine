@@ -172,6 +172,20 @@ article,
 .wallets article:last-child small {
   color: #ffcf72;
 }
+#jackpots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#jackpots span {
+  margin-top: 10px;
+  padding: 7px 14px;
+  border-radius: 14px;
+  color: var(--mint);
+  background: #153333;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 p,
 #online {
   color: var(--quiet);
