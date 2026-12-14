@@ -160,3 +160,15 @@ Dùng `InstantRoom.spin(actionId, amount, currency, parameters)` với `Uint8Arr
 Dùng lại đúng mã và lựa chọn nếu chưa có kết quả. Luật thực hiện `accepts(currency, amount, parameters)`
 và `draw(currency, amount, parameters)`. Mã lệnh có tham số khác mã cũ để máy chủ chưa hỗ trợ
 từ chối trước khi ghi tiền. Xem [ADR-0031](agile/architecture/decisions/0031-instant-parameters.md).
+
+## Khớp vé trong ván chung
+
+`RoundRules.payouts(ordered, result)` nhận danh sách vé đã giữ của cả ván theo thứ tự ghi.
+Nếu không cần khớp, mặc định gọi `payout` cho từng vé. Dùng `OpposingBets.match(ordered)`
+cho các cặp cửa 0 và 1, 2 và 3, theo từng loại tiền. Mỗi phần tử có `matched()`, `refund()`
+và `evenOddsPayout(winner)`. Tổng trả phải gồm phần dư. Không dùng dữ liệu thay đổi bên ngoài
+để tính lại sau đổi chủ. Xem [ADR-0032](agile/architecture/decisions/0032-round-matching.md).
+
+Yêu cầu huỷ nội bộ qua `RoomHost.requestRoundCancellation(round)` phải chạy trên hộp thư của chủ.
+Trả về true nghĩa là đã nhận yêu cầu. Kiểm `resultRound` và `resultCancelled` sau khi ghi bền.
+Đã chốt thì phải hoàn thành phần còn lại. Mỗi lần trả tiền có biên nhận riêng.

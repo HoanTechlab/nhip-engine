@@ -18,4 +18,12 @@ public non-sealed interface RoundRules extends GameRules {
     }
 
     long payout(BetIntent bet, int result);
+
+    /**
+     * Toàn bộ vé đã giữ của ván theo thứ tự ghi, kể cả vé đã chốt khi phục hồi.
+     * Trả một số tiền cho từng vé theo đúng thứ tự. Phải tất định với kết quả đã lưu.
+     */
+    default List<Long> payouts(List<BetIntent> ordered, int result) {
+        return ordered.stream().map(bet -> payout(bet, result)).toList();
+    }
 }

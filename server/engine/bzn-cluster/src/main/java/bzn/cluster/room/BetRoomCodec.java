@@ -146,7 +146,13 @@ public final class BetRoomCodec {
     record Window(long round, long closesAt, int rulesVersion) {
     }
 
-    record Result(long round, int value, long reopenAt, int rulesVersion) {
+    private static final byte CANCELLED_RESULT = 3;
+
+    record Result(long round, int value, long reopenAt, int rulesVersion, boolean cancelled) {
+        Result(long round, int value, long reopenAt, int rulesVersion) {
+            this(round, value, reopenAt, rulesVersion, false);
+        }
+
         Result(long round, int value, long reopenAt) {
             this(round, value, reopenAt, 0);
         }
@@ -168,7 +174,8 @@ public final class BetRoomCodec {
     }
 
     static JournalRecord result(UUID recordId, Result result) {
-        return new JournalRecord(recordId, ROUND_RESULT, write(WINDOW_AND_RULES, out -> {
+        byte format = result.cancelled() ? CANCELLED_RESULT : WINDOW_AND_RULES;
+        return new JournalRecord(recordId, ROUND_RESULT, write(format, out -> {
             out.writeLong(result.round());
             out.writeInt(result.value());
             out.writeLong(result.reopenAt());
@@ -177,6 +184,10 @@ public final class BetRoomCodec {
     }
 
     static Result readResult(byte[] payload) {
+        if (payload.length > 0 && payload[0] == CANCELLED_RESULT) {
+            return read(payload, CANCELLED_RESULT, in -> new Result(in.readLong(), in.readInt(), in.readLong(),
+                    in.readInt(), true));
+        }
         if (hasWindow(payload)) {
             return read(payload, WINDOW_AND_RULES, in -> new Result(in.readLong(), in.readInt(), in.readLong(),
                     in.readInt()));

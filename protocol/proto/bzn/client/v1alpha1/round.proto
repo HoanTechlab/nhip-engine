@@ -67,4 +67,6 @@ message RoundView {
   int64 bet_closes_at_ms = 3;
   uint64 result_round = 4;
   repeated int32 outcome = 5;
+  // Nếu true, ván result_round được hoàn vốn và không có kết quả rút.
+  bool result_cancelled = 6;
 }
