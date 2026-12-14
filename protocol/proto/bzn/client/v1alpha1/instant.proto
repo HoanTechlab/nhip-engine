@@ -13,12 +13,16 @@ enum InstantOp {
   option (op_block) = 3;
   INSTANT_OP_UNSPECIFIED = 0;
   INSTANT_OP_SPIN = 3001;
+  // Máy chủ cũ phải từ chối thay vì bỏ qua lựa chọn và trừ tiền theo mặc định.
+  INSTANT_OP_SPIN_WITH_PARAMETERS = 3002;
 }
 
 message SpinRequest {
   string action_id = 1;
   bzn.common.v1alpha1.Currency currency = 2;
   int64 amount = 3;
+  // Chỉ dùng với SPIN_WITH_PARAMETERS. 1 đến 1024 byte theo quy ước của luật.
+  bytes parameters = 4;
 }
 
 message SpinResponse {

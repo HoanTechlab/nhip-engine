@@ -1,5 +1,15 @@
 import { create, toBinary } from "@bufbuild/protobuf";
-import { Currency, EnvelopeSchema, ErrorCode, RoundActionSchema, RoundOp, SystemOp, WalletOp } from "@bzn/protocol";
+import {
+  Currency,
+  EnvelopeSchema,
+  ErrorCode,
+  InstantOp,
+  RoundActionSchema,
+  RoundOp,
+  SpinRequestSchema,
+  SystemOp,
+  WalletOp,
+} from "@bzn/protocol";
 import { BalanceStore, bindConnection } from "@bzn/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -63,6 +73,9 @@ describe("handshake", () => {
     const id = "0197846e-e400-7000-b900-123456789abc";
     const encoded = (actionId: string) => toBinary(RoundActionSchema, create(RoundActionSchema, { actionId }));
     const other = encoded("0197846e-e400-7000-b900-123456789abd");
+    const spin = toBinary(SpinRequestSchema, create(SpinRequestSchema, { actionId: id, parameters: Uint8Array.of(2) }));
+    await expect(conn.sendAction(InstantOp.SPIN, ROOM, spin, id)).rejects.toThrow(/tham số/i);
+    await expect(conn.sendAction(InstantOp.SPIN_WITH_PARAMETERS, ROOM, encoded(id), id)).rejects.toThrow(/tham số/i);
     for (const body of [other, new Uint8Array([...other, ...encoded(id)])]) {
       await expect(conn.sendAction(RoundOp.BET, ROOM, body, id)).rejects.toThrow(/actionId/);
     }

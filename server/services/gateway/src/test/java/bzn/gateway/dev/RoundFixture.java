@@ -13,7 +13,10 @@ import bzn.cluster.room.BetIntent;
 import bzn.cluster.room.BetRoomCodec;
 import bzn.cluster.room.ExcludeDecision;
 import bzn.cluster.room.HoldOutcome;
+import bzn.cluster.room.InstantRules;
 import bzn.cluster.room.Journaled;
+import bzn.cluster.room.SpinIntent;
+import bzn.cluster.room.SpinOutcome;
 import bzn.cluster.room.RoomHost;
 import bzn.core.id.Uuid7;
 import bzn.core.time.Clock;
@@ -67,6 +70,7 @@ final class RoundFixture implements AutoCloseable {
     private RuntimeNode b;
     private RoundRoomRoutes roomRoutes;
     private RoundRoomRoutes counterRoutes;
+    private RoundRoomRoutes instantRoutes;
     private LobbyRoutes lobbyRoutes;
     private WalletBalanceRoutes balanceRoutes;
     private WalletCommandRoutes walletCommands;
@@ -82,12 +86,15 @@ final class RoundFixture implements AutoCloseable {
         journal = new JdbcJournalStore(journalDs);
         journal.createRoom(room);
         journal.createRoom(room + 100);
+        journal.createRoom(room + 200);
         try (var c = journalDs.getConnection(); var sql = c.prepareStatement("""
                 INSERT INTO room_module(room_id, module_id, rules_version, archetype, game_id, betting_ms)
-                VALUES (?, 'manual', 1, 'manual', 1, 0), (?, 'test-counter', 1, 'state', 0, 0)
+                VALUES (?, 'manual', 1, 'manual', 1, 0), (?, 'test-counter', 1, 'state', 0, 0),
+                       (?, 'test-instant', 1, 'instant', 1, 0)
                 """)) {
             sql.setLong(1, room);
             sql.setLong(2, room + 100);
+            sql.setLong(3, room + 200);
             sql.executeUpdate();
         }
         lobbyRoutes = new LobbyRoutes(nats, journalDs, clock);
@@ -112,6 +119,7 @@ final class RoundFixture implements AutoCloseable {
         b = node(B, walletPort);
         roomRoutes = new RoundRoomRoutes(nats, journal, room, Map.of(A, a, B, b));
         counterRoutes = new RoundRoomRoutes(nats, journal, room + 100, Map.of(A, a, B, b));
+        instantRoutes = new RoundRoomRoutes(nats, journal, room + 200, Map.of(A, a, B, b));
         balanceRoutes = new WalletBalanceRoutes(nats, wallet);
         nats.flush(Duration.ofSeconds(5));
         a.start();
@@ -177,6 +185,8 @@ final class RoundFixture implements AutoCloseable {
                 aggregate.setInt(3, currency);
                 aggregate.setInt(1, AccountIds.HOUSE);
                 aggregate.execute();
+                aggregate.setInt(1, AccountIds.JACKPOT);
+                aggregate.execute();
                 aggregate.setInt(1, AccountIds.EXTERNAL);
                 aggregate.execute();
                 player.setLong(1, PLAYER);
@@ -200,9 +210,21 @@ final class RoundFixture implements AutoCloseable {
         return ds;
     }
 
+    private static final class InstantExample implements InstantRules {
+        @Override public boolean accepts(long amount) { return amount == 10; }
+        @Override public Draw draw(int currency, long amount) { throw new IllegalArgumentException(); }
+        @Override public boolean accepts(int currency, long amount, byte[] parameters) {
+            return accepts(amount) && parameters.length == 1 && parameters[0] >= 0 && parameters[0] < 4;
+        }
+        @Override public Draw draw(int currency, long amount, byte[] parameters) {
+            return new Draw(List.of((int) parameters[0]), parameters[0], 1, false);
+        }
+    }
+
     private RuntimeNode node(String name, WalletPort port) {
         return new RuntimeNode(new NodeAgent.Config(name, 8_000, 150), "round-cell", journal,
-                id -> new RuntimeNode.RoomConfig(id == room ? null : new CounterFixture(), port, host -> { }),
+                id -> new RuntimeNode.RoomConfig(id == room ? null
+                        : id == room + 200 ? new InstantExample() : new CounterFixture(), port, host -> { }),
                 RoundRoomRoutes::reply, (node, room, phase) -> { }, failures::add, () -> true);
     }
 
@@ -216,6 +238,11 @@ final class RoundFixture implements AutoCloseable {
                     gate.orTimeout(20, TimeUnit.SECONDS).join();
                 }
                 return outcome;
+            }
+
+            @Override
+            public SpinOutcome spin(Journaled<SpinIntent> intent) {
+                return delegate.spin(intent);
             }
 
             @Override
@@ -259,7 +286,7 @@ final class RoundFixture implements AutoCloseable {
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
         try (var db = pg; var service = wallet; var nodeA = a; var nodeB = b;
              var commands = walletCommands; var directory = walletDirectory;
-             var rooms = roomRoutes; var extra = counterRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes) {
+             var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes) {
             // Các tài nguyên tự đóng ở cuối khối.
         }
     }

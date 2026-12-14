@@ -35,6 +35,7 @@ public final class BetRoomCodec {
     private static final byte VARIABLE_SPIN = 2;
     private static final byte WINDOW_AND_RULES = 2;
     private static final byte VERSIONED_SPIN = 3;
+    private static final byte PARAMETERIZED_SPIN = 4;
     private static final int LEGACY_VALUES = 5;
 
     record Payout(UUID transferId, long amount) {
@@ -184,6 +185,9 @@ public final class BetRoomCodec {
     }
 
     static JournalRecord spin(UUID recordId, SpinIntent spin) {
+        if (!spin.parametersHash().isEmpty()) {
+            return new JournalRecord(recordId, SPIN_INTENT, write(PARAMETERIZED_SPIN, out -> writeParameterizedSpin(out, spin)));
+        }
         if (spin.rulesVersion() != 1) {
             return new JournalRecord(recordId, SPIN_INTENT, write(VERSIONED_SPIN, out -> writeVersionedSpin(out, spin)));
         }
@@ -248,7 +252,21 @@ public final class BetRoomCodec {
         return new SpinIntent(i.transferId(), i.actionId(), i.userId(), i.currency(), i.amount(), i.draw(), version);
     }
 
+    static void writeParameterizedSpin(DataOutputStream out, SpinIntent spin) throws IOException {
+        writeVersionedSpin(out, spin);
+        out.writeUTF(spin.parametersHash());
+    }
+
+    static SpinIntent readParameterizedSpin(DataInputStream in) throws IOException {
+        var i = readVersionedSpin(in);
+        return new SpinIntent(i.transferId(), i.actionId(), i.userId(), i.currency(), i.amount(),
+                i.draw(), i.rulesVersion(), in.readUTF());
+    }
+
     static SpinIntent readSpin(byte[] payload) {
+        if (payload.length > 0 && payload[0] == PARAMETERIZED_SPIN) {
+            return read(payload, PARAMETERIZED_SPIN, BetRoomCodec::readParameterizedSpin);
+        }
         if (payload.length > 0 && payload[0] == VERSIONED_SPIN) {
             return read(payload, VERSIONED_SPIN, BetRoomCodec::readVersionedSpin);
         }

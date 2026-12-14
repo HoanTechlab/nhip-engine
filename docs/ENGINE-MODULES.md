@@ -153,3 +153,10 @@ await room.leave();
 
 Khi mất ảnh tạm thời, kết nối thử lại riêng phòng đó. Khi bị từ chối quyền vào lại, sảnh đóng
 phiên phòng và xoá đăng ký. Không xoá lệnh tiền đang chờ. Đổi tài khoản cần tạo sảnh mới.
+
+## Lượt có tham số
+
+Dùng `InstantRoom.spin(actionId, amount, currency, parameters)` với `Uint8Array` tối đa 1.024 byte.
+Dùng lại đúng mã và lựa chọn nếu chưa có kết quả. Luật thực hiện `accepts(currency, amount, parameters)`
+và `draw(currency, amount, parameters)`. Mã lệnh có tham số khác mã cũ để máy chủ chưa hỗ trợ
+từ chối trước khi ghi tiền. Xem [ADR-0031](agile/architecture/decisions/0031-instant-parameters.md).

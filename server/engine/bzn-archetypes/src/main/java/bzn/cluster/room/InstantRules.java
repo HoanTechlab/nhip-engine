@@ -24,4 +24,18 @@ public non-sealed interface InstantRules extends GameRules {
     boolean accepts(long amount);
 
     Draw draw(int currency, long amount);
+
+    int MAX_PARAMETERS = 1024;
+
+    /** Mặc định luật cũ chỉ nhận nội dung trống. Kiểm lựa chọn trước khi rút kết quả. */
+    default boolean accepts(int currency, long amount, byte[] parameters) {
+        return parameters.length == 0 && accepts(amount);
+    }
+
+    default Draw draw(int currency, long amount, byte[] parameters) {
+        if (parameters.length != 0) {
+            throw new IllegalArgumentException("Luật chưa hỗ trợ tham số");
+        }
+        return draw(currency, amount);
+    }
 }

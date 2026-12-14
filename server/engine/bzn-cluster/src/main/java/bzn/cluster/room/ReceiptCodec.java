@@ -84,18 +84,22 @@ final class ReceiptCodec {
         });
     }
 
-    private static byte[] spinHash(long user, int currency, long amount) {
+    private static byte[] spinHash(long user, int currency, long amount, String parametersHash) {
         return hash(BetRoomCodec.write(out -> {
             out.writeLong(user);
             out.writeInt(currency);
             out.writeLong(amount);
+            if (!parametersHash.isEmpty()) out.writeUTF(parametersHash);
         }));
     }
 
     static StoredReceipt spin(BetLedger.Spin spin) {
         var i = spin.intent();
-        var body = BetRoomCodec.write(i.rulesVersion() == 1 ? (byte) 1 : (byte) 2, out -> {
-            if (i.rulesVersion() == 1) {
+        byte version = (byte) (!i.parametersHash().isEmpty() ? 3 : i.rulesVersion() == 1 ? 1 : 2);
+        var body = BetRoomCodec.write(version, out -> {
+            if (version == 3) {
+                BetRoomCodec.writeParameterizedSpin(out, i);
+            } else if (version == 1) {
                 BetRoomCodec.writeSpin(out, i, false);
             } else {
                 BetRoomCodec.writeVersionedSpin(out, i);
@@ -103,20 +107,26 @@ final class ReceiptCodec {
             BetRoomCodec.writeSpinOutcome(out, spin.outcome());
         });
         return new StoredReceipt(i.actionId(), i.userId(), i.transferId(), BetRoomCodec.SPIN_INTENT, spin.seq(),
-                spinHash(i.userId(), i.currency(), i.amount()), body);
+                spinHash(i.userId(), i.currency(), i.amount(), i.parametersHash()), body);
     }
 
     static SpinReply replaySpin(StoredReceipt row, PlaySpin cmd) {
         if (row.kind() != BetRoomCodec.SPIN_INTENT || row.userId() != cmd.userId()
-                || !MessageDigest.isEqual(row.inputHash(), spinHash(cmd.userId(), cmd.currency(), cmd.amount()))) {
+                || !MessageDigest.isEqual(row.inputHash(), spinHash(cmd.userId(), cmd.currency(), cmd.amount(), cmd.parametersHash()))) {
             return new SpinReply(SpinStatus.MISMATCH, null, 0);
         }
         byte[] payload = row.reply();
-        boolean extended = payload.length > 0 && payload[0] == 2;
-        return BetRoomCodec.read(payload, extended ? (byte) 2 : (byte) 1, in -> {
-            var intent = extended ? BetRoomCodec.readVersionedSpin(in) : BetRoomCodec.readSpin(in, false);
+        byte version = payload.length > 0 ? payload[0] : 0;
+        return BetRoomCodec.read(payload, version, in -> {
+            var intent = switch (version) {
+                case 1 -> BetRoomCodec.readSpin(in, false);
+                case 2 -> BetRoomCodec.readVersionedSpin(in);
+                case 3 -> BetRoomCodec.readParameterizedSpin(in);
+                default -> throw new IllegalStateException("Sai định dạng biên nhận lượt chơi");
+            };
             if (!row.actionId().equals(intent.actionId()) || !row.transferId().equals(intent.transferId())
-                    || intent.userId() != cmd.userId()) {
+                    || intent.userId() != cmd.userId() || intent.currency() != cmd.currency()
+                    || intent.amount() != cmd.amount() || !intent.parametersHash().equals(cmd.parametersHash())) {
                 throw new IllegalStateException("Sai chủ biên nhận lượt chơi");
             }
             return InstantRoom.spinReply(new BetLedger.Spin(intent, row.intentSeq(), 0, BetRoomCodec.readSpinOutcome(in)));

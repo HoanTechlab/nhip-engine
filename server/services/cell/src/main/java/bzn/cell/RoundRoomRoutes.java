@@ -91,7 +91,7 @@ public final class RoundRoomRoutes implements AutoCloseable {
             long user = RequestUser.parse(message);
             int op = request.getOp();
             if (op == RoundOp.ROUND_OP_BET_VALUE || op == InstantOp.INSTANT_OP_SPIN_VALUE
-                    || op == StateOp.STATE_OP_COMMAND_VALUE) {
+                    || op == InstantOp.INSTANT_OP_SPIN_WITH_PARAMETERS_VALUE || op == StateOp.STATE_OP_COMMAND_VALUE) {
                 if (!Long.toUnsignedString(roomId).equals(message.getHeaders().getFirst(NatsHeaders.JOINED_ROOM))) {
                     error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
                     return;
@@ -109,7 +109,7 @@ public final class RoundRoomRoutes implements AutoCloseable {
                     var bet = parseBet(request, user);
                     route(inbox, host -> host.placeBet(bet, (ReplyTo) reply -> respondToBet(inbox, (RoomHost.BetReply) reply)));
                 }
-                case InstantOp.INSTANT_OP_SPIN_VALUE -> {
+                case InstantOp.INSTANT_OP_SPIN_VALUE, InstantOp.INSTANT_OP_SPIN_WITH_PARAMETERS_VALUE -> {
                     var spin = parseSpin(request, user);
                     route(inbox, host -> host.playSpin(spin, (ReplyTo) reply -> respondToSpin(inbox, (RoomHost.SpinReply) reply)));
                 }
@@ -145,7 +145,12 @@ public final class RoundRoomRoutes implements AutoCloseable {
     private static RoomHost.PlaySpin parseSpin(Envelope request, long user) throws InvalidProtocolBufferException {
         var spin = SpinRequest.parseFrom(request.getBody());
         validateMoneyRequest(spin.getCurrency(), spin.getAmount());
-        return new RoomHost.PlaySpin(actionId(spin.getActionId()), user, spin.getCurrencyValue(), spin.getAmount());
+        boolean withParameters = request.getOp() == InstantOp.INSTANT_OP_SPIN_WITH_PARAMETERS_VALUE;
+        if (withParameters == spin.getParameters().isEmpty()) {
+            throw new IllegalArgumentException("Mã lệnh không khớp tham số lượt");
+        }
+        return new RoomHost.PlaySpin(actionId(spin.getActionId()), user, spin.getCurrencyValue(), spin.getAmount(),
+                spin.getParameters().toByteArray());
     }
 
     // Protobuf mặc định lấy giá trị cuối nếu trường đơn lặp. Cả ba lệnh dùng trường 1 cho action_id.

@@ -120,10 +120,11 @@ export abstract class InstantClient<T> {
     return this.connection.leaveRoom(this.roomId);
   }
 
-  async spin(actionId: string, amount: bigint, currency: Currency) {
-    const request = create(SpinRequestSchema, { actionId, currency, amount });
+  async spin(actionId: string, amount: bigint, currency: Currency, parameters: Uint8Array = new Uint8Array(0)) {
+    if (parameters.byteLength > 1024) throw new RangeError("Tham số lượt vượt 1024 byte");
+    const request = create(SpinRequestSchema, { actionId, currency, amount, parameters });
     const response = await this.connection.sendAction(
-      InstantOp.SPIN,
+      parameters.byteLength ? InstantOp.SPIN_WITH_PARAMETERS : InstantOp.SPIN,
       this.roomId,
       toBinary(SpinRequestSchema, request),
       actionId,
