@@ -8,6 +8,10 @@ import {
   type RoomChatEvent,
   RoomChatEventSchema,
   RoomChatRequestSchema,
+  type RoomSeat,
+  SeatAction,
+  SeatRequestSchema,
+  SeatSnapshotSchema,
   SystemOp,
   WalletOp,
 } from "@bzn/protocol";
@@ -102,5 +106,40 @@ export class Lobby {
 
   private ensureValid(): void {
     if (this.config.expiresAtMs <= this.connection.serverNow()) throw new Error("Cấu hình sảnh hết hạn");
+  }
+}
+
+/** Giữ cùng mã cho đến khi có kết quả. Có thể tra lại từ thiết bị khác của cùng tài khoản. */
+export class SeatClient {
+  constructor(
+    private readonly connection: Connection,
+    readonly roomId: bigint,
+  ) {}
+
+  private read(action: SeatAction, position: number, reservationId: string) {
+    if (!Number.isInteger(position) || position < 0 || position >= 256) throw new RangeError("Vị trí ghế không hợp lệ");
+    return this.connection.requestMessage(
+      SystemOp.ROOM_SEATS,
+      SeatRequestSchema,
+      { action, position, reservationId },
+      SeatSnapshotSchema,
+      { room: this.roomId },
+    );
+  }
+
+  list() {
+    return this.read(SeatAction.LIST, 0, "");
+  }
+
+  reserve(position: number, reservationId: string) {
+    return this.read(SeatAction.RESERVE, position, reservationId);
+  }
+
+  confirm({ position, reservationId }: Pick<RoomSeat, "position" | "reservationId">) {
+    return this.read(SeatAction.CONFIRM, position, reservationId);
+  }
+
+  release({ position, reservationId }: Pick<RoomSeat, "position" | "reservationId">) {
+    return this.read(SeatAction.RELEASE, position, reservationId);
   }
 }

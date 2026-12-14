@@ -60,6 +60,7 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 
 | ID | Điều kiện nghiệm thu | Kết quả |
 | --- | --- | --- |
+| S2 | Giữ ghế có hạn, xác nhận, vào lại, quyền theo tài khoản | Đạt thử trên hai cổng và ba trình duyệt với ghế không tiền, xem [E10-09](../sprints/E10-09.md) |
 | W4 | Hai bàn tranh cùng tiền, quyết toán khớp phí và hoàn ra một lần | Đạt kiểm ví nội bộ, xem [E10-08](../sprints/E10-08.md) |
 
 ### Engine nạp luật (đã xong)

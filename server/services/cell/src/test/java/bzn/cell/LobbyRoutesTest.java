@@ -12,6 +12,9 @@ import bzn.protocol.client.v1alpha1.LobbyListResponse;
 import bzn.protocol.client.v1alpha1.RoomAvailability;
 import bzn.protocol.client.v1alpha1.RoomChatRequest;
 import bzn.protocol.client.v1alpha1.SystemOp;
+import bzn.protocol.client.v1alpha1.SeatAction;
+import bzn.protocol.client.v1alpha1.SeatRequest;
+import bzn.protocol.client.v1alpha1.SeatSnapshot;
 import bzn.protocol.common.v1alpha1.ErrorCode;
 import bzn.testkit.containers.BznContainers;
 import io.nats.client.Connection;
@@ -88,6 +91,32 @@ class LobbyRoutesTest {
                 sql.execute("UPDATE room_module SET accepting=true,notice='' WHERE room_id=3");
                 assertThat(request(nats, headers, chat).hasError()).isFalse();
 
+                sql.execute("INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(3,2,30000)");
+                assertThat(list(nats, 0).getRooms(2).getSeatCapacity()).isEqualTo(2);
+                String seat = bzn.core.id.Uuid7Generator.system().next().toString();
+                var visitor = new Headers().add(NatsHeaders.USER, "16").add(NatsHeaders.JOINED_ROOM, "3");
+                var reserve = seats(SeatAction.SEAT_ACTION_RESERVE, seat, 1);
+                var held = request(nats, headers, reserve);
+                assertThat(held.hasError()).isFalse();
+                assertThat(request(nats, headers, reserve).getBody()).isEqualTo(held.getBody());
+                assertThat(request(nats, headers, seats(SeatAction.SEAT_ACTION_RESERVE, seat, 0)).getError().getCode())
+                        .isEqualTo(ErrorCode.ERROR_CODE_DUPLICATE_ACTION_MISMATCH);
+                var view = request(nats, visitor, seats(SeatAction.SEAT_ACTION_LIST, "", 0));
+                var hidden = SeatSnapshot.parseFrom(view.getBody()).getOccupied(0);
+                assertThat(hidden.getPosition()).isOne();
+                assertThat(hidden.getReservationId()).isEmpty();
+                assertThat(request(nats, visitor, seats(SeatAction.SEAT_ACTION_CONFIRM, seat, 1)).getError().getCode())
+                        .isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                assertThat(request(nats, visitor, seats(SeatAction.SEAT_ACTION_RELEASE, seat, 1)).getError().getCode())
+                        .isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                var fresh = seats(SeatAction.SEAT_ACTION_RESERVE, bzn.core.id.Uuid7Generator.system().next().toString(), 1);
+                assertThat(request(nats, visitor, fresh).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_STALE_STATE);
+                sql.execute("UPDATE lobby_seat SET expires_ms=1 WHERE room_id=3");
+                assertThat(request(nats, headers, seats(SeatAction.SEAT_ACTION_CONFIRM, seat, 1)).getError().getCode())
+                        .isEqualTo(ErrorCode.ERROR_CODE_ACTION_EXPIRED);
+                assertThat(request(nats, visitor, fresh).hasError()).isFalse();
+                assertThat(request(nats, headers, reserve).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_ACTION_EXPIRED);
+
                 sql.execute("INSERT INTO dr_admission(reduced_bets_per_second) VALUES(1)");
                 var blocked = list(nats, 0);
                 assertThat(blocked.getRooms(0).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_MAINTENANCE);
@@ -102,6 +131,12 @@ class LobbyRoutesTest {
                 nats.close();
             }
         }
+    }
+
+    private static Envelope seats(SeatAction action, String key, int position) {
+        var request = SeatRequest.newBuilder().setAction(action).setPosition(position).setReservationId(key).build();
+        return Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE).setRoom(3)
+                .setBody(request.toByteString()).build();
     }
 
     private static LobbyListResponse list(Connection nats, long after) throws Exception {

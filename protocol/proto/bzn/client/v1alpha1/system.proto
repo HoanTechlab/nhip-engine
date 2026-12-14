@@ -102,6 +102,7 @@ message LobbyRoom {
   // Đếm từ các quyết định kết quả đã ghi. Báo cáo có thể chậm hơn chủ phòng.
   uint64 completed_rounds = 11;
   uint64 cancelled_rounds = 12;
+  uint32 seat_capacity = 13;
 }
 
 message LobbyListResponse {
@@ -135,4 +136,31 @@ message JackpotBalance {
 message JackpotSnapshot {
   uint64 server_time_ms = 1;
   repeated JackpotBalance pots = 2;
+}
+
+enum SeatAction {
+  SEAT_ACTION_UNSPECIFIED = 0;
+  SEAT_ACTION_LIST = 1;
+  SEAT_ACTION_RESERVE = 2;
+  SEAT_ACTION_CONFIRM = 3;
+  SEAT_ACTION_RELEASE = 4;
+}
+
+message SeatRequest {
+  SeatAction action = 1;
+  uint32 position = 2;
+  string reservation_id = 3;
+}
+
+message RoomSeat {
+  uint32 position = 1;
+  bool confirmed = 2;
+  // Mã chỉ có trong ảnh gửi cho đúng tài khoản.
+  string reservation_id = 3;
+  uint64 expires_at_ms = 4;
+}
+
+message SeatSnapshot {
+  uint32 capacity = 1;
+  repeated RoomSeat occupied = 2;
 }

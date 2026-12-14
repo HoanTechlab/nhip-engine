@@ -232,12 +232,12 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                     forward(env, Subjects.LOBBY, true, t0, ok -> {
                         if (ok) session.watchLobby();
                     });
-            case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE -> {
+            case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE -> {
                 if (!session.rooms().contains(env.getRoom())) {
                     send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_PERMISSION_DENIED,
                             "join room first", 0));
                 } else {
-                    forward(env, Subjects.LOBBY, false, t0, null);
+                    forward(env, Subjects.LOBBY, env.getOp() == SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE, t0, null);
                 }
             }
             case SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE -> onRoomLeave(env, t0);

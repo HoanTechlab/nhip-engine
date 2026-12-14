@@ -99,6 +99,11 @@ final class RoundFixture implements AutoCloseable {
             sql.setLong(3, room + 200);
             sql.executeUpdate();
         }
+        try (var c = journalDs.getConnection(); var seats = c.prepareStatement(
+                "INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(?,2,15000)")) {
+            seats.setLong(1, room + 100);
+            seats.executeUpdate();
+        }
         lobbyRoutes = new LobbyRoutes(nats, journalDs, clock);
         walletDs = dataSource("round_wallet");
         WalletSchema.migrate(walletDs);

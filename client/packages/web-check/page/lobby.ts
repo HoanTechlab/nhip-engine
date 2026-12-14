@@ -1,7 +1,7 @@
 import { AppShell, type OpenRoom } from "@bzn/app-shell";
 import { createActionId, GatewayError, RoundKit, StateRoom } from "@bzn/net";
 import { browserLifecycle } from "@bzn/platform";
-import { Currency, ErrorCode, RoomAvailability, type RoundView } from "@bzn/protocol";
+import { Currency, ErrorCode, RoomAvailability, type RoundView, type SeatSnapshot } from "@bzn/protocol";
 import { effect, signal } from "@bzn/state";
 import { type Locale, statusText, units, walletText } from "@bzn/ui-kit";
 
@@ -174,7 +174,82 @@ async function start() {
         send.disabled = false;
       }
     };
-    view.append(top, action, messages, form);
+    const seats = node("div", "", "seating");
+    const clientSeats = handle.seats;
+    const chairs = signal<SeatSnapshot | undefined>(undefined);
+    let fetching = false;
+    let changing = false;
+    let stamp = 0;
+    if (clientSeats) {
+      handle.subscribe(() => {
+        const refresh = async () => {
+          if (fetching || changing || !handle.active || !shell.session.online.get()) return;
+          fetching = true;
+          const before = stamp;
+          try {
+            const next = await clientSeats.list();
+            if (handle.active && stamp === before) chairs.set(next);
+          } catch (e) {
+            if (handle.active && stamp === before) {
+              chairs.set(undefined);
+              problem(e);
+            }
+          } finally {
+            fetching = false;
+          }
+        };
+        void refresh();
+        const timer = setInterval(() => void refresh(), 4000);
+        const stop = effect(() => {
+          const state = chairs.get();
+          if (!state || !shell.session.online.get()) {
+            seats.replaceChildren();
+            return;
+          }
+          const mine = state.occupied.find((s) => s.reservationId);
+          seats.replaceChildren(
+            ...Array.from({ length: state.capacity }, (_, position) => {
+              const seat = state.occupied.find((s) => s.position === position);
+              const label = seat?.reservationId
+                ? seat.confirmed
+                  ? tr("Trả ghế", "Release seat")
+                  : tr("Xác nhận ghế", "Confirm seat")
+                : seat
+                  ? tr("Đã có người", "Occupied")
+                  : tr("Giữ ghế", "Hold seat");
+              const choose = button(
+                `${label} ${position + 1}`,
+                async () => {
+                  if (changing || !handle.active) return;
+                  changing = true;
+                  stamp++;
+                  try {
+                    const next = seat
+                      ? await (seat.confirmed ? clientSeats.release(seat) : clientSeats.confirm(seat))
+                      : await clientSeats.reserve(position, createActionId(shell.serverNow()));
+                    if (handle.active) chairs.set(next);
+                  } catch (e) {
+                    chairs.set(undefined);
+                    throw e;
+                  } finally {
+                    changing = false;
+                    if (!chairs.get()) void refresh();
+                  }
+                },
+                "quiet",
+              );
+              choose.disabled = Boolean(seat ? !seat.reservationId : mine);
+              return choose;
+            }),
+          );
+        });
+        return () => {
+          clearInterval(timer);
+          stop();
+        };
+      });
+    }
+    view.append(top, action, seats, messages, form);
     el("open").append(view);
     const labels = effect(() => {
       title.textContent = `${roomName(client instanceof StateRoom ? "state" : client instanceof RoundKit ? "round" : "instant")} · ${id}`;

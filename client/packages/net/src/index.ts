@@ -13,7 +13,7 @@ export {
 } from "./connection.js";
 export * from "./errors.js";
 export { InstantRoom, RoundRoom, StateRoom } from "./game-client.js";
-export { type ListedRoom, Lobby, type LobbySnapshot } from "./lobby.js";
+export { type ListedRoom, Lobby, type LobbySnapshot, SeatClient } from "./lobby.js";
 export {
   LEGACY_PENDING_KEY,
   type PendingAction,

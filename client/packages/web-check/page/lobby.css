@@ -131,6 +131,12 @@ button.quiet {
 #lang {
   padding: 6px 9px;
 }
+.seating:not(:empty) {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-block: 12px;
+}
 .wallets,
 #open {
   display: grid;
