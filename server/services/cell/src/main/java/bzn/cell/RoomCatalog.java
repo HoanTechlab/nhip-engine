@@ -7,6 +7,7 @@ import bzn.cluster.room.RoomHost;
 import bzn.cluster.room.RoundRules;
 import bzn.cluster.room.StateRules;
 import bzn.core.id.Uuid7;
+import bzn.core.id.Uuid7Generator;
 import bzn.runtime.RuntimeNode;
 import bzn.wallet.api.WalletCommands;
 import java.security.SecureRandom;
@@ -21,6 +22,7 @@ import java.util.Objects;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
 
@@ -30,7 +32,14 @@ final class RoomCatalog {
     private static final String PREFIX = "BZN_ROOM_";
     private final Map<Long, Binding> bindings = new TreeMap<>();
 
-    private record Binding(String module, long game, GameRules rules) {
+    private final Uuid7Generator ids = Uuid7Generator.system();
+    private Map<Long, UUID> verified = Map.of();
+
+    record Binding(String module, long game, GameRules rules, String sha) {
+        String scope() {
+            return rules instanceof StateRules.PlayerView ? "player" : "public";
+        }
+
         String type() {
             return switch (rules) {
                 case null -> MANUAL;
@@ -63,10 +72,18 @@ final class RoomCatalog {
     }
 
     static RoomCatalog load(Map<String, String> env) {
-        return new RoomCatalog(env, ServiceLoader.load(GameModule.class));
+        var providers = ServiceLoader.load(GameModule.class).stream().toList();
+        var hashes = new HashMap<Class<? extends GameModule>, String>();
+        providers.forEach(p -> hashes.computeIfAbsent(p.type(), RulePackage::inspect));
+        return new RoomCatalog(env, providers.stream().map(ServiceLoader.Provider::get).toList(), hashes);
     }
 
     RoomCatalog(Map<String, String> env, Iterable<GameModule> modules) {
+        this(env, modules, new HashMap<>());
+    }
+
+    private RoomCatalog(Map<String, String> env, Iterable<GameModule> modules,
+                        Map<Class<? extends GameModule>, String> hashes) {
         var registry = new HashMap<String, GameModule>();
         for (var module : modules) {
             String id = module.id();
@@ -92,16 +109,22 @@ final class RoomCatalog {
                 throw new IllegalArgumentException("Mã phòng không hợp lệ hoặc bị trùng: " + room);
             }
             GameRules rules = null;
+            String sha = RulePackage.manual();
             if (!MANUAL.equals(id)) {
                 var module = registry.get(id);
                 if (module == null) {
                     throw new IllegalArgumentException("Thiếu module cho phòng " + room + ": " + id);
                 }
+                sha = hashes.computeIfAbsent(module.getClass(), RulePackage::inspect);
                 String setting = PREFIX + id.toUpperCase(Locale.ROOT).replace('-', '_') + "_BET_MS";
                 long duration = Long.parseLong(env.getOrDefault(setting, "12000"));
                 rules = Objects.requireNonNull(module.create(new GameModule.Context(room, random::nextInt, duration)));
             }
-            Binding binding = new Binding(id, game, rules);
+            if (rules != null && !Objects.equals(rules.getClass().getProtectionDomain().getCodeSource(),
+                    registry.get(id).getClass().getProtectionDomain().getCodeSource())) {
+                throw new IllegalArgumentException("Luật và bộ cung cấp phải nằm trong cùng gói");
+            }
+            Binding binding = new Binding(id, game, rules, sha);
             if ((rules instanceof StateRules ? game != 0 : game <= 0) || binding.version() <= 0
                     || rules instanceof RoundRules && binding.bettingMillis() <= 0) {
                 throw new IllegalArgumentException("Thông số module không hợp lệ cho phòng " + room);
@@ -141,6 +164,13 @@ final class RoomCatalog {
         return Set.copyOf(bindings.keySet());
     }
 
+    Map<Long, UUID> pins() {
+        if (!verified.keySet().equals(bindings.keySet())) {
+            throw new IllegalStateException("Chưa xác minh đủ gói luật");
+        }
+        return verified;
+    }
+
     boolean usesWallet() {
         return bindings.values().stream().anyMatch(b -> b.game() != 0);
     }
@@ -151,6 +181,7 @@ final class RoomCatalog {
 
     /** Đăng ký từng phòng cùng cấu hình trong một giao dịch. Không ghi đè ràng buộc của phòng cũ. */
     void register(DataSource source) throws SQLException {
+        verified = Map.of();
         try (var connection = source.getConnection()) {
             connection.setAutoCommit(false);
             try (var lock = connection.createStatement();
@@ -192,8 +223,12 @@ final class RoomCatalog {
                         }
                     }
                 }
-                verify(connection);
+                for (var entry : bindings.entrySet()) {
+                    pin(connection, entry.getKey(), entry.getValue());
+                }
+                var pins = verify(connection);
                 connection.commit();
+                verified = pins;
             } catch (RuntimeException | SQLException e) {
                 connection.rollback();
                 throw e;
@@ -202,15 +237,86 @@ final class RoomCatalog {
     }
 
     void verify(DataSource source) throws SQLException {
+        verified = Map.of();
         try (var connection = source.getConnection()) {
-            verify(connection);
+            verified = verify(connection);
         }
     }
 
-    private void verify(Connection connection) throws SQLException {
+    void upgrade(DataSource source, long room, int previous, long expectedSeq) throws SQLException {
+        Binding next = bindings.get(room);
+        if (next == null || next.rules() == null || next.version() <= previous || expectedSeq < 0) {
+            throw new IllegalArgumentException("Phòng, phiên bản hoặc vị trí nâng luật không hợp lệ");
+        }
+        PackageUpgrade.apply(source, room, previous, expectedSeq, next, ids);
+    }
+
+    private void pin(Connection c, long room, Binding b) throws SQLException {
+        try (var statement = c.prepareStatement("""
+                UPDATE room_module m SET package_sha256=?,view_scope=?,binding_id=?
+                 WHERE m.room_id=? AND binding_id IS NULL AND NOT EXISTS(
+                   SELECT FROM room_head h JOIN node_lease l ON h.owner_node=l.node_id
+                    WHERE h.room_id=m.room_id AND l.expires_at>clock_timestamp())
+                """)) {
+            UUID pin = ids.next();
+            statement.setString(1, b.sha());
+            statement.setString(2, b.scope());
+            statement.setObject(3, pin);
+            statement.setLong(4, room);
+            if (statement.executeUpdate() == 1) {
+                try (var fence = c.prepareStatement("""
+                        UPDATE room_head SET owner_node=NULL,owner_epoch=owner_epoch+1,updated_at=clock_timestamp()
+                        WHERE room_id=? AND owner_node IS NOT NULL
+                        """)) {
+                    fence.setLong(1, room);
+                    fence.executeUpdate();
+                }
+                remember(c, room, b, pin);
+            }
+        }
+    }
+
+    static void remember(Connection c, long room, Binding b, UUID pin) throws SQLException {
+        try (var save = c.prepareStatement("""
+                INSERT INTO room_rule_package(module_id,rules_version,package_sha256,archetype,view_scope)
+                VALUES (?,?,?,?,?) ON CONFLICT (module_id,rules_version) DO UPDATE
+                   SET module_id=excluded.module_id
+                 WHERE room_rule_package.package_sha256=excluded.package_sha256
+                   AND room_rule_package.view_scope=excluded.view_scope
+                   AND room_rule_package.archetype=excluded.archetype
+                """);
+             var history = c.prepareStatement("""
+                INSERT INTO room_package_history(room_id,rules_version,package_sha256,binding_id,at_seq)
+                SELECT room_id,?,?,?,last_seq FROM room_head WHERE room_id=?
+                """)) {
+            save.setString(1, b.module());
+            save.setInt(2, b.version());
+            save.setString(3, b.sha());
+            save.setString(4, b.type());
+            save.setString(5, b.scope());
+            if (save.executeUpdate() != 1) {
+                throw new IllegalStateException("Cùng phiên bản có nội dung khác cho phòng " + room);
+            }
+            history.setInt(1, b.version());
+            history.setString(2, b.sha());
+            history.setObject(3, pin);
+            history.setLong(4, room);
+            if (history.executeUpdate() != 1) {
+                throw new IllegalStateException("Không ghi được lịch sử gói " + room);
+            }
+        }
+    }
+
+    private Map<Long, UUID> verify(Connection connection) throws SQLException {
+        var pins = new HashMap<Long, UUID>();
         try (var statement = connection.createStatement();
              var rows = statement.executeQuery("""
-                     SELECT room_id, module_id, rules_version, archetype, game_id, betting_ms FROM room_module
+                     SELECT m.room_id,m.module_id,m.rules_version,m.archetype,m.game_id,m.betting_ms,
+                            m.package_sha256,m.view_scope,CASE WHEN p.module_id IS NOT NULL THEN h.binding_id END
+                       FROM room_module m
+                       LEFT JOIN room_package_history h USING (room_id,rules_version,package_sha256,binding_id)
+                       LEFT JOIN room_rule_package p ON p.module_id=m.module_id AND p.rules_version=m.rules_version
+                         AND p.package_sha256=m.package_sha256 AND p.archetype=m.archetype AND p.view_scope=m.view_scope
                      """)) {
             int found = 0;
             while (rows.next()) {
@@ -218,14 +324,17 @@ final class RoomCatalog {
                 Binding b = bindings.get(room);
                 if (b == null || !b.module().equals(rows.getString(2)) || b.version() != rows.getInt(3)
                         || !b.type().equals(rows.getString(4)) || b.game() != rows.getLong(5)
-                        || b.bettingMillis() != rows.getLong(6)) {
+                        || b.bettingMillis() != rows.getLong(6) || !b.sha().equals(rows.getString(7))
+                        || !b.scope().equals(rows.getString(8)) || rows.getObject(9) == null) {
                     throw new IllegalStateException("Cấu hình module khác journal của phòng " + room);
                 }
+                pins.put(room, rows.getObject(9, UUID.class));
                 found++;
             }
             if (found != bindings.size()) {
                 throw new IllegalStateException("Thiếu cấu hình phòng trong journal, cần chạy room-migrate");
             }
+            return Map.copyOf(pins);
         }
     }
 }

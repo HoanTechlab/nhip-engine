@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
@@ -15,9 +16,15 @@ import javax.sql.DataSource;
 public final class JdbcJournalStore implements JournalStore {
 
     private final DataSource ds;
+    private final Map<Long, UUID> bindings;
     private final ReceiptStore receipts;
 
     public JdbcJournalStore(DataSource ds) {
+        this(ds, Map.of());
+    }
+
+    public JdbcJournalStore(DataSource ds, Map<Long, UUID> bindings) {
+        this.bindings = Map.copyOf(bindings);
         this.ds = ds;
         receipts = new JdbcReceiptStore(ds);
     }
@@ -34,10 +41,11 @@ public final class JdbcJournalStore implements JournalStore {
 
     @Override
     public OptionalLong fence(long roomId, String node, long seenEpoch) {
-        return queryLong("SELECT bzn_room_fence(?, ?, ?)", ps -> {
+        return queryLong("SELECT bzn_room_fence(?, ?, ?, ?::uuid)", ps -> {
             ps.setLong(1, roomId);
             ps.setString(2, node);
             ps.setLong(3, seenEpoch);
+            ps.setObject(4, bindings.get(roomId));
         });
     }
 

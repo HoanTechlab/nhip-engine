@@ -236,6 +236,14 @@ public final class RoomHost {
         return stateRoom == null ? lastSeq : stateRoom.version();
     }
 
+    public boolean hasPrivateView() {
+        return stateRoom != null && stateRoom.privateView();
+    }
+
+    public byte[] playerState(long authenticatedUser) {
+        return stateRoom.individual(authenticatedUser);
+    }
+
     public byte[] publicState() {
         return stateRoom.view();
     }

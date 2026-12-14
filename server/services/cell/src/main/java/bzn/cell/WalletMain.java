@@ -36,6 +36,12 @@ public final class WalletMain {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 4 && "room-upgrade".equals(args[0])) {
+            var db = database("BZN_ROOM_");
+            var catalog = RoomCatalog.load(System.getenv());
+            catalog.upgrade(db, Long.parseLong(args[1]), Integer.parseInt(args[2]), Long.parseLong(args[3]));
+            return;
+        }
         if (args.length == 1 && ("room".equals(args[0]) || "room-migrate".equals(args[0]))) {
             RoomMain.run("room-migrate".equals(args[0]));
             return;
@@ -56,7 +62,7 @@ public final class WalletMain {
             return;
         }
         if (args.length != 0) {
-            throw new IllegalArgumentException("Tham số được hỗ trợ là migrate, maintain, room và room-migrate");
+            throw new IllegalArgumentException("Tham số được hỗ trợ là migrate, maintain, room, room-migrate và room-upgrade");
         }
         String region = required("REGION");
         String partitionConfig = required("PARTITIONS");
