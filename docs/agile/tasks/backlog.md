@@ -46,6 +46,7 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | C1 | Vòng đời phòng, nền tảng, đổi mạng và khôi phục | Đạt trên ba trình duyệt, xem [E10-04](../sprints/E10-04.md) |
 | D1 | Bản thử độc lập và ví dụ ngoài repo | Đã kiểm tự động. Cần nghiệm thu bởi người dùng bộ thư viện, xem [E10-04](../sprints/E10-04.md) |
 | A0 | Lượt có tham số, chốt nguyên tử và chống trùng | Đạt trên ví PostgreSQL và hai cổng, xem [E10-05](../sprints/E10-05.md) |
+| A1 | Khớp hai phía, hoàn dư, huỷ trước khi chốt | Đạt trên mô phỏng và PostgreSQL, xem [E10-05](../sprints/E10-05.md) |
 
 ### Engine nạp luật (đã xong)
 

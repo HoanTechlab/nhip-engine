@@ -36,3 +36,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0029 | Ghim gói và nâng ở ranh giới phòng | E6 | [0029-module-binding.md](0029-module-binding.md) |
 | 0030 | Thương lượng giao thức và kiểm mã lệnh | P1 | [0030-handshake.md](0030-handshake.md) |
 | 0031 | Tham số lượt tức thời và biên nhận | A0 | [0031-instant-parameters.md](0031-instant-parameters.md) |
+| 0032 | Thứ tự khớp vé và hoàn ván | A1 | [0032-round-matching.md](0032-round-matching.md) |

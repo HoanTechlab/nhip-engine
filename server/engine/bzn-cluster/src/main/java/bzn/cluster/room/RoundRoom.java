@@ -5,7 +5,9 @@ import bzn.cluster.room.RoomHost.BetStatus;
 import bzn.cluster.room.RoomHost.PlaceBet;
 import bzn.core.id.Uuid7Generator;
 import bzn.core.time.Clock;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
@@ -20,6 +22,8 @@ final class RoundRoom {
     private final Uuid7Generator ids;
     private JournalRecord transition;
     private String ruleStage = "round.tick";
+    private long plannedRound;
+    private Map<UUID, Long> plannedPayouts = Map.of();
 
     RoundRoom(RoundRules rules, Clock clock, Uuid7Generator ids) {
         this.rules = rules;
@@ -37,6 +41,8 @@ final class RoundRoom {
         if (ledger.resultVersion() != 0 && ledger.resultVersion() != rules.version()) {
             throw new IllegalStateException("Phiên bản luật khác kết quả đã ghi");
         }
+        plannedPayouts = Map.of();
+        plannedRound = 0;
         sampledAt = observedAt;
         sampleNanos = clock.nanos();
         highWater = Math.max(highWater, observedAt);
@@ -86,7 +92,8 @@ final class RoundRoom {
     }
 
     boolean closing() {
-        return transition != null && transition.kind() == BetRoomCodec.BETS_LOCKED;
+        return transition != null && (transition.kind() == BetRoomCodec.BETS_LOCKED
+                || transition.kind() == BetRoomCodec.ROUND_RESULT);
     }
 
     boolean shouldWait(BetLedger ledger, PlaceBet cmd) {
@@ -119,10 +126,21 @@ final class RoundRoom {
         }
         if (ledger.open()) {
             transition = BetRoomCodec.locked(ids.next(), ledger.round());
-        } else if (!ledger.hasUnresolved() && !settling) {
+        } else if (!ledger.hasUnresolved() && !settling && (!automatic() || ledger.resultRound() == ledger.round()
+                && ledger.currentRoundHeldToSettle().isEmpty())) {
             long next = Math.incrementExact(ledger.round());
             transition = automatic() ? BetRoomCodec.opened(ids.next(), window(next)) : BetRoomCodec.opened(ids.next(), next);
         }
+        return transition;
+    }
+
+    JournalRecord cancel(BetLedger ledger, long expectedRound) {
+        if (!automatic() || transition != null || ledger.round() != expectedRound || missingWindow(ledger)
+                || ledger.resultRound() == expectedRound || ledger.hasCurrentSettlement()) {
+            return null;
+        }
+        transition = BetRoomCodec.result(ids.next(), new BetRoomCodec.Result(expectedRound, 0,
+                Math.addExact(now(), 1_500), rules.version(), true));
         return transition;
     }
 
@@ -140,6 +158,10 @@ final class RoundRoom {
     void complete(JournalRecord record) {
         if (transition == null || !transition.recordId().equals(record.recordId())) {
             throw new IllegalStateException("Chuyển ván sai thứ tự");
+        }
+        if (record.kind() == BetRoomCodec.ROUND_OPENED) {
+            plannedPayouts = Map.of();
+            plannedRound = 0;
         }
         transition = null;
     }
@@ -162,10 +184,39 @@ final class RoundRoom {
     }
 
     List<Integer> outcome(BetLedger ledger) {
-        if (!automatic() || ledger.resultRound() == 0) {
+        if (!automatic() || ledger.resultRound() == 0 || ledger.resultCancelled()) {
             return List.of();
         }
         return rules.outcome(ledger.resultValue());
+    }
+
+    /** Kế hoạch chỉ là bộ nhớ đệm. Sau đổi chủ phải dựng lại được từ ván đã khoá và kết quả. */
+    long plannedPayout(BetLedger ledger, UUID transfer) {
+        if (ledger.open() || ledger.resultRound() != ledger.round()) {
+            throw new IllegalStateException("Chưa chốt kết quả");
+        }
+        if (plannedRound != ledger.round()) {
+            var tickets = ledger.currentHeld();
+            List<Long> amounts = ledger.resultCancelled()
+                    ? tickets.stream().map(BetIntent::amount).toList()
+                    : List.copyOf(rules.payouts(tickets, ledger.resultValue()));
+            if (amounts.size() != tickets.size()) {
+                throw new IllegalStateException("Luật không trả đủ số vé");
+            }
+            var plan = new HashMap<UUID, Long>();
+            for (int i = 0; i < tickets.size(); i++) {
+                UUID id = tickets.get(i).transferId();
+                long amount = amounts.get(i);
+                var stored = ledger.settlement(id);
+                if (amount < 0 || stored.isPresent() && stored.get().payout() != amount) {
+                    throw new IllegalStateException("Tiền trả sai hoặc khác số đã chốt cho vé " + id);
+                }
+                plan.put(id, amount);
+            }
+            plannedPayouts = Map.copyOf(plan);
+            plannedRound = ledger.round();
+        }
+        return plannedPayouts.get(transfer);
     }
 
     String stage() {
@@ -204,11 +255,7 @@ final class RoundRoom {
         var unsettled = ledger.currentRoundHeldToSettle();
         for (Bet bet : unsettled) {
             ruleStage = "round.payout";
-            long payout = rules.payout(bet.intent(), ledger.resultValue());
-            if (payout < 0) {
-                // Chốt tự động không có người nhận INVALID: bỏ qua sẽ khiến vé chờ vô hạn.
-                throw new IllegalStateException("Luật trả tiền thưởng âm cho vé " + bet.intent().transferId());
-            }
+            long payout = plannedPayout(ledger, bet.intent().transferId());
             ruleStage = "round.settle";
             settle.accept(bet.intent().transferId(), payout);
         }

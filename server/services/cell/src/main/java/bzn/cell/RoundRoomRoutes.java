@@ -273,6 +273,7 @@ public final class RoundRoomRoutes implements AutoCloseable {
         var ledger = host.ledger();
         var state = RoundView.newBuilder().setRound(ledger.round()).setBetsOpen(host.betsOpen())
                 .setBetClosesAtMs(ledger.closesAt()).setResultRound(ledger.resultRound())
+                .setResultCancelled(ledger.resultCancelled())
                 .addAllOutcome(host.roundOutcome());
         return snapshot.setState(state.build().toByteString()).build();
     }

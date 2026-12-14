@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import bzn.cluster.node.HostHandle;
 import bzn.cluster.room.BetRoomCodec;
 import bzn.cluster.room.RoomHost;
+import bzn.cluster.room.BetIntent;
+import bzn.cluster.room.OpposingBets;
 import bzn.cluster.room.RoundRules;
 import bzn.cluster.room.RoomHost.BetReply;
 import bzn.cluster.room.RoomHost.BetStatus;
@@ -272,6 +274,43 @@ class RoundSettlementTest {
             } finally {
                 withheld.complete(WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
             }
+        }
+    }
+
+    @Test
+    void matchedStakesAndCancelledRoundBalanceInPostgres() throws Exception {
+        try (var rig = new Rig()) {
+            var rules = new RoundRules() {
+                @Override public int version() { return 2; }
+                @Override public long bettingMillis() { return 30_000; }
+                @Override public boolean accepts(int side, long amount) { return side == 0 || side == 1; }
+                @Override public int draw() { return 0; }
+                @Override public long payout(BetIntent ticket, int side) { throw new AssertionError("Cần đủ vé"); }
+                @Override public List<Long> payouts(List<BetIntent> ordered, int side) {
+                    return OpposingBets.match(ordered).stream().map(fill -> fill.evenOddsPayout(side)).toList();
+                }
+            };
+            var host = rig.claim("matched", 0, rig.wallet, Clock.system(), rules);
+            until(() -> read(host, RoomHost::betsOpen));
+            UUID a = putBet(host, new PlaceBet(IDS.next(), 1, 1, VIN, 60, 0));
+            UUID b = putBet(host, new PlaceBet(IDS.next(), 1, 2, VIN, 40, 0));
+            UUID c = putBet(host, new PlaceBet(IDS.next(), 1, 3, VIN, 75, 1));
+            closeBets(host);
+            until(() -> read(host, h -> h.ledger().settlement(c).isPresent() && !h.ledger().hasUnresolved()));
+            assertThat(read(host, h -> h.ledger().settlement(a).orElseThrow().payout()).longValue()).isEqualTo(120);
+            assertThat(read(host, h -> h.ledger().settlement(b).orElseThrow().payout()).longValue()).isEqualTo(55);
+            assertThat(read(host, h -> h.ledger().settlement(c).orElseThrow().payout()).longValue()).isZero();
+            rig.assertBalance(1, 1_060);
+            rig.assertBalance(2, 1_015);
+            rig.assertBalance(3, 925);
+            until(() -> read(host, h -> h.ledger().round() == 2 && h.betsOpen()));
+            UUID d = putBet(host, new PlaceBet(IDS.next(), 2, 1, VIN, 50, 1));
+            assertThat(read(host, h -> h.requestRoundCancellation(2)).booleanValue()).isTrue();
+            until(() -> read(host, h -> h.ledger().settlement(d).isPresent() && !h.ledger().hasUnresolved()));
+            assertThat(read(host, h -> h.ledger().resultCancelled()).booleanValue()).isTrue();
+            rig.assertBalance(1, 1_060);
+            rig.assertBalancedLedger();
+            assertThat(rig.errors).isEmpty();
         }
     }
 

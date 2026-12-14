@@ -526,6 +526,21 @@ public final class RoomHost {
         });
     }
 
+    /**
+     * Lệnh quản lý chạy trên hộp thư chủ. True chỉ cho biết đã nhận yêu cầu.
+     * Chỉ công bố hoàn ván khi kết quả huỷ đã ghi bền. Sau khi có kết quả thì chốt tiếp như cũ.
+     */
+    public boolean requestRoundCancellation(long expectedRound) {
+        if (phase != Phase.SERVING || roundRoom == null || inFlight != null || !queue.isEmpty()
+                || archive.busy() || !settlementWaiters.isEmpty()) {
+            return false;
+        }
+        var record = roundRoom.cancel(ledger, expectedRound);
+        if (record == null) return false;
+        enqueue(record);
+        return true;
+    }
+
     private void advanceNow(Object replyTo) {
         if (!active() || roundRoom == null) {
             if (replyTo != null) {
@@ -605,6 +620,11 @@ public final class RoomHost {
             return;
         }
         if (payout < 0 || !ledger.canSettle(transferId)) {
+            replySettlement(replyTo, new SettlementReply(transferId, SettlementStatus.INVALID));
+            return;
+        }
+        if (roundRoom != null && roundRoom.automatic() && recorded == null
+                && (ledger.resultRound() != ledger.round() || roundRoom.plannedPayout(ledger, transferId) != payout)) {
             replySettlement(replyTo, new SettlementReply(transferId, SettlementStatus.INVALID));
             return;
         }
@@ -947,7 +967,15 @@ public final class RoomHost {
                 drainDeferred();
                 notifyRoundChanged();
             }
-            case BetRoomCodec.ROUND_WINDOW, BetRoomCodec.ROUND_RESULT -> notifyRoundChanged();
+            case BetRoomCodec.ROUND_WINDOW -> notifyRoundChanged();
+            case BetRoomCodec.ROUND_RESULT -> {
+                if (ledger.resultCancelled()) {
+                    roundRoom.complete(rec);
+                    resolvePending();
+                    drainDeferred();
+                }
+                notifyRoundChanged();
+            }
             case BetRoomCodec.SPIN_INTENT -> {
                 var intent = BetRoomCodec.readSpin(rec.payload());
                 instantRoom.committed(intent.actionId());

@@ -25,6 +25,7 @@ public final class BetLedger {
     private static final byte SNAPSHOT_VARIABLE_SPINS = 4;
     private static final byte SNAPSHOT_RULES = 6;
     private static final byte SNAPSHOT_PARAMETERS = 7;
+    private static final byte SNAPSHOT_CANCELLED = 8;
 
     public enum Status {
         INTENT, HELD, REJECTED, EXCLUDING, EXCLUDED;
@@ -101,11 +102,18 @@ public final class BetLedger {
             case BetRoomCodec.ROUND_WINDOW -> startWindow(BetRoomCodec.readWindow(p));
             case BetRoomCodec.ROUND_RESULT -> {
                 var drawn = BetRoomCodec.readResult(p);
-                if (open || window == null || drawn.round() != round || resultRound() == round) {
+                if (window == null || drawn.round() != round || resultRound() == round || open && !drawn.cancelled()) {
                     throw new IllegalStateException("invalid result for round " + round);
                 }
-                if (drawn.reopenAt() <= 0 || BetRoomCodec.hasWindow(p) && drawn.rulesVersion() != rulesVersion()) {
+                if (drawn.reopenAt() <= 0 || (drawn.cancelled() || BetRoomCodec.hasWindow(p))
+                        && drawn.rulesVersion() != rulesVersion()) {
                     throw new IllegalStateException("Sai phiên bản hoặc hạn của kết quả ván");
+                }
+                if (drawn.cancelled()) {
+                    if (drawn.value() != 0 || hasCurrentSettlement()) {
+                        throw new IllegalStateException("Không thể huỷ khi đã chốt vé");
+                    }
+                    if (open) lock(round, e.seq(), e.epoch());
                 }
                 result = drawn;
             }
@@ -212,6 +220,10 @@ public final class BetLedger {
         return result == null ? 0 : result.round();
     }
 
+    public boolean resultCancelled() {
+        return result != null && result.cancelled();
+    }
+
     public int resultVersion() {
         return result == null ? 0 : result.rulesVersion();
     }
@@ -276,6 +288,15 @@ public final class BetLedger {
         return roundBets.size();
     }
 
+    boolean hasCurrentSettlement() {
+        return roundBets.stream().anyMatch(settlements::containsKey);
+    }
+
+    List<BetIntent> currentHeld() {
+        return roundBets.stream().map(byTransfer::get).filter(b -> b.status() == Status.HELD)
+                .map(Bet::intent).toList();
+    }
+
     List<Bet> currentRoundHeldToSettle() {
         return roundBets.stream().map(byTransfer::get)
                 .filter(b -> b.status() == Status.HELD && !settlements.containsKey(b.intent().transferId()))
@@ -308,7 +329,9 @@ public final class BetLedger {
 
     private void startSettlement(BetRoomCodec.Payout payout, long seq, long epoch) {
         UUID transfer = payout.transferId();
-        if (payout.amount() < 0 || !canSettle(transfer) || settlements.containsKey(transfer)) {
+        if (payout.amount() < 0 || !canSettle(transfer) || settlements.containsKey(transfer)
+                || resultCancelled() && resultRound() == byTransfer.get(transfer).intent().round()
+                && payout.amount() != byTransfer.get(transfer).intent().amount()) {
             throw new IllegalStateException("invalid settlement for " + transfer);
         }
         settlements.put(transfer, new Settlement(payout.amount(), SettlementStage.POSTING, seq, epoch));
@@ -419,7 +442,7 @@ public final class BetLedger {
                 }
                 out.writeInt(spins.size());
                 for (Spin spin : spins.values()) {
-                    if (version == SNAPSHOT_PARAMETERS) {
+                    if (version >= SNAPSHOT_PARAMETERS) {
                         BetRoomCodec.writeParameterizedSpin(out, spin.intent());
                     } else if (version == SNAPSHOT_RULES) {
                         BetRoomCodec.writeVersionedSpin(out, spin.intent());
@@ -441,6 +464,9 @@ public final class BetLedger {
         if (!games) {
             return settlements.isEmpty() ? BetRoomCodec.VERSION : SNAPSHOT_WITH_SETTLEMENTS;
         }
+        if (resultCancelled()) {
+            return SNAPSHOT_CANCELLED;
+        }
         if (spins.values().stream().anyMatch(s -> !s.intent().parametersHash().isEmpty())) {
             return SNAPSHOT_PARAMETERS;
         }
@@ -454,7 +480,7 @@ public final class BetLedger {
     static BetLedger decode(byte[] bytes) {
         byte version = bytes.length == 0 ? 0 : bytes[0];
         if (version < BetRoomCodec.VERSION || version > SNAPSHOT_VARIABLE_SPINS
-                && version != SNAPSHOT_RULES && version != SNAPSHOT_PARAMETERS) {
+                && version != SNAPSHOT_RULES && version != SNAPSHOT_PARAMETERS && version != SNAPSHOT_CANCELLED) {
             throw new IllegalStateException("unsupported snapshot version " + version);
         }
         boolean games = version >= SNAPSHOT_WITH_GAMES;
@@ -503,12 +529,12 @@ public final class BetLedger {
                 }
                 if (in.readBoolean()) {
                     l.result = new BetRoomCodec.Result(in.readLong(), in.readInt(), in.readLong(),
-                            version >= SNAPSHOT_RULES ? in.readInt() : 0);
+                            version >= SNAPSHOT_RULES ? in.readInt() : 0, version == SNAPSHOT_CANCELLED);
                 }
                 int count = in.readInt();
                 for (int k = 0; k < count; k++) {
                     SpinIntent intent = switch (version) {
-                        case SNAPSHOT_PARAMETERS -> BetRoomCodec.readParameterizedSpin(in);
+                        case SNAPSHOT_PARAMETERS, SNAPSHOT_CANCELLED -> BetRoomCodec.readParameterizedSpin(in);
                         case SNAPSHOT_RULES -> BetRoomCodec.readVersionedSpin(in);
                         default -> BetRoomCodec.readSpin(in, version == SNAPSHOT_WITH_GAMES);
                     };
