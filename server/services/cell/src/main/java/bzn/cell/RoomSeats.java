@@ -35,10 +35,12 @@ final class RoomSeats {
             int capacity;
             int hold;
             boolean available;
+            boolean paid;
             try (var policy = c.prepareStatement("""
                     SELECT s.capacity,s.hold_ms,
                            m.accepting AND l.expires_at > clock_timestamp() AND f.room_id IS NULL
-                             AND (m.archetype='state' OR bzn_dr_admission_state()<>'blocked')
+                             AND (m.archetype='state' OR bzn_dr_admission_state()<>'blocked'),
+                           EXISTS (SELECT FROM duel_table t WHERE t.room_id=s.room_id)
                     FROM room_seating s JOIN room_module m USING(room_id) JOIN room_head h USING(room_id)
                     LEFT JOIN node_lease l ON l.node_id=h.owner_node
                     LEFT JOIN room_faulted f ON f.room_id=s.room_id
@@ -50,6 +52,21 @@ final class RoomSeats {
                     capacity = rows.getInt(1);
                     hold = rows.getInt(2);
                     available = rows.getBoolean(3);
+                    paid = rows.getBoolean(4);
+                }
+            }
+            if (paid && action == SeatAction.SEAT_ACTION_CONFIRM) {
+                return LobbyRoutes.error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+            }
+            if (paid && action == SeatAction.SEAT_ACTION_RELEASE) {
+                try (var lock = c.prepareStatement("""
+                        SELECT FROM lobby_seat WHERE room_id=? AND user_id=? AND confirmed AND released_ms IS NULL
+                        """)) {
+                    lock.setLong(1, room);
+                    lock.setLong(2, user);
+                    try (var r = lock.executeQuery()) {
+                        if (r.next()) return LobbyRoutes.error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                    }
                 }
             }
             if (!available && (action == SeatAction.SEAT_ACTION_RESERVE || action == SeatAction.SEAT_ACTION_CONFIRM)) {

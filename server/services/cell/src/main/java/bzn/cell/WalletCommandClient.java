@@ -1,6 +1,8 @@
 package bzn.cell;
 
 import bzn.core.time.Clock;
+import bzn.protocol.internal.wallet.v1alpha1.EscrowCommand;
+import bzn.protocol.internal.wallet.v1alpha1.EscrowReply;
 import bzn.protocol.internal.wallet.v1alpha1.WalletCommandResponse;
 import bzn.protocol.internal.wallet.v1alpha1.WalletOwnerRequest;
 import bzn.protocol.internal.wallet.v1alpha1.WalletOwnerResponse;
@@ -74,6 +76,22 @@ public final class WalletCommandClient implements WalletCommands {
                     }
                     return result;
                 });
+    }
+
+    CompletableFuture<EscrowReply> escrow(EscrowCommand command) {
+        int partition = AccountIds.partition(command.getTableId());
+        var owner = fixedOwner == null ? lookUp(partition) : CompletableFuture.completedFuture(fixedOwner.apply(partition));
+        return owner.thenCompose(node -> {
+            if (node == null) throw new IllegalStateException("Chưa có chủ ký quỹ");
+            return request(EscrowRoutes.subject(region, node), command.toByteArray(), timeout);
+        }).thenApply(reply -> {
+            if (reply == null || reply.isStatusMessage()) throw new IllegalStateException("Chưa có trả lời ký quỹ");
+            try {
+                return EscrowReply.parseFrom(reply.getData());
+            } catch (InvalidProtocolBufferException failure) {
+                throw new IllegalStateException(failure);
+            }
+        });
     }
 
     private CompletableFuture<String> lookUp(int partition) {

@@ -58,3 +58,21 @@ thao tác. Khi `pendingActionId` có giá trị, hiển thị trạng thái ch�
 khi chưa biết kết quả. Không tự gọi lại `submit` để thay thế một lệnh chưa rõ kết quả. Khi mất
 mạng, ẩn hũ và đợi ảnh mới trên `shell.jackpots`. Chỉ hiển thị thưởng từ biên nhận máy chủ.
 Gọi `leave()` khi rời phòng và `close()` trên sảnh khi đổi tài khoản.
+
+## Bàn hai người và ghế
+
+Ở phòng có `seatCapacity` dương, gọi `room.seats.list()` để xem ghế. Vị trí bắt đầu từ 0.
+Dùng mã từ `createActionId(shell.serverNow())` khi gọi `reserve(position, id)`. Ghế đang giữ
+có hạn. Chỉ tài khoản giữ ghế thấy `reservationId`. Với ghế miễn phí dùng `confirm(seat)` và
+`release(seat)`. Nếu mạng ngắt, đọc lại danh sách qua cùng tài khoản.
+
+Phòng `table` dùng `TableKit`. Thao tác giữ chỗ chưa trừ tiền. Đọc `view()`, hiển thị loại tiền,
+ký quỹ, mức chơi và phí. Chỉ gọi `buyIn(id, reservationId, terms)` khi người chơi đã xác nhận
+các giá trị đó. Sử dụng mã riêng cho mỗi thao tác và giữ lại mã cùng nội dung khi chưa rõ kết quả.
+Đợi `PLAYING` trước khi gọi `pick(id, view, choice)` với ảnh mà người chơi đang xem.
+Đá là 1, giấy là 2, kéo là 3. Sử dụng `expiresAtMs` và đồng hồ máy chủ để hiển thị giờ còn lại.
+Chỉ hiển thị lựa chọn của mình. Chờ `CLOSED` và thông báo số dư từ ví sau khi kết thúc.
+
+`requestExit(id, reservationId)` báo muốn rời bàn. Khi đang trong ván, bàn vẫn xử lý
+kết quả và hoàn số dư sau quyết toán. `leave()` chỉ đóng màn hình, không tự huỷ ván.
+Bản mẫu chơi một ván mỗi lần vào. Khi chơi lại phải nhận ghế mới và xác nhận mức mới.

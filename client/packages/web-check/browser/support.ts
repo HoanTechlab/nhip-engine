@@ -15,7 +15,7 @@ const TYPES: Record<string, string> = {
 };
 
 /** Máy chủ tĩnh tối thiểu cho thư mục dist/page, chỉ bind 127.0.0.1 trên cổng do hệ điều hành chọn (port 0). */
-export async function serveDist(demo?: Harness): Promise<{ origin: string; server: Server }> {
+export async function serveDist(demo?: Harness, player: 21 | 22 = 21): Promise<{ origin: string; server: Server }> {
   const server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     if (path === "/demo-session" && demo) {
@@ -25,7 +25,7 @@ export async function serveDist(demo?: Harness): Promise<{ origin: string; serve
         return;
       }
       void demo
-        .token(21)
+        .token(player)
         .then((token) => {
           res
             .writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })

@@ -289,3 +289,18 @@ input {
     min-width: 0;
   }
 }
+.duel p {
+  margin-block: 12px;
+  line-height: 1.5;
+}
+.duel .phase {
+  color: #ebf0f8;
+}
+.duel time {
+  margin-right: 10px;
+  color: #ffcf72;
+  font-variant-numeric: tabular-nums;
+}
+.duel strong {
+  color: var(--mint);
+}

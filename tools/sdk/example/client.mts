@@ -1,13 +1,13 @@
 import { AppShell, type OpenRoom } from "@bzn/app-shell";
 import { GameSessions } from "@bzn/game-sdk";
-import { StateRoom, PROTOCOL_VERSION, InstantKit, RoundKit, createActionId, type Connection } from "@bzn/net";
+import { StateRoom, PROTOCOL_VERSION, InstantKit, RoundKit, TableKit, createActionId, type Connection } from "@bzn/net";
 import { SessionSecrets } from "@bzn/platform";
 import { Currency, StateOp, type RoundView } from "@bzn/protocol";
 import { BalanceStore } from "@bzn/state";
 import * as ui from "@bzn/ui-kit";
 
 if (PROTOCOL_VERSION !== 2 || StateOp.COMMAND !== 4001 || !AppShell || !BalanceStore ||
-    !InstantKit || !RoundKit || !createActionId || !GameSessions || !SessionSecrets || !Object.keys(ui).length) throw new Error("Thiếu giao diện ứng dụng");
+    !InstantKit || !RoundKit || !TableKit || !createActionId || !GameSessions || !SessionSecrets || !Object.keys(ui).length) throw new Error("Thiếu giao diện ứng dụng");
 
 export async function toggle(connection:Connection,roomId:bigint,actionId:string, index:number){
   if(!Number.isInteger(index)||index<0||index>7) throw new RangeError("Chỉ số đèn");

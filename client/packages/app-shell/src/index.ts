@@ -12,6 +12,7 @@ import {
   RoundKit,
   SeatClient,
   StateRoom,
+  TableKit,
   type Timers,
 } from "@bzn/net";
 import { bindForeground, type Lifecycle } from "@bzn/platform";
@@ -19,7 +20,7 @@ import { type JackpotBalance, RoomAvailability, type RoomChatEvent } from "@bzn/
 import { BalanceStore, bindConnection, type ReadSignal, SessionStore, signal } from "@bzn/state";
 
 type Options = Omit<ConnectionOptions, "urls" | "storage"> & { storage: KeyValueStorage; lifecycle?: Lifecycle };
-type Client = RoundKit | StateRoom | InstantKit;
+type Client = RoundKit | StateRoom | InstantKit | TableKit;
 
 export interface OpenRoom extends RoomScope {
   readonly id: bigint;
@@ -35,6 +36,8 @@ function game(connection: Connection, room: ListedRoom): Client {
     case "manual":
     case "round":
       return new RoundKit(connection, id);
+    case "table":
+      return new TableKit(connection, id);
     case "state":
       return new StateRoom(connection, id);
     case "instant":

@@ -127,6 +127,25 @@ export class Harness {
     await this.call("/round/handoff");
   }
 
+  async pauseTable() {
+    await this.call("/round/pause-table");
+  }
+
+  async recoverTable() {
+    await this.call("/round/recover-table");
+  }
+
+  async tableLedger(): Promise<{
+    hands: number;
+    fees: number;
+    discrepancies: number;
+    pending: number;
+    imbalances: number;
+    escrow: number;
+  }> {
+    return JSON.parse(await this.call("/round/table-ledger"));
+  }
+
   async pauseRoundHold(): Promise<void> {
     await this.call("/round/pause-hold");
   }

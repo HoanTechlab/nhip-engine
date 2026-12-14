@@ -32,4 +32,5 @@ export {
 } from "./signed-config.js";
 export { defaultSocketFactory, defaultTimers, type SocketFactory, type SocketLike, type Timers } from "./socket.js";
 export { type KeyValueStorage, MemoryStorage } from "./storage.js";
+export { TableKit } from "./table-kit.js";
 export { type IdentityChallenge, IdentityError, WebIdentity } from "./web-identity.js";

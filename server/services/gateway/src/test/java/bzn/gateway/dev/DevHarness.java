@@ -185,6 +185,15 @@ public final class DevHarness {
                     yield "done";
                 }
                 case "/round/ledger" -> round.ledger();
+                case "/round/pause-table" -> {
+                    round.pauseTable();
+                    yield "done";
+                }
+                case "/round/recover-table" -> {
+                    round.recoverTable();
+                    yield "done";
+                }
+                case "/round/table-ledger" -> round.tableLedger();
                 default -> throw new IllegalArgumentException("đường dẫn lạ: " + path);
             };
         }

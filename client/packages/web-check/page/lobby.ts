@@ -1,9 +1,10 @@
 import { AppShell, type OpenRoom } from "@bzn/app-shell";
-import { createActionId, GatewayError, RoundKit, StateRoom } from "@bzn/net";
+import { createActionId, GatewayError, RoundKit, StateRoom, TableKit } from "@bzn/net";
 import { browserLifecycle } from "@bzn/platform";
 import { Currency, ErrorCode, RoomAvailability, type RoundView, type SeatSnapshot } from "@bzn/protocol";
 import { effect, signal } from "@bzn/state";
 import { type Locale, statusText, units, walletText } from "@bzn/ui-kit";
+import { tablePanel } from "./table.js";
 
 const locale = signal<Locale>("vi");
 const tr = (vi: string, en: string) => (locale.get() === "vi" ? vi : en);
@@ -63,6 +64,7 @@ async function start() {
         { id: "manual", name: "Ván chung" },
         { id: "test-counter", name: "Bộ đếm" },
         { id: "test-instant", name: "Tức thời" },
+        { id: "test-duel", name: "Đấu trí" },
       ],
     },
     {
@@ -80,14 +82,17 @@ async function start() {
     },
   );
   const roomName = (type: string) =>
-    type === "instant"
-      ? tr("Tức thời", "Instant")
-      : type === "state"
-        ? tr("Bộ đếm", "Counter")
-        : tr("Ván chung", "Shared round");
+    type === "table"
+      ? tr("Đấu trí", "Duel")
+      : type === "instant"
+        ? tr("Tức thời", "Instant")
+        : type === "state"
+          ? tr("Bộ đếm", "Counter")
+          : tr("Ván chung", "Shared round");
   const actions = new Set<bigint>();
   function panel(handle: OpenRoom) {
     const { id, client } = handle;
+    if (client instanceof TableKit) return tablePanel(shell, handle, client, el("open"), tr, problem);
     const view = node("article");
     view.dataset.room = String(id);
     const top = node("div", "", "row");

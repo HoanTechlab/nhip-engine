@@ -80,7 +80,7 @@ class NodeOwnershipPostgresTest {
     @BeforeEach
     void clean() throws SQLException {
         try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE lobby_seat, room_seating, room_report_cursor, room_event_history, room_package_history, room_receipt, room_fault, room_module, room_placement, room_head, room_journal, room_snapshot, node_lease");
+            s.execute("TRUNCATE duel_action, duel_hand, duel_entry, duel_table, lobby_seat, room_seating, room_report_cursor, room_event_history, room_package_history, room_receipt, room_fault, room_module, room_placement, room_head, room_journal, room_snapshot, node_lease");
         }
     }
 

@@ -63,3 +63,36 @@ test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chơi ba ph�
     await h.stop();
   }
 });
+
+test("hai người chơi một ván kín và nhận đúng số tiền trên hai trình duyệt", async ({ page, context }) => {
+  test.setTimeout(180000);
+  const h = await Harness.start("round");
+  const servers: Awaited<ReturnType<typeof serveDist>>[] = [];
+  try {
+    const p = await context.newPage();
+    await p.setViewportSize({ width: 375, height: 680 });
+    for (const [index, tab] of [page, p].entries()) {
+      const web = await serveDist(h, index === 0 ? 21 : 22);
+      servers.push(web);
+      await tab.goto(`${web.origin}/lobby.html`);
+      await tab.locator("#catalog .room").filter({ hasText: "Đấu trí" }).getByRole("button").click();
+      await tab.getByRole("button", { name: `Chọn ghế ${index + 1}` }).click();
+      await expect(tab.locator("#VIN strong")).toHaveText("1.000");
+      await tab.getByRole("button", { name: "Xác nhận 20 VIN" }).click();
+      await expect(tab.locator("#VIN strong")).toHaveText("980");
+    }
+    await page.getByRole("button", { name: "Giấy", exact: true }).click();
+    await expect(page.locator(".duel strong")).toHaveText("Bạn chọn Giấy");
+    await expect(p.locator(".duel strong")).toBeEmpty();
+    await p.getByRole("button", { name: "Đá", exact: true }).click();
+    await expect(page.locator(".duel strong")).toHaveText("Đã hoàn về ví 29 VIN", { timeout: 15000 });
+    await expect(p.locator(".duel strong")).toHaveText("Đã hoàn về ví 10 VIN", { timeout: 15000 });
+    await expect(page.locator("#VIN strong")).toHaveText("1.009");
+    await expect(p.locator("#VIN strong")).toHaveText("990");
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await p.close();
+  } finally {
+    for (const web of servers) web.server.close();
+    await h.stop();
+  }
+});
