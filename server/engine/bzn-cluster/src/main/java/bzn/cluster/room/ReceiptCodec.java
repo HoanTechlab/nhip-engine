@@ -94,8 +94,12 @@ final class ReceiptCodec {
 
     static StoredReceipt spin(BetLedger.Spin spin) {
         var i = spin.intent();
-        var body = BetRoomCodec.write(out -> {
-            BetRoomCodec.writeSpin(out, i, false);
+        var body = BetRoomCodec.write(i.rulesVersion() == 1 ? (byte) 1 : (byte) 2, out -> {
+            if (i.rulesVersion() == 1) {
+                BetRoomCodec.writeSpin(out, i, false);
+            } else {
+                BetRoomCodec.writeVersionedSpin(out, i);
+            }
             BetRoomCodec.writeSpinOutcome(out, spin.outcome());
         });
         return new StoredReceipt(i.actionId(), i.userId(), i.transferId(), BetRoomCodec.SPIN_INTENT, spin.seq(),
@@ -107,8 +111,10 @@ final class ReceiptCodec {
                 || !MessageDigest.isEqual(row.inputHash(), spinHash(cmd.userId(), cmd.currency(), cmd.amount()))) {
             return new SpinReply(SpinStatus.MISMATCH, null, 0);
         }
-        return BetRoomCodec.read(row.reply(), in -> {
-            var intent = BetRoomCodec.readSpin(in, false);
+        byte[] payload = row.reply();
+        boolean extended = payload.length > 0 && payload[0] == 2;
+        return BetRoomCodec.read(payload, extended ? (byte) 2 : (byte) 1, in -> {
+            var intent = extended ? BetRoomCodec.readVersionedSpin(in) : BetRoomCodec.readSpin(in, false);
             if (!row.actionId().equals(intent.actionId()) || !row.transferId().equals(intent.transferId())
                     || intent.userId() != cmd.userId()) {
                 throw new IllegalStateException("Sai chủ biên nhận lượt chơi");

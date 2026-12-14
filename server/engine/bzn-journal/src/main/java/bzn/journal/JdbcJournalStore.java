@@ -131,8 +131,14 @@ public final class JdbcJournalStore implements JournalStore {
                     }
                 }
                 List<JournalEntry> entries = readAfter(c, roomId, from);
+                long observedAt;
+                try (var time = c.createStatement();
+                     var rs = time.executeQuery("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")) {
+                    rs.next();
+                    observedAt = rs.getLong(1);
+                }
                 c.commit();
-                return Optional.of(new RoomLoad(head, snap, entries));
+                return Optional.of(new RoomLoad(head, snap, entries, observedAt));
             } catch (SQLException e) {
                 c.rollback();
                 throw e;

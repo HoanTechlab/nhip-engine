@@ -14,6 +14,9 @@ import java.util.function.ObjLongConsumer;
 final class RoundRoom {
     private final RoundRules rules;
     private final Clock clock;
+    private long sampledAt;
+    private long sampleNanos;
+    private long highWater;
     private final Uuid7Generator ids;
     private JournalRecord transition;
     private String ruleStage = "round.tick";
@@ -22,6 +25,56 @@ final class RoundRoom {
         this.rules = rules;
         this.clock = clock;
         this.ids = ids;
+    }
+
+    void synchronize(BetLedger ledger, long observedAt) {
+        if (!automatic()) {
+            return;
+        }
+        if (ledger.closesAt() > 0 && ledger.rulesVersion() != rules.version()) {
+            throw new IllegalStateException("Phiên bản luật khác cửa cược đã ghi");
+        }
+        if (ledger.resultVersion() != 0 && ledger.resultVersion() != rules.version()) {
+            throw new IllegalStateException("Phiên bản luật khác kết quả đã ghi");
+        }
+        sampledAt = observedAt;
+        sampleNanos = clock.nanos();
+        highWater = Math.max(highWater, observedAt);
+    }
+
+    private long now() {
+        long candidate = sampledAt <= 0 ? clock.millis()
+                : Math.addExact(sampledAt, Math.max(0L, clock.nanos() - sampleNanos) / 1_000_000L);
+        highWater = Math.max(highWater, candidate);
+        return highWater;
+    }
+
+    RoundDeadline deadline(long room, BetLedger ledger) {
+        if (ledger.open() && ledger.closesAt() > 0) {
+            return new RoundDeadline(room, ledger.round(), RoundDeadline.Step.CLOSE, ledger.closesAt());
+        }
+        if (!ledger.open() && ledger.resultRound() == ledger.round()) {
+            return new RoundDeadline(room, ledger.round(), RoundDeadline.Step.REOPEN, ledger.reopenAt());
+        }
+        return null;
+    }
+
+    boolean expired(BetLedger ledger) {
+        return automatic() && ledger.open() && ledger.closesAt() > 0 && now() >= ledger.closesAt();
+    }
+
+    long waitMillis(RoundDeadline deadline) {
+        long time = now();
+        return deadline == null || deadline.due(time) ? 100 : Math.min(deadline.dueAt() - time, 100L);
+    }
+
+    private BetRoomCodec.Window window(long round) {
+        ruleStage = "round.bettingMillis";
+        long duration = rules.bettingMillis();
+        if (duration <= 0 || rules.version() <= 0) {
+            throw new IllegalStateException("Cấu hình cửa cược không hợp lệ");
+        }
+        return new BetRoomCodec.Window(round, Math.addExact(now(), duration), rules.version());
     }
 
     boolean automatic() {
@@ -67,7 +120,8 @@ final class RoundRoom {
         if (ledger.open()) {
             transition = BetRoomCodec.locked(ids.next(), ledger.round());
         } else if (!ledger.hasUnresolved() && !settling) {
-            transition = BetRoomCodec.opened(ids.next(), ledger.round() + 1);
+            long next = Math.incrementExact(ledger.round());
+            transition = automatic() ? BetRoomCodec.opened(ids.next(), window(next)) : BetRoomCodec.opened(ids.next(), next);
         }
         return transition;
     }
@@ -95,7 +149,7 @@ final class RoundRoom {
     }
 
     boolean open(BetLedger ledger) {
-        return ledger.open() && !closing() && (!automatic() || ledger.closesAt() > clock.millis() && !missingWindow(ledger));
+        return ledger.open() && !closing() && (!automatic() || ledger.closesAt() > now() && !missingWindow(ledger));
     }
 
     boolean canHandOff(BetLedger ledger) {
@@ -120,13 +174,11 @@ final class RoundRoom {
 
     void tick(BetLedger ledger, boolean busy, Consumer<JournalRecord> append, Runnable advance,
               ObjLongConsumer<UUID> settle) {
-        long now = clock.millis();
+        long now = now();
         ruleStage = "round.tick";
         if (ledger.closesAt() == 0) {
             if (!busy) {
-                ruleStage = "round.bettingMillis";
-                var window = new BetRoomCodec.Window(ledger.round(), now + rules.bettingMillis(),
-                        rules.version());
+                var window = window(ledger.round());
                 append.accept(BetRoomCodec.window(ids.next(), window));
             }
             return;
@@ -145,7 +197,7 @@ final class RoundRoom {
         }
         if (ledger.resultRound() != ledger.round()) {
             ruleStage = "round.draw";
-            var result = new BetRoomCodec.Result(ledger.round(), rules.draw(), now + 1_500);
+            var result = new BetRoomCodec.Result(ledger.round(), rules.draw(), Math.addExact(now, 1_500), rules.version());
             append.accept(BetRoomCodec.result(ids.next(), result));
             return;
         }

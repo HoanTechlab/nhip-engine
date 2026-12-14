@@ -33,6 +33,8 @@ public final class BetRoomCodec {
 
     static final byte VERSION = 1;
     private static final byte VARIABLE_SPIN = 2;
+    private static final byte WINDOW_AND_RULES = 2;
+    private static final byte VERSIONED_SPIN = 3;
     private static final int LEGACY_VALUES = 5;
 
     record Payout(UUID transferId, long amount) {
@@ -117,7 +119,23 @@ public final class BetRoomCodec {
 
     /** Số ván trong BETS_LOCKED / ROUND_OPENED. */
     public static long readRound(byte[] payload) {
-        return read(payload, DataInputStream::readLong);
+        return hasWindow(payload) ? readOpening(payload).round() : read(payload, DataInputStream::readLong);
+    }
+
+    static boolean hasWindow(byte[] payload) {
+        return payload.length > 0 && payload[0] == WINDOW_AND_RULES;
+    }
+
+    static Window readOpening(byte[] payload) {
+        return read(payload, WINDOW_AND_RULES, in -> new Window(in.readLong(), in.readLong(), in.readInt()));
+    }
+
+    static JournalRecord opened(UUID recordId, Window next) {
+        return new JournalRecord(recordId, ROUND_OPENED, write(WINDOW_AND_RULES, out -> {
+            out.writeLong(next.round());
+            out.writeLong(next.closesAt());
+            out.writeInt(next.rulesVersion());
+        }));
     }
 
     static Payout readPayout(byte[] payload) {
@@ -127,7 +145,10 @@ public final class BetRoomCodec {
     record Window(long round, long closesAt, int rulesVersion) {
     }
 
-    record Result(long round, int value, long reopenAt) {
+    record Result(long round, int value, long reopenAt, int rulesVersion) {
+        Result(long round, int value, long reopenAt) {
+            this(round, value, reopenAt, 0);
+        }
     }
 
     record ResolvedSpin(UUID transferId, SpinOutcome value) {
@@ -146,18 +167,26 @@ public final class BetRoomCodec {
     }
 
     static JournalRecord result(UUID recordId, Result result) {
-        return new JournalRecord(recordId, ROUND_RESULT, write(out -> {
+        return new JournalRecord(recordId, ROUND_RESULT, write(WINDOW_AND_RULES, out -> {
             out.writeLong(result.round());
             out.writeInt(result.value());
             out.writeLong(result.reopenAt());
+            out.writeInt(result.rulesVersion());
         }));
     }
 
     static Result readResult(byte[] payload) {
+        if (hasWindow(payload)) {
+            return read(payload, WINDOW_AND_RULES, in -> new Result(in.readLong(), in.readInt(), in.readLong(),
+                    in.readInt()));
+        }
         return read(payload, in -> new Result(in.readLong(), in.readInt(), in.readLong()));
     }
 
     static JournalRecord spin(UUID recordId, SpinIntent spin) {
+        if (spin.rulesVersion() != 1) {
+            return new JournalRecord(recordId, SPIN_INTENT, write(VERSIONED_SPIN, out -> writeVersionedSpin(out, spin)));
+        }
         boolean legacy = legacyFormat(spin);
         return new JournalRecord(recordId, SPIN_INTENT,
                 write(legacy ? VERSION : VARIABLE_SPIN, out -> writeSpin(out, spin, legacy)));
@@ -208,7 +237,21 @@ public final class BetRoomCodec {
         return new SpinIntent(transfer, action, user, currency, amount, draw);
     }
 
+    static void writeVersionedSpin(DataOutputStream out, SpinIntent spin) throws IOException {
+        out.writeInt(spin.rulesVersion());
+        writeSpin(out, spin, false);
+    }
+
+    static SpinIntent readVersionedSpin(DataInputStream in) throws IOException {
+        int version = in.readInt();
+        var i = readSpin(in, false);
+        return new SpinIntent(i.transferId(), i.actionId(), i.userId(), i.currency(), i.amount(), i.draw(), version);
+    }
+
     static SpinIntent readSpin(byte[] payload) {
+        if (payload.length > 0 && payload[0] == VERSIONED_SPIN) {
+            return read(payload, VERSIONED_SPIN, BetRoomCodec::readVersionedSpin);
+        }
         boolean legacy = payload.length > 0 && payload[0] == VERSION;
         return read(payload, legacy ? VERSION : VARIABLE_SPIN, in -> readSpin(in, legacy));
     }

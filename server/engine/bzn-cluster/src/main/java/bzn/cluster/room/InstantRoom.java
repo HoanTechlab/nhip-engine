@@ -115,7 +115,7 @@ final class InstantRoom {
             io.reply(replyTo, new SpinReply(SpinStatus.UNAVAILABLE, null, 0));
             return null;
         }
-        var spin = new SpinIntent(ids.next(), cmd.actionId(), cmd.userId(), cmd.currency(), cmd.amount(), draw);
+        var spin = new SpinIntent(ids.next(), cmd.actionId(), cmd.userId(), cmd.currency(), cmd.amount(), draw, rules.version());
         var record = BetRoomCodec.spin(ids.next(), spin);
         queuedActions.put(cmd.actionId(), cmd);
         waitForSpin(cmd, replyTo);

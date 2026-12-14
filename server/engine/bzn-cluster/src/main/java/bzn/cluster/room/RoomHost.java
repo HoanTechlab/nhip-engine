@@ -140,7 +140,7 @@ public final class RoomHost {
     private final RoundRoom roundRoom;
     private final InstantRoom instantRoom;
     private final StateRoom stateRoom;
-    private boolean tickScheduled;
+    private long tickGeneration;
     private Phase phase = Phase.NEW;
     private long epoch;
     private long lastSeq;
@@ -363,6 +363,9 @@ public final class RoomHost {
         if (lastSeq != r.head().lastSeq()) {
             throw new IllegalStateException("Nhật ký không đủ để phục hồi phòng " + roomId);
         }
+        if (roundRoom != null) {
+            roundRoom.synchronize(ledger, r.observedAt());
+        }
         phase = recoveryPending() ? Phase.RECONCILING : Phase.SERVING;
         if (inFlight != null) {
             JournalRecord rec = inFlight;
@@ -372,6 +375,9 @@ public final class RoomHost {
             } else {
                 queue.addFirst(rec);
             }
+        }
+        if (roundRoom != null && roundRoom.expired(ledger)) {
+            advanceRound(null);
         }
         resolvePending();
         answerResolvedWaiters();
@@ -506,13 +512,19 @@ public final class RoomHost {
      * cô lập phòng (E1), không để nhịp ván dừng âm thầm trong khi phòng vẫn báo đang phục vụ.
      */
     private void scheduleRound() {
-        if (roundRoom == null || !roundRoom.automatic() || tickScheduled || !active()) {
+        if (roundRoom == null || !roundRoom.automatic() || !active()) {
             return;
         }
-        tickScheduled = true;
-        io.later(100, () -> {
-            tickScheduled = false;
-            if (!active()) {
+        long generation = ++tickGeneration;
+        var deadline = roundRoom.deadline(roomId, ledger);
+        io.later(roundRoom.waitMillis(deadline), () -> {
+            if (!active() || tickGeneration != generation) {
+                return;
+            }
+            tickGeneration++;
+            var current = roundRoom.deadline(roomId, ledger);
+            if (deadline != null && current != null && !deadline.equals(current)) {
+                scheduleRound();
                 return;
             }
             try {
@@ -655,6 +667,10 @@ public final class RoomHost {
         if (b == null || b.status() != Status.INTENT || outcomeQueued.contains(transferId) || roundRoom.closing()) {
             // Đã có kết quả, hoặc đã/sắp bị quyết định loại: BETS_LOCKED đang chờ ghi sẽ loại mọi vé chưa có
             // BET_HELD, và cancel sẽ lo phần ví. Ghi BET_HELD sau BETS_LOCKED là vi phạm luật phòng.
+            return;
+        }
+        if (roundRoom.expired(ledger)) {
+            advanceRound(null);
             return;
         }
         switch (outcome) {
@@ -992,6 +1008,12 @@ public final class RoomHost {
 
     private void issueHold(UUID transferId) {
         Bet b = ledger.byTransfer(transferId).orElseThrow();
+        if (roundRoom.expired(ledger)) {
+            if (!roundRoom.closing()) {
+                advanceRound(null);
+            }
+            return;
+        }
         if (b.status() != Status.INTENT || !walletInFlight.add(transferId)) {
             return;
         }
