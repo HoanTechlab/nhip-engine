@@ -22,7 +22,7 @@ class BaseDistributionTest {
     }
 
     @Test
-    void separateJarCompiledWithOnlyPublicApiCanOwnASecondRoom(@TempDir Path scratch) throws Exception {
+    void separateJarsCompiledWithOnlyPublicApiCanOwnStateAndTableRooms(@TempDir Path scratch) throws Exception {
         verifyDistribution(scratch, true);
     }
 
@@ -66,12 +66,20 @@ class BaseDistributionTest {
                         lib.resolve("bzn-archetypes.jar").toString(), scratch.toString())
                         .redirectErrorStream(true).redirectOutput(output.toFile());
                 assertThat(runMigration(build)).as(Files.readString(output)).isZero();
-                process.command().set(2, lib.resolve("*") + java.io.File.pathSeparator + scratch.resolve("signals.jar"));
-                env.put("BZN_ROOM_BINDINGS", "11:manual:1,12:signals:0");
+                process.command().set(2, lib.resolve("*") + java.io.File.pathSeparator + scratch.resolve("signals.jar")
+                        + java.io.File.pathSeparator + scratch.resolve("high-choice.jar"));
+                env.put("BZN_ROOM_BINDINGS", "11:manual:1,12:signals:0,13:high-choice:0");
             } else {
                 env.put("BZN_ROOM_BINDINGS", "11:manual:1");
             }
             assertThat(runMigration(process)).as(Files.readString(output)).isZero();
+            if (sample) {
+                try (var c = db.getConnection(); var sql = c.createStatement()) {
+                    sql.execute("INSERT INTO room_seating VALUES(13,2,15000)");
+                    sql.execute("INSERT INTO duel_table(room_id,currency,buy_in,stake,fee,move_ms) "
+                            + "VALUES(13,1,20,10,1,4000)");
+                }
+            }
             env.put("BZN_ROOM_NATS_URLS", BznContainers.natsUrl(bus));
             env.put("BZN_ROOM_NODE", "base-node");
             env.put("BZN_ROOM_CELL", "c1");
@@ -86,13 +94,17 @@ class BaseDistributionTest {
                 try {
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
                     while (child.isAlive() && (journal.head(11).orElseThrow().ownerNode() == null
-                            || sample && journal.head(12).orElseThrow().ownerNode() == null)
+                            || sample && (journal.head(12).orElseThrow().ownerNode() == null
+                            || journal.head(13).orElseThrow().ownerNode() == null))
                             && System.nanoTime() < deadline) {
                         Thread.sleep(50);
                     }
                     assertThat(journal.head(11).orElseThrow().ownerNode()).as(Files.readString(output))
                             .startsWith("base-node-");
                     if (sample) {
+                        checkExternalHand(db, output);
+                        assertThat(journal.head(13).orElseThrow().ownerNode()).as(Files.readString(output))
+                                .isEqualTo(journal.head(11).orElseThrow().ownerNode());
                         assertThat(journal.head(12).orElseThrow().ownerNode()).as(Files.readString(output))
                                 .isEqualTo(journal.head(11).orElseThrow().ownerNode());
                     }
@@ -106,6 +118,44 @@ class BaseDistributionTest {
             } finally {
                 nats.close();
             }
+        }
+    }
+
+    /** Tạo hai ghế thử đã sẵn sàng. Không khởi động ví, chỉ kiểm quyết định bền trước khi gọi ví. */
+    private static void checkExternalHand(PGSimpleDataSource db, Path output) throws Exception {
+        try (var c = db.getConnection(); var sql = c.createStatement()) {
+            c.setAutoCommit(false);
+            sql.execute("""
+                    INSERT INTO lobby_seat(reservation_id,room_id,position,user_id,expires_ms,confirmed)
+                    VALUES(uuidv7(),13,0,21,1,true),(uuidv7(),13,1,22,1,true)
+                    """);
+            sql.execute("""
+                    INSERT INTO duel_entry(reservation_id,room_id,player,position,currency,buy_in,stake,fee,phase,ready_until)
+                    SELECT reservation_id,13,user_id,position,1,20,10,1,'READY',
+                           floor(extract(epoch FROM clock_timestamp())*1000)::bigint+60000
+                      FROM lobby_seat WHERE room_id=13
+                    """);
+            sql.execute("SELECT bzn_duel_tick(13)");
+            assertThat(sql.executeUpdate("UPDATE duel_hand SET choice_a=1,choice_b=3 WHERE room_id=13")).isOne();
+            c.commit();
+            c.setAutoCommit(true);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            do {
+                try (var row = sql.executeQuery("""
+                        SELECT change_a,change_b,fee,settled FROM duel_hand
+                         WHERE room_id=13 AND hand_no=1 AND change_a IS NOT NULL
+                        """)) {
+                    if (row.next()) {
+                        assertThat(row.getLong(1)).isEqualTo(-10);
+                        assertThat(row.getLong(2)).isEqualTo(9);
+                        assertThat(row.getLong(3)).isOne();
+                        assertThat(row.getBoolean(4)).isFalse();
+                        return;
+                    }
+                }
+                Thread.sleep(50);
+            } while (System.nanoTime() < deadline);
+            throw new AssertionError("Chưa có quyết định từ gói luật ngoài. " + Files.readString(output));
         }
     }
 

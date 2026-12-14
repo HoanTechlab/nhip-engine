@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import bzn.cluster.room.GameModule;
 import bzn.cluster.room.StateRules;
+import bzn.cluster.room.TableRules;
 import bzn.fixture.Versioned;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
@@ -32,6 +33,58 @@ class RoomCatalogTest {
         var module = ServiceLoader.load(GameModule.class).findFirst().orElseThrow();
         assertThatThrownBy(() -> new RoomCatalog(Map.of(BINDINGS, "30:manual:7"), List.of(module, module)))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void onlyVerifiedTableModulesMayDecideHands() throws Exception {
+        var catalog = RoomCatalog.load(Map.of(BINDINGS, "77:test-duel:0,78:test-counter:0"));
+        assertThatThrownBy(catalog::tables).isInstanceOf(IllegalStateException.class);
+        assertThat(catalog.usesWallet()).isTrue();
+        try (var postgres = BznContainers.postgres()) {
+            postgres.start();
+            var db = new PGSimpleDataSource();
+            db.setUrl(postgres.getJdbcUrl());
+            db.setUser(postgres.getUsername());
+            db.setPassword(postgres.getPassword());
+            JournalSchema.migrate(db);
+            catalog.register(db);
+            var table = catalog.tables().get(77L);
+            assertThat(catalog.tables()).containsOnlyKeys(77L);
+            assertThat(table.pin()).isEqualTo(catalog.pins().get(77L));
+            assertThat(table.rules().winner(1, 3)).isEqualTo(TableRules.Winner.FIRST);
+            assertThat(table.rules().winner(1, 2)).isEqualTo(TableRules.Winner.SECOND);
+            assertThat(table.rules().winner(2, 2)).isEqualTo(TableRules.Winner.DRAW);
+            TableRules other = (first, second) -> TableRules.Winner.SECOND;
+            assertThat(DuelTable.decideWinner(other, 1, 3)).isEqualTo(TableRules.Winner.SECOND);
+            assertThat(DuelTable.decideWinner(other, 1, 0)).isEqualTo(TableRules.Winner.DRAW);
+            assertThatThrownBy(() -> table.rules().apply(new byte[1], 1, 1, new byte[0]))
+                    .isInstanceOf(IllegalArgumentException.class);
+            try (var c = db.getConnection(); var sql = c.createStatement()) {
+                sql.execute("INSERT INTO room_seating VALUES(77,2,15000),(78,2,15000)");
+                sql.execute("INSERT INTO duel_table(room_id,currency,buy_in,stake,fee,move_ms) "
+                        + "VALUES(77,1,20,10,1,4000)");
+                catalog.verify(db);
+                DuelTable.verifyBinding(c, 77, table);
+                assertThatThrownBy(() -> DuelTable.verifyBinding(c, 78, table))
+                        .isInstanceOf(IllegalStateException.class);
+                var old = new DuelTable.Binding(table.module(), java.util.UUID.randomUUID(), table.rules());
+                assertThatThrownBy(() -> DuelTable.verifyBinding(c, 77, old))
+                        .isInstanceOf(IllegalStateException.class);
+                sql.execute("INSERT INTO duel_table(room_id,currency,buy_in,stake,fee,move_ms) "
+                        + "VALUES(78,1,20,10,1,4000)");
+                assertThatThrownBy(() -> catalog.verify(db)).isInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(catalog::tables).isInstanceOf(IllegalStateException.class);
+                sql.execute("INSERT INTO lobby_seat VALUES(uuidv7(),77,0,44,100,true,NULL)");
+                sql.execute("INSERT INTO duel_entry(reservation_id,room_id,player,position,currency,buy_in,stake,fee,phase) "
+                        + "SELECT reservation_id,77,44,0,1,20,10,1,'FUNDING' FROM lobby_seat WHERE room_id=77");
+                assertThatThrownBy(() -> PackageUpgrade.checkTable(c, 77, table.rules()))
+                        .isInstanceOf(IllegalStateException.class);
+                sql.execute("UPDATE duel_entry SET phase='DECLINED' WHERE room_id=77");
+                PackageUpgrade.checkTable(c, 77, table.rules());
+                assertThatThrownBy(() -> PackageUpgrade.checkTable(c, 77, null))
+                        .isInstanceOf(IllegalStateException.class);
+            }
+        }
     }
 
     @Test

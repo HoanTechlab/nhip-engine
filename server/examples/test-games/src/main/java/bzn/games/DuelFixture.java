@@ -1,32 +1,23 @@
 package bzn.games;
 
 import bzn.cluster.room.GameModule;
-import bzn.cluster.room.StateRules;
+import bzn.cluster.room.TableRules;
 
-/** Phòng thử chỉ dùng luồng bàn. Không đưa lựa chọn riêng vào trạng thái phát chung. */
-public final class DuelFixture implements GameModule, StateRules {
+/** Một lựa chọn thắng một, thua một. Thứ tự là đá, giấy, kéo. */
+public final class DuelFixture implements GameModule, TableRules {
     @Override
     public String id() {
         return "test-duel";
     }
 
     @Override
-    public StateRules create(Context context) {
+    public TableRules create(Context context) {
         return new DuelFixture();
     }
 
     @Override
-    public byte[] initialState() {
-        return new byte[] {0};
-    }
-
-    @Override
-    public Transition apply(byte[] state, long userId, int command, byte[] payload) {
-        throw new IllegalArgumentException("Dùng lệnh bàn");
-    }
-
-    @Override
-    public byte[] view(byte[] state) {
-        return new byte[] {0};
+    public Winner winner(int firstChoice, int secondChoice) {
+        if (firstChoice == secondChoice) return Winner.DRAW;
+        return Math.floorMod(firstChoice - secondChoice, 3) == 1 ? Winner.FIRST : Winner.SECOND;
     }
 }
