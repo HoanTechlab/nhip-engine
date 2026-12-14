@@ -1,5 +1,7 @@
 package bzn.gateway.dev;
 
+import bzn.cell.DuelTable;
+import bzn.cell.EscrowRoutes;
 import bzn.cell.JackpotPublisher;
 import bzn.cell.LobbyRoutes;
 import bzn.cell.RoundRoomRoutes;
@@ -22,6 +24,7 @@ import bzn.cluster.room.RoomHost;
 import bzn.core.id.Uuid7;
 import bzn.core.time.Clock;
 import bzn.games.CounterFixture;
+import bzn.games.DuelFixture;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
 import bzn.runtime.RuntimeNode;
@@ -74,13 +77,19 @@ final class RoundFixture implements AutoCloseable {
     private RoundRoomRoutes instantRoutes;
     private LobbyRoutes lobbyRoutes;
     private JackpotPublisher jackpots;
+    private RoundRoomRoutes tableRoutes;
+    private DuelTable duel;
+    private WalletCommandClient walletClient;
+    private PGSimpleDataSource journalDs;
+    private EscrowRoutes escrow;
+    private AutoCloseable transfers;
     private WalletBalanceRoutes balanceRoutes;
     private WalletCommandRoutes walletCommands;
     private WalletOwnerRoutes walletDirectory;
 
     void start(Connection nats) throws Exception {
         pg.start();
-        PGSimpleDataSource journalDs = dataSource(pg.getDatabaseName());
+        journalDs = dataSource(pg.getDatabaseName());
         try (var c = journalDs.getConnection(); var sql = c.createStatement()) {
             sql.execute("CREATE DATABASE round_wallet");
         }
@@ -89,20 +98,29 @@ final class RoundFixture implements AutoCloseable {
         journal.createRoom(room);
         journal.createRoom(room + 100);
         journal.createRoom(room + 200);
+        journal.createRoom(room + 300);
         try (var c = journalDs.getConnection(); var sql = c.prepareStatement("""
                 INSERT INTO room_module(room_id, module_id, rules_version, archetype, game_id, betting_ms)
                 VALUES (?, 'manual', 1, 'manual', 1, 0), (?, 'test-counter', 1, 'state', 0, 0),
-                       (?, 'test-instant', 1, 'instant', 1, 0)
+                       (?, 'test-instant', 1, 'instant', 1, 0), (?, 'test-duel', 1, 'state', 0, 0)
                 """)) {
             sql.setLong(1, room);
             sql.setLong(2, room + 100);
             sql.setLong(3, room + 200);
+            sql.setLong(4, room + 300);
             sql.executeUpdate();
         }
         try (var c = journalDs.getConnection(); var seats = c.prepareStatement(
                 "INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(?,2,15000)")) {
             seats.setLong(1, room + 100);
             seats.executeUpdate();
+            seats.setLong(1, room + 300);
+            seats.executeUpdate();
+            try (var cfg = c.prepareStatement(
+                    "INSERT INTO duel_table(room_id,currency,buy_in,stake,fee,move_ms) VALUES(?,1,20,10,1,4000)")) {
+                cfg.setLong(1, room + 300);
+                cfg.executeUpdate();
+            }
         }
         lobbyRoutes = new LobbyRoutes(nats, journalDs, clock);
         walletDs = dataSource("round_wallet");
@@ -113,13 +131,13 @@ final class RoundFixture implements AutoCloseable {
                 .subjects("user.*.out").storageType(StorageType.File).maxAge(Duration.ofMinutes(10)).build());
         int partition = AccountIds.partition(PLAYER);
         var walletConfig = PgWalletService.Config.defaults(WALLET_NODE).withLanes(1)
-                .withPartitions(partition, AccountIds.partition(GAME));
+                .withPartitions(partition, AccountIds.partition(GAME), 22, 23, AccountIds.partition(room + 300));
         wallet = new PgWalletService(walletDs, walletConfig, clock,
                 WalletBalanceRoutes.publisher(nats.jetStream(), BALANCES));
         wallet.start();
         walletCommands = new WalletCommandRoutes(nats, "local", WALLET_NODE, wallet);
         walletDirectory = new WalletOwnerRoutes(nats, "local", walletDs);
-        var walletClient = new WalletCommandClient(nats, "local", Duration.ofSeconds(3));
+        walletClient = new WalletCommandClient(nats, "local", Duration.ofSeconds(3));
         var walletPort = new RoundWallet(walletClient, GAME,
                 bet -> Uuid7.timestampMillis(bet.transferId()) + Duration.ofDays(1).toMillis());
         a = node(A, pauseHoldResult(walletPort));
@@ -127,6 +145,11 @@ final class RoundFixture implements AutoCloseable {
         roomRoutes = new RoundRoomRoutes(nats, journal, room, Map.of(A, a, B, b));
         counterRoutes = new RoundRoomRoutes(nats, journal, room + 100, Map.of(A, a, B, b));
         instantRoutes = new RoundRoomRoutes(nats, journal, room + 200, Map.of(A, a, B, b));
+        tableRoutes = new RoundRoomRoutes(nats, journal, room + 300, Map.of(A, a, B, b));
+        escrow = new EscrowRoutes(nats, "local", WALLET_NODE, wallet);
+        var recovery = new bzn.wallet.pg.WalletTransfers(wallet).startRecovery();
+        transfers = recovery::close;
+        duel = new DuelTable(journalDs, walletClient);
         balanceRoutes = new WalletBalanceRoutes(nats, wallet);
         jackpots = new JackpotPublisher(nats, "local", walletDs);
         nats.flush(Duration.ofSeconds(5));
@@ -136,6 +159,35 @@ final class RoundFixture implements AutoCloseable {
 
     long roomId() {
         return room;
+    }
+
+    synchronized void pauseTable() {
+        duel.close();
+    }
+
+    synchronized void recoverTable() {
+        duel.close();
+        duel = new DuelTable(journalDs, walletClient);
+    }
+
+    String tableLedger() throws Exception {
+        try (var c = walletDs.getConnection(); var sql = c.prepareStatement("""
+                SELECT count(*),coalesce(sum(fee),0),
+                    (SELECT count(*) FROM wallet_transfer_audit WHERE clearing<>in_transit),
+                    (SELECT count(*) FROM wallet_transfer WHERE stage IN ('IN_TRANSIT','REQUESTED')),
+                    (SELECT count(*) FROM (SELECT tx_id FROM ledger_entry GROUP BY tx_id HAVING sum(amount)<>0) bad),
+                    (SELECT coalesce(sum(available),0) FROM account WHERE kind=8)
+                FROM wallet_table_round WHERE table_id=?
+                """)) {
+            sql.setLong(1, room + 300);
+            try (var result = sql.executeQuery()) {
+                result.next();
+                return """
+                        {"hands":%d,"fees":%d,"discrepancies":%d,"pending":%d,"imbalances":%d,"escrow":%d}
+                        """.formatted(result.getLong(1), result.getLong(2), result.getLong(3), result.getLong(4),
+                        result.getLong(5), result.getLong(6));
+            }
+        }
     }
 
     void pauseNextHold() {
@@ -201,7 +253,7 @@ final class RoundFixture implements AutoCloseable {
                 aggregate.setInt(1, AccountIds.EXTERNAL);
                 aggregate.execute();
                 player.setLong(1, PLAYER);
-                player.setLong(2, PLAYER);
+                player.setLong(2, PLAYER + 2);
                 player.setInt(3, currency);
                 player.setLong(4, currency == VIN ? 1_000 : 80);
                 player.setObject(5, AccountIds.external(GAME, currency));
@@ -235,7 +287,7 @@ final class RoundFixture implements AutoCloseable {
     private RuntimeNode node(String name, WalletPort port) {
         return new RuntimeNode(new NodeAgent.Config(name, 8_000, 150), "round-cell", journal,
                 id -> new RuntimeNode.RoomConfig(id == room ? null
-                        : id == room + 200 ? new InstantExample() : new CounterFixture(), port, host -> { }),
+                        : id == room + 200 ? new InstantExample() : id == room + 300 ? new DuelFixture() : new CounterFixture(), port, host -> { }),
                 RoundRoomRoutes::reply, (node, room, phase) -> { }, failures::add, () -> true);
     }
 
@@ -297,8 +349,11 @@ final class RoundFixture implements AutoCloseable {
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
         try (var db = pg; var service = wallet; var nodeA = a; var nodeB = b;
              var commands = walletCommands; var directory = walletDirectory;
-             var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes; var pots = jackpots) {
+             var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes; var pots = jackpots;
+             var tables = tableRoutes; var routes = escrow; var runner = transfers; var coordinator = duel) {
             // Các tài nguyên tự đóng ở cuối khối.
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
         }
     }
 }

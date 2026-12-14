@@ -62,6 +62,7 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | --- | --- | --- |
 | S2 | Giữ ghế có hạn, xác nhận, vào lại, quyền theo tài khoản | Đạt thử trên hai cổng và ba trình duyệt với ghế không tiền, xem [E10-09](../sprints/E10-09.md) |
 | W4 | Hai bàn tranh cùng tiền, quyết toán khớp phí và hoàn ra một lần | Đạt kiểm ví nội bộ, xem [E10-08](../sprints/E10-08.md) |
+| A4, C4 | Bàn có ký quỹ, hạn lựa chọn, người xem, dữ liệu riêng và quyết toán một lần | Đạt trên mẫu hai ghế, hai cổng và ba trình duyệt. Còn kiểm nhiều bàn và chuyển chủ xuyên cụm, xem [E10-10](../sprints/E10-10.md) |
 
 ### Engine nạp luật (đã xong)
 

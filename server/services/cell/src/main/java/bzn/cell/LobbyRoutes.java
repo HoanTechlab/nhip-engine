@@ -26,12 +26,16 @@ import javax.sql.DataSource;
 public final class LobbyRoutes implements AutoCloseable {
     private static final int PAGE = 50;
     private static final String LIST = """
-            SELECT m.room_id, m.module_id, m.game_id, m.archetype, m.rules_version, m.accepting, m.notice,
-                   m.jackpot_id, m.fee_code, m.completed_rounds, m.cancelled_rounds, s.capacity,
+            SELECT m.room_id, m.module_id, m.game_id,
+                   CASE WHEN d.room_id IS NULL THEN m.archetype ELSE 'table' END AS archetype,
+                   m.rules_version, m.accepting, m.notice,
+                   m.jackpot_id, m.fee_code, coalesce(d.finished,m.completed_rounds) AS completed_rounds,
+                   m.cancelled_rounds, s.capacity,
                    l.expires_at > statement_timestamp() AS live, f.room_id IS NOT NULL AS fault,
                    (SELECT bzn_dr_admission_state()) AS admission
               FROM game_room_catalog m JOIN room_head h USING(room_id)
               LEFT JOIN room_seating s USING(room_id)
+              LEFT JOIN duel_table d USING(room_id)
               LEFT JOIN node_lease l ON l.node_id=h.owner_node
               LEFT JOIN room_faulted f ON f.room_id=m.room_id
              WHERE m.room_id > ? ORDER BY m.room_id LIMIT ?
@@ -90,6 +94,7 @@ public final class LobbyRoutes implements AutoCloseable {
             }
             response = switch (frame.getOp()) {
                 case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE -> list(frame);
+                case SystemOp.SYSTEM_OP_TABLE_VALUE -> DuelTable.handle(db, message, frame, user);
                 case SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE -> RoomSeats.handle(db, message, frame, user);
                 case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE -> chat(message, frame, user);
                 default -> error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);

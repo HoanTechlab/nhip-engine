@@ -49,6 +49,7 @@ enum SystemOp {
   SYSTEM_OP_ROOM_CHAT = 31;
   SYSTEM_OP_CHAT_EVENT = 32;
   SYSTEM_OP_ROOM_SEATS = 33;
+  SYSTEM_OP_TABLE = 34;
 }
 
 // Khối 1: ví.

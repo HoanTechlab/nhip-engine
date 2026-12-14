@@ -137,6 +137,7 @@ public final class WalletMain {
                  var directory = new WalletOwnerRoutes(nats, region, pool, managed);
                  var players = new PlayerWalletRoutes(nats, region, wallet);
                  var balances = new WalletBalanceRoutes(nats, wallet);
+                 var tables = new EscrowRoutes(nats, region, nodeId, wallet);
                  var transfers = new WalletTransfers(wallet).startRecovery();
                  var jackpots = new JackpotPublisher(nats, region, pool)) {
                 nats.flush(NATS_TIMEOUT);

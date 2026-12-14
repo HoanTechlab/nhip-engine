@@ -3,12 +3,13 @@
 Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm thư viện client. Luật của từng game
 được nạp bằng module. Bầu cua và MiniPoker chỉ dùng trong bộ kiểm thử.
 
-## Thử sảnh, hai phòng và ví
+## Thử sảnh, bốn phòng và ví
 
 Sau khi cài các công cụ xây dựng và Docker, chạy `pnpm install --frozen-lockfile` và
-`pnpm --filter @bzn/web-check demo:lobby`. Mở địa chỉ cục bộ do lệnh in ra. Hai thẻ trình duyệt
-dùng cùng người chơi thử. Xem [hướng dẫn vận hành sảnh](docs/LOBBY.md) về số dư đang giữ,
+`pnpm --filter @bzn/web-check demo:lobby`. Mở hai địa chỉ cục bộ do lệnh in ra để thử
+hai người đấu với nhau. Mở cùng địa chỉ trên hai thẻ để thử đồng bộ một tài khoản. Xem [hướng dẫn vận hành sảnh](docs/LOBBY.md) về số dư đang giữ,
 cách thử lại khi nghẽn và quy trình bảo trì. Dùng Ctrl+C để dừng, dữ liệu thử sẽ được dọn.
+[Biên bản bàn hai người](docs/agile/sprints/E10-10.md) ghi cách kiểm tra ký quỹ, tiền hoàn và phí.
 
 ## Dùng engine
 
@@ -18,7 +19,8 @@ cách thử lại khi nghẽn và quy trình bảo trì. Dùng Ctrl+C để dừ
 
 Lệnh này tạo thư viện Java cho tác giả module và bản cài dịch vụ phòng độc lập với game mẫu.
 Xem [hướng dẫn viết module](docs/ENGINE-MODULES.md) để chọn phòng lệnh tùy chỉnh, ván chung
-hoặc lượt tức thời. [Biên bản kiểm thử](docs/agile/sprints/ENGINE-MODULES.md) có các bước kiểm tra
+hoặc lượt tức thời. [Bộ công cụ phát triển](docs/ENGINE-SDK.md) hướng dẫn cài ở thư mục trống
+và dùng thêm ghế cùng bàn hai người. [Biên bản kiểm thử](docs/agile/sprints/ENGINE-MODULES.md) có các bước kiểm tra
 bản cài độc lập và chuyển chủ giữa hai cụm.
 
 Thiết kế dựa trên kế hoạch bản 2.1 (`docs/project/GAME_ENGINE_PLAN_V2_2026-11-29.md` trong repo
@@ -44,7 +46,7 @@ Theo dõi tiến độ ở [backlog](docs/agile/tasks/backlog.md),
 | `server/examples/test-games` | Bộ luật mẫu và bộ đếm dùng cho kiểm thử, đóng gói thành JAR riêng |
 | `server/architecture-tests` | Quy tắc ArchUnit |
 | `client/packages/protocol` | `@bzn/protocol`: mã TypeScript sinh bằng protobuf-es |
-| `client/packages/net` | Kết nối, đồng bộ phiên, `Lobby`, `StateRoom`, `RoundRoom`, `InstantRoom` |
+| `client/packages/net` | Kết nối, đồng bộ phiên, `Lobby`, `StateRoom`, `RoundKit`, `InstantKit`, `SeatClient`, `TableKit` |
 | `client/packages/app-shell` | Chung phiên, sảnh, vòng đời phòng và đối chiếu số dư |
 | `client/packages/ui-kit` | Định dạng tiền và trạng thái phòng tiếng Việt, tiếng Anh |
 | `client/packages/web-check` | Sảnh web dùng dữ liệu thử và kiểm thử trình duyệt |

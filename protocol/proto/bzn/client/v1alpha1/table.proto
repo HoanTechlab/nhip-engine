@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package bzn.client.v1alpha1;
+
+import "bzn/common/v1alpha1/common.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "TableProto";
+option java_package = "bzn.protocol.client.v1alpha1";
+
+enum TableAction {
+  TABLE_ACTION_UNSPECIFIED = 0;
+  TABLE_ACTION_VIEW = 1;
+  TABLE_ACTION_BUY_IN = 2;
+  TABLE_ACTION_PICK = 3;
+  TABLE_ACTION_LEAVE = 4;
+}
+
+message TableRequest {
+  TableAction action = 1;
+  string action_id = 2;
+  string reservation_id = 3;
+  uint64 hand = 4;
+  uint32 choice = 5;
+  bzn.common.v1alpha1.Currency currency = 6;
+  int64 buy_in = 7;
+  int64 stake = 8;
+  int64 fee = 9;
+}
+
+enum TablePhase {
+  TABLE_PHASE_UNSPECIFIED = 0;
+  TABLE_PHASE_SPECTATOR = 1;
+  TABLE_PHASE_FUNDING = 2;
+  TABLE_PHASE_READY = 3;
+  TABLE_PHASE_PLAYING = 4;
+  TABLE_PHASE_RETURNING = 5;
+  TABLE_PHASE_CLOSED = 6;
+  TABLE_PHASE_DECLINED = 7;
+}
+
+message TableView {
+  bzn.common.v1alpha1.Currency currency = 1;
+  int64 buy_in = 2;
+  int64 stake = 3;
+  int64 fee = 4;
+  uint64 hand = 5;
+  uint64 expires_at_ms = 6;
+  TablePhase phase = 7;
+  string reservation_id = 8;
+  uint32 my_choice = 9;
+  int64 returned = 10;
+  bool leaving = 11;
+}

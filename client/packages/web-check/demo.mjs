@@ -7,19 +7,24 @@ await build.default();
 const { module: support } = await runnerImport("./browser/support.ts");
 execFileSync("ss", ["-ltnH"], { stdio: "inherit" });
 const harness = await support.Harness.start("round");
-let web;
+const sites = [];
 try {
-  web = await support.serveDist(harness);
-  const url = `${web.origin}/lobby.html`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Không mở được sảnh mẫu");
-  execFileSync("ss", ["-ltnpH", "sport", "=", `:${new URL(url).port}`], { stdio: "inherit" });
-  console.log(`Sảnh thử với người chơi 21 tại ${url}   •   Dừng bằng Ctrl+C`);
+  for (const player of [21, 22]) {
+    execFileSync("ss", ["-ltnH"], { stdio: "pipe" });
+    const web = await support.serveDist(harness, player);
+    sites.push(web);
+    const url = `${web.origin}/lobby.html`;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Không mở được sảnh mẫu");
+    execFileSync("ss", ["-ltnpH", "sport", "=", `:${new URL(url).port}`], { stdio: "inherit" });
+    console.log(`Sảnh thử với người chơi ${player} tại ${url}`);
+  }
+  console.log("Dùng mỗi địa chỉ cho một người. Dừng bằng Ctrl+C.");
   await new Promise((resolve) => {
     process.once("SIGINT", resolve);
     process.once("SIGTERM", resolve);
   });
 } finally {
-  web?.server.close();
+  for (const site of sites) site.server.close();
   await harness.stop();
 }
