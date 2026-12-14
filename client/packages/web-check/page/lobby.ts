@@ -45,8 +45,10 @@ function button(text: string, run: () => Promise<void>, css = "", disabled = () 
   return b;
 }
 
-async function session(): Promise<{ token: string; urls: string[] }> {
-  const r = await fetch("/demo-session", { method: "POST", cache: "no-store" });
+async function session(): Promise<{ token: string; urls: string[]; runId?: string }> {
+  const player = /^\/p\/(21|22)$/.exec(location.pathname)?.[1];
+  const endpoint = player ? `/demo-session/${player}` : "/demo-session";
+  const r = await fetch(endpoint, { method: "POST", cache: "no-store" });
   if (!r.ok) throw new Error("Cần chạy máy chủ thử");
   return r.json();
 }
@@ -68,7 +70,7 @@ async function start() {
       ],
     },
     {
-      environment: `local-lobby-${new URL(demo.urls[0] as string).port}`,
+      environment: `local-lobby-${demo.runId ?? new URL(demo.urls[0] as string).port}`,
       storage: localStorage,
       lifecycle: browserLifecycle(window, document, navigator),
       onHandlerError: problem,

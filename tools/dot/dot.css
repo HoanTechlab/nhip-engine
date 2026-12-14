@@ -1,0 +1,20 @@
+body .bar {height:44px}
+.bar .brand {display:none}
+.bar #time {margin:0 auto 0 0}
+body .heading {margin:16px 0 12px}
+body h1 {font-size:1.6rem}
+body .wallets {display:grid; grid-template-columns:1fr 1fr; gap:9px}
+body .wallets article {padding:13px 15px;border-radius:13px}
+body .wallets strong {font-size:1.6rem;margin:2px 0}
+body .room {padding:11px 14px;gap:10px;border-radius:13px;margin:7px 0}
+body .room button {padding:9px 12px}
+body #open {grid-template-columns:minmax(0,1fr);margin-top:12px}
+body .duel {padding:15px}
+body #status {padding:13px 0 18px}
+@media (max-width:450px) {
+  body .wallets article {padding:12px 9px}
+  body .wallets small {letter-spacing:0;font-size:.69rem}
+  body .room {padding:9px 11px}
+  body .room:before {display:none}
+  body .seating button {padding:10px 11px}
+}

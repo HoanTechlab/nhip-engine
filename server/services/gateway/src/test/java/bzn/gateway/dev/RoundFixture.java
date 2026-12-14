@@ -29,7 +29,6 @@ import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
 import bzn.runtime.RuntimeNode;
 import bzn.runtime.WalletPort;
-import bzn.testkit.containers.BznContainers;
 import bzn.wallet.WalletSchema;
 import bzn.wallet.api.AccountIds;
 import bzn.wallet.api.TxState;
@@ -46,7 +45,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.LongStream;
 import org.postgresql.ds.PGSimpleDataSource;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Dữ liệu và điều khiển dành cho thử nghiệm cục bộ với ví, journal và runtime phòng thật. */
 final class RoundFixture implements AutoCloseable {
@@ -60,8 +58,6 @@ final class RoundFixture implements AutoCloseable {
     private static final int VIN = 1;
     private static final int XU = 2;
 
-    private final PostgreSQLContainer pg = BznContainers.postgres()
-            .withCommand("postgres", "-c", "fsync=on", "-c", "synchronous_commit=on");
     private final long room = LongStream.rangeClosed(1, 64)
             .filter(id -> B.equals(Rendezvous.winner(id, List.of(A, B)))).findFirst().orElseThrow();
     private final ConcurrentLinkedQueue<Throwable> failures = new ConcurrentLinkedQueue<>();
@@ -87,9 +83,8 @@ final class RoundFixture implements AutoCloseable {
     private WalletCommandRoutes walletCommands;
     private WalletOwnerRoutes walletDirectory;
 
-    void start(Connection nats) throws Exception {
-        pg.start();
-        journalDs = dataSource(pg.getDatabaseName());
+    void start(Connection nats, String jdbcUrl, String user, String password) throws Exception {
+        journalDs = dataSource(jdbcUrl, user, password);
         try (var c = journalDs.getConnection(); var sql = c.createStatement()) {
             sql.execute("CREATE DATABASE round_wallet");
         }
@@ -123,7 +118,8 @@ final class RoundFixture implements AutoCloseable {
             }
         }
         lobbyRoutes = new LobbyRoutes(nats, journalDs, clock);
-        walletDs = dataSource("round_wallet");
+        walletDs = dataSource(jdbcUrl, user, password);
+        walletDs.setDatabaseName("round_wallet");
         WalletSchema.migrate(walletDs);
         seedWallet();
 
@@ -264,12 +260,11 @@ final class RoundFixture implements AutoCloseable {
         }
     }
 
-    private PGSimpleDataSource dataSource(String database) {
+    private static PGSimpleDataSource dataSource(String jdbcUrl, String user, String password) {
         var ds = new PGSimpleDataSource();
-        ds.setURL(pg.getJdbcUrl());
-        ds.setDatabaseName(database);
-        ds.setUser(pg.getUsername());
-        ds.setPassword(pg.getPassword());
+        ds.setURL(jdbcUrl);
+        ds.setUser(user);
+        ds.setPassword(password);
         ds.setConnectTimeout(3);
         ds.setSocketTimeout(3);
         return ds;
@@ -349,7 +344,7 @@ final class RoundFixture implements AutoCloseable {
     public void close() {
         releaseHold();
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
-        try (var db = pg; var service = wallet; var nodeA = a; var nodeB = b;
+        try (var service = wallet; var nodeA = a; var nodeB = b;
              var commands = walletCommands; var directory = walletDirectory;
              var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes; var pots = jackpots;
              var tables = tableRoutes; var routes = escrow; var runner = transfers; var coordinator = duel) {
