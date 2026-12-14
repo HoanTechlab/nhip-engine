@@ -47,6 +47,7 @@ public final class DevHarness {
     private Connection fixtureConn;
     private FakeRoom room;
     private MultiCurrencyWallet wallet;
+    private org.testcontainers.postgresql.PostgreSQLContainer pg;
     private RoundFixture round;
     private final TestKeys keys = new TestKeys("k-dev");
     private final Map<String, Gateway> gateways = new HashMap<>();
@@ -61,8 +62,11 @@ public final class DevHarness {
             String natsUrl = BznContainers.natsUrl(nats);
             fixtureConn = Nats.connect(natsUrl);
             if (withRound) {
+                pg = BznContainers.postgres()
+                        .withCommand("postgres", "-c", "fsync=on", "-c", "synchronous_commit=on");
+                pg.start();
                 round = new RoundFixture();
-                round.start(fixtureConn);
+                round.start(fixtureConn, pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
             } else {
                 room = new FakeRoom(fixtureConn);
                 wallet = new MultiCurrencyWallet(fixtureConn);
@@ -283,7 +287,7 @@ public final class DevHarness {
                 // đã dừng
             }
         }
-        try (var broker = nats; var conn = fixtureConn; var fixture = round) {
+        try (var broker = nats; var conn = fixtureConn; var database = pg; var fixture = round) {
             // Các tài nguyên tự đóng ở cuối khối.
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
