@@ -6,6 +6,7 @@ export {
   type ConnectionEvents,
   type ConnectionOptions,
   type ConnectionState,
+  MIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   type ResyncedEvent,
 } from "./connection.js";

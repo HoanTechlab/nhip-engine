@@ -9,8 +9,14 @@ import com.google.protobuf.MessageLite;
 /** Dựng và biến đổi khung {@link Envelope} gửi cho client. */
 public final class Frames {
 
-    /** Số hiệu phiên bản giao thức mà gateway hiểu (HelloRequest.protocol_version). */
-    public static final int PROTOCOL_VERSION = 1;
+    public static final int PROTOCOL_VERSION = 2;
+
+    /** Trường vắng trong V1 cũ. Luôn chọn bản chung cao nhất, 0 nếu không có. */
+    public static int negotiate(int min, int max) {
+        long low = min == 0 ? 1 : Integer.toUnsignedLong(min);
+        long high = max == 0 ? low : Integer.toUnsignedLong(max);
+        return low <= high && low <= PROTOCOL_VERSION ? (int) Math.min(high, PROTOCOL_VERSION) : 0;
+    }
 
     // Trường seq của Envelope là số 3, kiểu varint: tag = (3 << 3) | 0.
     private static final int SEQ_TAG = 0x18;

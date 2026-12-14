@@ -196,6 +196,11 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             return;
         }
         rateViolations = 0;
+        if (op <= 0 || env.hasError() || env.getSeq() != 0 || env.getFlags() != 0) {
+            send(Frames.error(op, env.getRid(), env.getRoom(), ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
+                    "invalid request header", 0));
+            return;
+        }
 
         // Chưa xác thực thì chỉ nhận HELLO, AUTH, RESUME, PING.
         if (session == null && op != SystemOp.SYSTEM_OP_HELLO_VALUE && op != SystemOp.SYSTEM_OP_AUTH_VALUE
@@ -247,7 +252,8 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "bad HELLO", 0));
             return;
         }
-        if (req.getProtocolVersion() != 0 && req.getProtocolVersion() != Frames.PROTOCOL_VERSION) {
+        int selected = Frames.negotiate(req.getProtocolVersion(), req.getMaxProtocolVersion());
+        if (selected == 0 || hello) {
             send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_VERSION_UNSUPPORTED,
                     "protocol version unsupported", 0));
             conn.closeWith(1008, "version unsupported");
@@ -257,7 +263,8 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         send(Frames.response(env.getOp(), env.getRid(), 0, HelloResponse.newBuilder()
                 .setServerTimeMs(clock.millis())
                 .setHeartbeatMs(cfg.heartbeatMs())
-                .setProtocolVersion(Frames.PROTOCOL_VERSION)
+                .setProtocolVersion(selected)
+                .setMaxFrameBytes(cfg.maxFrameBytes())
                 .build()));
     }
 

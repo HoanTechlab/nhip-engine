@@ -33,6 +33,8 @@ it("đếm theo tài khoản trên hai cổng, chơi ở hai phòng và chỉ ch
     a.start();
     b.start();
     await Promise.all([a.whenReady(), b.whenReady()]);
+    expect([a.protocolVersion, b.protocolVersion]).toEqual([2, 2]);
+    expect(a.maxFrameBytes).toBe(65536);
     await expect(lobby.chat(room, "chưa vào")).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
     await expect
       .poll(async () => (await lobby.list()).rooms.map((r) => r.availability), { timeout: 10_000 })

@@ -14,6 +14,8 @@ import bzn.protocol.client.v1alpha1.BalanceEvent;
 import bzn.protocol.client.v1alpha1.BalancesGetRequest;
 import bzn.protocol.client.v1alpha1.BalancesGetResponse;
 import bzn.protocol.client.v1alpha1.Envelope;
+import bzn.protocol.client.v1alpha1.HelloRequest;
+import bzn.protocol.client.v1alpha1.HelloResponse;
 import bzn.protocol.client.v1alpha1.ResumeResponse;
 import bzn.protocol.client.v1alpha1.RoomSnapshotRequest;
 import bzn.protocol.client.v1alpha1.RoomSnapshotResponse;
@@ -108,6 +110,25 @@ class GatewayIntegrationTest {
         Gateway g = Gateway.start(b.build(), Clock.system());
         gateways.add(g);
         return g;
+    }
+
+    @Test
+    void negotiateOldAndNewClientsBeforeAuthentication() throws Exception {
+        var g = gateway(b -> b.maxFrameBytes = 16384);
+        for (var range : new int[][] {{0, 0, 1}, {1, 0, 1}, {1, 2, 2}, {2, 0, 2}, {1, 7, 2},
+                {2, 1, 0}, {3, 4, 0}, {-1, 0, 0}}) {
+            var c = client(g);
+            var req = HelloRequest.newBuilder().setProtocolVersion(range[0]).setMaxProtocolVersion(range[1]).build();
+            var reply = c.call(SystemOp.SYSTEM_OP_HELLO_VALUE, 0, req.toByteString());
+            if (range[2] == 0) {
+                assertThat(reply.getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_VERSION_UNSUPPORTED);
+            } else {
+                assertThat(reply.hasError()).isFalse();
+                var selected = HelloResponse.parseFrom(reply.getBody());
+                assertThat(selected.getProtocolVersion()).isEqualTo(range[2]);
+                assertThat(selected.getMaxFrameBytes()).isEqualTo(16384);
+            }
+        }
     }
 
     private TestClient client(Gateway g) {

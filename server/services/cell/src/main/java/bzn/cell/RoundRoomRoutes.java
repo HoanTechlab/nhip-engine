@@ -29,6 +29,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import io.nats.client.Connection;
 import io.nats.client.Dispatcher;
 import io.nats.client.Message;
+import java.io.IOException;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
@@ -89,11 +90,13 @@ public final class RoundRoomRoutes implements AutoCloseable {
             }
             long user = RequestUser.parse(message);
             int op = request.getOp();
-            if ((op == RoundOp.ROUND_OP_BET_VALUE || op == InstantOp.INSTANT_OP_SPIN_VALUE
-                    || op == StateOp.STATE_OP_COMMAND_VALUE)
-                    && !Long.toUnsignedString(roomId).equals(message.getHeaders().getFirst(NatsHeaders.JOINED_ROOM))) {
-                error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
-                return;
+            if (op == RoundOp.ROUND_OP_BET_VALUE || op == InstantOp.INSTANT_OP_SPIN_VALUE
+                    || op == StateOp.STATE_OP_COMMAND_VALUE) {
+                if (!Long.toUnsignedString(roomId).equals(message.getHeaders().getFirst(NatsHeaders.JOINED_ROOM))) {
+                    error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                    return;
+                }
+                requireSingleActionId(request.getBody());
             }
             switch (op) {
                 case StateOp.STATE_OP_COMMAND_VALUE -> {
@@ -143,6 +146,30 @@ public final class RoundRoomRoutes implements AutoCloseable {
         var spin = SpinRequest.parseFrom(request.getBody());
         validateMoneyRequest(spin.getCurrency(), spin.getAmount());
         return new RoomHost.PlaySpin(actionId(spin.getActionId()), user, spin.getCurrencyValue(), spin.getAmount());
+    }
+
+    // Protobuf mặc định lấy giá trị cuối nếu trường đơn lặp. Cả ba lệnh dùng trường 1 cho action_id.
+    static void requireSingleActionId(ByteString body) {
+        var in = body.newCodedInput();
+        boolean seen = false;
+        try {
+            for (int tag; (tag = in.readTag()) != 0;) {
+                if ((tag >>> 3) == 1) {
+                    if (seen || tag != 10) {
+                        throw new IllegalArgumentException("ambiguous action ID");
+                    }
+                    seen = true;
+                }
+                if (!in.skipField(tag)) {
+                    throw new IllegalArgumentException("unexpected group end");
+                }
+            }
+        } catch (IOException e) {
+            throw new IllegalArgumentException("invalid action body", e);
+        }
+        if (!seen) {
+            throw new IllegalArgumentException("missing action ID");
+        }
     }
 
     private static UUID actionId(String text) {

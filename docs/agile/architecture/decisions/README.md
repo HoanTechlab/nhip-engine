@@ -34,3 +34,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0027 | Tách xử lý phòng và đối soát trước khi cho chơi | E4 | [0027-room-reconciliation.md](0027-room-reconciliation.md) |
 | 0028 | Hạn tuyệt đối và phiên bản kết quả | E5 | [0028-round-deadlines.md](0028-round-deadlines.md) |
 | 0029 | Ghim gói và nâng ở ranh giới phòng | E6 | [0029-module-binding.md](0029-module-binding.md) |
+| 0030 | Thương lượng giao thức và kiểm mã lệnh | P1 | [0030-handshake.md](0030-handshake.md) |
