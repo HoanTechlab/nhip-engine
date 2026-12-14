@@ -194,15 +194,33 @@ importers:
 
   client/packages/app-shell:
     dependencies:
+      '@bzn/game-sdk':
+        specifier: workspace:*
+        version: link:../game-sdk
       '@bzn/net':
         specifier: workspace:*
         version: link:../net
+      '@bzn/platform':
+        specifier: workspace:*
+        version: link:../platform
       '@bzn/protocol':
         specifier: workspace:*
         version: link:../protocol
       '@bzn/state':
         specifier: workspace:*
         version: link:../state
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
+
+  client/packages/game-sdk:
     devDependencies:
       '@types/node':
         specifier: 26.6.11
@@ -235,6 +253,18 @@ importers:
       vite:
         specifier: 8.4.0
         version: 8.4.0(@types/node@26.6.11)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
+
+  client/packages/platform:
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
@@ -300,6 +330,9 @@ importers:
       '@bzn/net':
         specifier: workspace:*
         version: link:../net
+      '@bzn/platform':
+        specifier: workspace:*
+        version: link:../platform
       '@bzn/protocol':
         specifier: workspace:*
         version: link:../protocol

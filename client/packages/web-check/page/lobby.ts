@@ -1,5 +1,6 @@
 import { AppShell, type OpenRoom } from "@bzn/app-shell";
 import { GatewayError, RoundRoom, StateRoom } from "@bzn/net";
+import { browserLifecycle } from "@bzn/platform";
 import { Currency, ErrorCode, RoomAvailability } from "@bzn/protocol";
 import { effect, signal } from "@bzn/state";
 import { type Locale, statusText, walletText } from "@bzn/ui-kit";
@@ -79,6 +80,8 @@ async function start() {
     {
       environment: `local-lobby-${new URL(demo.urls[0] as string).port}`,
       storage: localStorage,
+      lifecycle: browserLifecycle(window, document, navigator),
+      onHandlerError: problem,
       platform: "web",
       clientVersion: "demo-1",
       getToken: async () => {
@@ -247,9 +250,6 @@ async function start() {
   };
   updateClock();
   const clock = setInterval(updateClock, 1000);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void shell.onForeground().catch(problem);
-  });
   window.addEventListener(
     "pagehide",
     () => {

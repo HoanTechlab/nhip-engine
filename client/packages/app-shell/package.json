@@ -13,7 +13,9 @@
   "dependencies": {
     "@bzn/net": "workspace:*",
     "@bzn/state": "workspace:*",
-    "@bzn/protocol": "workspace:*"
+    "@bzn/protocol": "workspace:*",
+    "@bzn/platform": "workspace:*",
+    "@bzn/game-sdk": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

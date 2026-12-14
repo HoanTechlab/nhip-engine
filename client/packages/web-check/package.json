@@ -16,7 +16,8 @@
     "@bzn/net": "workspace:*",
     "@bzn/protocol": "workspace:*",
     "@bzn/state": "workspace:*",
-    "@bzn/ui-kit": "workspace:*"
+    "@bzn/ui-kit": "workspace:*",
+    "@bzn/platform": "workspace:*"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
