@@ -4,12 +4,12 @@ import {
   Connection,
   type ConnectionOptions,
   defaultTimers,
-  InstantRoom,
+  InstantKit,
   type KeyValueStorage,
   type ListedRoom,
   Lobby,
   type LobbySnapshot,
-  RoundRoom,
+  RoundKit,
   StateRoom,
   type Timers,
 } from "@bzn/net";
@@ -18,7 +18,7 @@ import { type JackpotBalance, RoomAvailability, type RoomChatEvent } from "@bzn/
 import { BalanceStore, bindConnection, type ReadSignal, SessionStore, signal } from "@bzn/state";
 
 type Options = Omit<ConnectionOptions, "urls" | "storage"> & { storage: KeyValueStorage; lifecycle?: Lifecycle };
-type Client = RoundRoom | StateRoom | InstantRoom;
+type Client = RoundKit | StateRoom | InstantKit;
 
 export interface OpenRoom extends RoomScope {
   readonly id: bigint;
@@ -32,11 +32,11 @@ function game(connection: Connection, room: ListedRoom): Client {
   switch (room.archetype) {
     case "manual":
     case "round":
-      return new RoundRoom(connection, id);
+      return new RoundKit(connection, id);
     case "state":
       return new StateRoom(connection, id);
     case "instant":
-      return new InstantRoom(connection, id);
+      return new InstantKit(connection, id);
     default:
       throw new Error("Kiểu phòng chưa được hỗ trợ");
   }

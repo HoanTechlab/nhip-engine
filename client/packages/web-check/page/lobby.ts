@@ -1,7 +1,7 @@
 import { AppShell, type OpenRoom } from "@bzn/app-shell";
-import { GatewayError, RoundRoom, StateRoom } from "@bzn/net";
+import { createActionId, GatewayError, RoundKit, StateRoom } from "@bzn/net";
 import { browserLifecycle } from "@bzn/platform";
-import { Currency, ErrorCode, RoomAvailability } from "@bzn/protocol";
+import { Currency, ErrorCode, RoomAvailability, type RoundView } from "@bzn/protocol";
 import { effect, signal } from "@bzn/state";
 import { type Locale, statusText, units, walletText } from "@bzn/ui-kit";
 
@@ -28,7 +28,7 @@ function problem(e: unknown) {
     message("Không đủ số dư khả dụng.", "Insufficient available balance.");
   } else message("Chưa hoàn tất. Kiểm tra kết nối và trạng thái phòng.", "Check your connection and room status.");
 }
-function button(text: string, run: () => Promise<void>, css = "") {
+function button(text: string, run: () => Promise<void>, css = "", disabled = () => false) {
   const b = node("button", text, css);
   b.type = "button";
   b.onclick = async () => {
@@ -38,7 +38,7 @@ function button(text: string, run: () => Promise<void>, css = "") {
     } catch (e) {
       problem(e);
     } finally {
-      b.disabled = false;
+      b.disabled = disabled();
     }
   };
   return b;
@@ -48,19 +48,6 @@ async function session(): Promise<{ token: string; urls: string[] }> {
   const r = await fetch("/demo-session", { method: "POST", cache: "no-store" });
   if (!r.ok) throw new Error("Cần chạy máy chủ thử");
   return r.json();
-}
-
-// Dùng giờ đã đồng bộ với máy chủ và nguồn ngẫu nhiên của trình duyệt.
-function actionId(ms: number): string {
-  const a = crypto.getRandomValues(new Uint8Array(16));
-  let time = Math.trunc(ms);
-  for (let k = 5; k >= 0; k--) {
-    a[k] = time % 256;
-    time = Math.floor(time / 256);
-  }
-  a[6] = ((a[6] ?? 0) & 15) | 112;
-  a[8] = ((a[8] ?? 0) & 63) | 128;
-  return [...a].map((b, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + b.toString(16).padStart(2, "0")).join("");
 }
 
 async function start() {
@@ -109,38 +96,60 @@ async function start() {
     top.append(title, leave);
     const action = node("div", "", "action");
     const outcome = node("p");
-    const submit = button("", async () => {
-      if (actions.has(id)) return;
-      actions.add(id);
-      leave.disabled = true;
-      try {
-        const key = actionId(shell.serverNow());
-        if (client instanceof RoundRoom) {
-          const current = await client.state();
-          if (!current.betsOpen) throw new Error("Ván đã đóng");
-          await client.bet(key, BigInt(current.round), 0, BigInt(10), Currency.VIN);
-          message("Đã giữ 10 VIN cho ván này.", "10 VIN held for this round.");
-        } else if (client instanceof StateRoom) {
-          const snap = await client.state();
-          await client.command(key, BigInt(snap.version), 1, Uint8Array.of(1));
-        } else {
-          const receipt = await client.spin(key, BigInt(10), Currency.VIN, Uint8Array.of(2));
-          outcome.textContent = `+${units(BigInt(receipt.payout), locale.get())} VIN`;
+    let displayed: RoundView | undefined;
+    function showRound(state: RoundView) {
+      if (
+        displayed &&
+        (BigInt(displayed.round) > BigInt(state.round) ||
+          (displayed.round === state.round && !displayed.betsOpen && state.betsOpen))
+      )
+        return;
+      displayed = state;
+      outcome.textContent = `#${state.round}`;
+      submit.disabled = !state.betsOpen || actions.has(id);
+    }
+    const submit = button(
+      "",
+      async () => {
+        if (actions.has(id)) return;
+        actions.add(id);
+        leave.disabled = true;
+        try {
+          if (client instanceof RoundKit) {
+            if (!displayed) throw new Error("Đang đọc ván");
+            await client.submit(displayed, { selection: 0, amount: BigInt(10), currency: Currency.VIN });
+            message("Đã giữ 10 VIN cho ván này.", "10 VIN held for this round.");
+          } else if (client instanceof StateRoom) {
+            const snap = await client.state();
+            await client.command(createActionId(shell.serverNow()), BigInt(snap.version), 1, Uint8Array.of(1));
+          } else {
+            const receipt = await client.submit({
+              amount: BigInt(10),
+              currency: Currency.VIN,
+              parameters: Uint8Array.of(2),
+            });
+            outcome.textContent = `+${units(BigInt(receipt.payout), locale.get())} VIN`;
+          }
+          await update();
+        } finally {
+          actions.delete(id);
+          leave.disabled = false;
         }
-        await update();
-      } finally {
-        actions.delete(id);
-        leave.disabled = false;
-      }
-    });
+      },
+      "",
+      () => client instanceof RoundKit && !displayed?.betsOpen,
+    );
     async function update() {
       if (client instanceof StateRoom) {
         const { state } = await client.state();
         outcome.textContent = String(new DataView(state.buffer, state.byteOffset, state.byteLength).getBigInt64(0));
-      } else if (client instanceof RoundRoom) {
-        const state = await client.state();
-        outcome.textContent = `#${state.round}`;
+      } else if (client instanceof RoundKit) {
+        showRound(await client.state());
       }
+    }
+    if (client instanceof RoundKit) {
+      submit.disabled = true;
+      handle.subscribe(() => client.watch(showRound));
     }
     action.append(outcome, submit);
     const messages = node("div", "", "messages");
@@ -168,7 +177,7 @@ async function start() {
     view.append(top, action, messages, form);
     el("open").append(view);
     const labels = effect(() => {
-      title.textContent = `${roomName(client instanceof StateRoom ? "state" : client instanceof RoundRoom ? "round" : "instant")} · ${id}`;
+      title.textContent = `${roomName(client instanceof StateRoom ? "state" : client instanceof RoundKit ? "round" : "instant")} · ${id}`;
       leave.textContent = tr("Rời phòng", "Leave");
       send.textContent = tr("Gửi", "Send");
       input.placeholder = tr("Nhắn trong phòng", "Room message");

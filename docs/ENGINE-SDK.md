@@ -45,3 +45,16 @@ java -cp 'cell/lib/*:local/signals.jar' bzn.cell.WalletMain room
 Bản cài phòng không kèm dịch vụ cấp phiên hoặc cổng WebSocket. Trong repo, dùng
 `./gradlew :server:services:cell:test --tests '*BaseDistributionTest'` để tự dựng máy thử trên
 loopback, kiểm cả bản cài trống và bản có module ngoài. Lệnh dọn môi trường sau khi kiểm.
+
+## Lượt tức thời và ván chung
+
+Sau khi xác minh cấu hình, tạo một `AppShell` cho mỗi tài khoản. Chờ `start()` và vào phòng
+bằng `enter(roomId)`. Dùng hàm `playOnce` hoặc `buyTicket` trong `example/client.mts` ở sự kiện
+người chơi xác nhận. Với ván chung, giữ nguyên ảnh đang hiển thị từ `state()` hoặc `watch()` khi
+gửi vé. Cổng dịch vụ kiểm tra lại thời hạn và mã ván. Đừng tự chuyển sang ván mới khi ván cũ đóng.
+
+Hai bộ điều khiển trong `@bzn/net` dùng đồng hồ máy chủ và `crypto.getRandomValues` để tạo mã
+thao tác. Khi `pendingActionId` có giá trị, hiển thị trạng thái chờ. Kết nối tự gửi lại cùng lệnh
+khi chưa biết kết quả. Không tự gọi lại `submit` để thay thế một lệnh chưa rõ kết quả. Khi mất
+mạng, ẩn hũ và đợi ảnh mới trên `shell.jackpots`. Chỉ hiển thị thưởng từ biên nhận máy chủ.
+Gọi `leave()` khi rời phòng và `close()` trên sảnh khi đổi tài khoản.
