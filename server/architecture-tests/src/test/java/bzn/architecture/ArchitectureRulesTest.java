@@ -126,7 +126,8 @@ class ArchitectureRulesTest {
                 .check(classes);
         noClasses().that().resideInAPackage("bzn.games..")
                 .should().dependOnClassesThat().resideInAnyPackage("bzn.cell..", "bzn.gateway..", "bzn.wallet..",
-                        "bzn.journal..", "bzn.runtime..", "io.nats..", "java.sql..")
+                        "bzn.journal..", "bzn.runtime..", "io.nats..", "java.sql..", "javax.sql..",
+                        "java.net..", "javax.net..", "io.netty..", "org.postgresql..")
                 .check(classes);
     }
 

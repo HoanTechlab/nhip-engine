@@ -20,7 +20,8 @@ final class RoomHarness implements RoomIo {
     final ArrayDeque<SpinIntent> spins = new ArrayDeque<>();
     final ArrayDeque<SettlementDecision> settlements = new ArrayDeque<>();
     final ArrayDeque<Runnable> timers = new ArrayDeque<>();
-    final Clock clock = () -> 1_800_000_000_000L;
+    long now = 1_800_000_000_000L;
+    final Clock clock = () -> now;
     final Uuid7Generator ids;
     RoomHost host;
     long epoch;

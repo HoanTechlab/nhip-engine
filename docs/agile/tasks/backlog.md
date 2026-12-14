@@ -40,7 +40,7 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | ID | Điều kiện nghiệm thu | Kết quả |
 | --- | --- | --- |
 | E4 | Tách bộ xử lý, kiểm thứ tự, ảnh V1 đến V4, sổ tiền và qua nửa đêm | Đạt trên mô phỏng và PostgreSQL cục bộ. [Biên bản E10-02](../sprints/E10-02.md) |
-| E5 | Hạn tuyệt đối và phiên bản luật của kết quả có thể phát lại | Còn kiểm lệch đồng hồ, trùng lịch và ranh giới truy cập của luật |
+| E5 | Hạn tuyệt đối và phiên bản luật của kết quả có thể phát lại | Đạt kiểm cục bộ, xem [E10-03](../sprints/E10-03.md) |
 | E6 | Ràng buộc mã băm gói luật với phiên bản, loại và quyền đọc | Chưa nghiệm thu nâng gói luật khi đang có phòng |
 
 ### Engine nạp luật (đã xong)

@@ -23,6 +23,7 @@ public final class BetLedger {
     private static final byte SNAPSHOT_WITH_SETTLEMENTS = 2;
     private static final byte SNAPSHOT_WITH_GAMES = 3;
     private static final byte SNAPSHOT_VARIABLE_SPINS = 4;
+    private static final byte SNAPSHOT_RULES = 6;
 
     public enum Status {
         INTENT, HELD, REJECTED, EXCLUDING, EXCLUDED;
@@ -82,7 +83,15 @@ public final class BetLedger {
             case BetRoomCodec.BET_EXCLUDED ->
                     resolve(BetRoomCodec.readTransferId(p), Status.EXCLUDING, Status.EXCLUDED);
             case BetRoomCodec.BETS_LOCKED -> lock(BetRoomCodec.readRound(p), e.seq(), e.epoch());
-            case BetRoomCodec.ROUND_OPENED -> openRound(BetRoomCodec.readRound(p));
+            case BetRoomCodec.ROUND_OPENED -> {
+                if (BetRoomCodec.hasWindow(p)) {
+                    var next = BetRoomCodec.readOpening(p);
+                    openRound(next.round());
+                    startWindow(next);
+                } else {
+                    openRound(BetRoomCodec.readRound(p));
+                }
+            }
             case BetRoomCodec.HANDOFF_READY -> { }
             case BetRoomCodec.SETTLEMENT -> startSettlement(BetRoomCodec.readPayout(p), e.seq(), e.epoch());
             case BetRoomCodec.BET_EXPIRED -> moveSettlement(BetRoomCodec.readTransferId(p), e, SettlementStage.COMPENSATING);
@@ -92,6 +101,9 @@ public final class BetLedger {
                 var drawn = BetRoomCodec.readResult(p);
                 if (open || window == null || drawn.round() != round || resultRound() == round) {
                     throw new IllegalStateException("invalid result for round " + round);
+                }
+                if (drawn.reopenAt() <= 0 || BetRoomCodec.hasWindow(p) && drawn.rulesVersion() != rulesVersion()) {
+                    throw new IllegalStateException("Sai phiên bản hoặc hạn của kết quả ván");
                 }
                 result = drawn;
             }
@@ -156,7 +168,7 @@ public final class BetLedger {
     }
 
     private void startWindow(BetRoomCodec.Window next) {
-        if (!open || next.round() != round || window != null) {
+        if (!open || next.round() != round || window != null || next.closesAt() <= 0 || next.rulesVersion() <= 0) {
             throw new IllegalStateException("invalid betting window for round " + round);
         }
         window = next;
@@ -172,6 +184,10 @@ public final class BetLedger {
 
     public long resultRound() {
         return result == null ? 0 : result.round();
+    }
+
+    public int resultVersion() {
+        return result == null ? 0 : result.rulesVersion();
     }
 
     public int resultValue() {
@@ -371,10 +387,17 @@ public final class BetLedger {
                     out.writeLong(result.round());
                     out.writeInt(result.value());
                     out.writeLong(result.reopenAt());
+                    if (version == SNAPSHOT_RULES) {
+                        out.writeInt(result.rulesVersion());
+                    }
                 }
                 out.writeInt(spins.size());
                 for (Spin spin : spins.values()) {
-                    BetRoomCodec.writeSpin(out, spin.intent(), version == SNAPSHOT_WITH_GAMES);
+                    if (version == SNAPSHOT_RULES) {
+                        BetRoomCodec.writeVersionedSpin(out, spin.intent());
+                    } else {
+                        BetRoomCodec.writeSpin(out, spin.intent(), version == SNAPSHOT_WITH_GAMES);
+                    }
                     out.writeLong(spin.seq());
                     out.writeLong(spin.epoch());
                     out.writeBoolean(spin.outcome() != null);
@@ -390,13 +413,16 @@ public final class BetLedger {
         if (!games) {
             return settlements.isEmpty() ? BetRoomCodec.VERSION : SNAPSHOT_WITH_SETTLEMENTS;
         }
+        if (resultVersion() > 0 || spins.values().stream().anyMatch(s -> s.intent().rulesVersion() != 1)) {
+            return SNAPSHOT_RULES;
+        }
         return spins.values().stream().allMatch(s -> BetRoomCodec.legacyFormat(s.intent()))
                 ? SNAPSHOT_WITH_GAMES : SNAPSHOT_VARIABLE_SPINS;
     }
 
     static BetLedger decode(byte[] bytes) {
         byte version = bytes.length == 0 ? 0 : bytes[0];
-        if (version < BetRoomCodec.VERSION || version > SNAPSHOT_VARIABLE_SPINS) {
+        if (version < BetRoomCodec.VERSION || version > SNAPSHOT_VARIABLE_SPINS && version != SNAPSHOT_RULES) {
             throw new IllegalStateException("unsupported snapshot version " + version);
         }
         boolean games = version >= SNAPSHOT_WITH_GAMES;
@@ -444,11 +470,13 @@ public final class BetLedger {
                     l.window = new BetRoomCodec.Window(l.round, in.readLong(), in.readInt());
                 }
                 if (in.readBoolean()) {
-                    l.result = new BetRoomCodec.Result(in.readLong(), in.readInt(), in.readLong());
+                    l.result = new BetRoomCodec.Result(in.readLong(), in.readInt(), in.readLong(),
+                            version == SNAPSHOT_RULES ? in.readInt() : 0);
                 }
                 int count = in.readInt();
                 for (int k = 0; k < count; k++) {
-                    SpinIntent intent = BetRoomCodec.readSpin(in, version == SNAPSHOT_WITH_GAMES);
+                    SpinIntent intent = version == SNAPSHOT_RULES ? BetRoomCodec.readVersionedSpin(in)
+                            : BetRoomCodec.readSpin(in, version == SNAPSHOT_WITH_GAMES);
                     long seq = in.readLong();
                     long epoch = in.readLong();
                     l.addSpin(new Spin(intent, seq, epoch, in.readBoolean() ? BetRoomCodec.readSpinOutcome(in) : null));
