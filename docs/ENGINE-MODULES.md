@@ -112,6 +112,19 @@ Dùng cùng bộ JAR và danh sách đầy đủ cho các tiến trình chung jo
 để thêm phòng và chốt cấu hình trong `room_module`. Tiến trình kiểm tra danh sách trước khi nhận phòng.
 Khi bổ sung module, cập nhật các tiến trình trước khi mở phòng cho client. Với dữ liệu cũ, đối chiếu
 cấu hình gốc trước lần đăng ký đầu tiên. Engine chỉ suy được loại bản ghi từ lịch sử trước V8.
-Không thay luật hay mã ví của một phòng đã đăng ký bằng cách sửa biến môi trường. Cần phòng mới hoặc
-một đợt chuyển dữ liệu có kiểm chứng. Xem [ADR-0021](agile/architecture/decisions/0021-engine-modules.md)
-và [kết quả kiểm thử](agile/sprints/ENGINE-MODULES.md).
+Với bản trước V12, dừng các chủ cũ và chạy `room-migrate` bằng gói đã xác minh trước khi nhận lại.
+V12 ghim SHA-256 của cả JAR. Cần tăng phiên bản cho từng luật bị thay đổi gói. Dùng phòng mới khi đổi
+mã ví, tên luật, kiểu phòng hoặc phạm vi dữ liệu riêng.
+
+### Nâng luật trong bảo trì
+
+1. Ngừng nhận lệnh mới cho phòng. Chờ chốt hoặc hoàn hết tiền và chuyển tới ranh giới ván.
+   Dừng các tiến trình có thể xin nhận phòng. Kiểm tra `room_module.accepting=false`, phiên bản cũ
+   và `room_head.last_seq`. Sao lưu gói và dữ liệu trước khi nâng.
+2. Cài gói mới cùng cấu hình. Ví dụ với phòng 37 từ phiên bản 1, vị trí cuối 42, truyền
+   `room-upgrade 37 1 42` cho chương trình máy chủ cụm. Phiên bản đích được lấy từ luật mới.
+   Luật trạng thái phải khai báo đọc được các bản cũ qua `readsVersion`. Dùng lại lệnh với vị trí
+   đã cũ sẽ bị từ chối. Nếu mất phản hồi, tra `room_package_history` trước khi quyết định tiếp.
+3. Nâng đủ các phòng dùng gói đó, xác minh cấu hình trên từng máy, kiểm tra nhận chủ và phát lại
+   trước khi mở nhận lệnh. Lệnh nâng để phòng ở chế độ bảo trì. Đã ghi dữ liệu mới thì không hạ JAR cũ
+   trực tiếp. Xem [ADR-0029](agile/architecture/decisions/0029-module-binding.md).

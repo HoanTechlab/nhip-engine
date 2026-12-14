@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import bzn.cluster.room.GameModule;
 import bzn.cluster.room.StateRules;
+import bzn.fixture.Versioned;
+import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
 import bzn.testkit.containers.BznContainers;
 import java.util.List;
@@ -30,6 +32,67 @@ class RoomCatalogTest {
         var module = ServiceLoader.load(GameModule.class).findFirst().orElseThrow();
         assertThatThrownBy(() -> new RoomCatalog(Map.of(BINDINGS, "30:manual:7"), List.of(module, module)))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void upgradeIsAtomicAndOldNodesCannotClaimTheNewBinding() throws Exception {
+        var env = Map.of(BINDINGS, "37:versioned:0");
+        var first = new RoomCatalog(env, List.of(new Versioned(1, false)));
+        var second = new RoomCatalog(env, List.of(new Versioned(2, true)));
+        var incompatible = new RoomCatalog(env, List.of(new Versioned(2, false)));
+        try (var postgres = BznContainers.postgres()) {
+            postgres.start();
+            var db = new PGSimpleDataSource();
+            db.setUrl(postgres.getJdbcUrl());
+            db.setUser(postgres.getUsername());
+            db.setPassword(postgres.getPassword());
+            JournalSchema.migrate(db);
+            first.register(db);
+            first.verify(db);
+            var original = new JdbcJournalStore(db, first.pins());
+            assertThat(new JdbcJournalStore(db).fence(37, "old", 0)).isEmpty();
+            assertThat(original.fence(37, "A", 0)).hasValue(1);
+            original.renewNode("A", "c1", 60_000);
+            assertThatThrownBy(() -> second.upgrade(db, 37, 1, 0)).isInstanceOf(IllegalStateException.class);
+            try (var c = db.getConnection(); var s = c.createStatement()) {
+                s.execute("UPDATE room_rule_package SET package_sha256=repeat('0',64) WHERE module_id='versioned'");
+                var extended = new RoomCatalog(Map.of(BINDINGS, "37:versioned:0,38:versioned:0"),
+                        List.of(new Versioned(1, false)));
+                assertThatThrownBy(() -> extended.register(db)).isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("nội dung khác");
+                assertThat(original.head(38)).isEmpty();
+                assertThatThrownBy(() -> first.verify(db)).isInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(first::pins).isInstanceOf(IllegalStateException.class);
+                assertThat(original.fence(37, "B", 1)).isEmpty();
+                s.execute("UPDATE room_rule_package SET package_sha256="
+                        + "(SELECT package_sha256 FROM room_module WHERE room_id=37)");
+                s.execute("UPDATE room_module SET accepting=false WHERE room_id=37");
+                assertThatThrownBy(() -> second.upgrade(db, 37, 1, 0)).isInstanceOf(IllegalStateException.class);
+                assertThat(original.release(37, "A", 1)).isTrue();
+                assertThatThrownBy(() -> second.upgrade(db, 37, 1, 7)).isInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(() -> incompatible.upgrade(db, 37, 1, 0)).isInstanceOf(IllegalStateException.class);
+                s.execute("UPDATE room_module SET package_sha256=repeat('0',64) WHERE room_id=37");
+                assertThatThrownBy(() -> first.verify(db)).isInstanceOf(IllegalStateException.class);
+                s.execute("UPDATE room_module m SET package_sha256=h.package_sha256 FROM room_package_history h "
+                        + "WHERE h.room_id=m.room_id");
+                first.verify(db);
+                second.upgrade(db, 37, 1, 0);
+                assertThat(original.head(37).orElseThrow().lastSeq()).isOne();
+                assertThat(original.fence(37, "A", 2)).isEmpty();
+                assertThatThrownBy(() -> first.verify(db)).isInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(() -> first.register(db)).isInstanceOf(IllegalStateException.class);
+                second.verify(db);
+                var upgraded = new JdbcJournalStore(db, second.pins());
+                assertThat(upgraded.fence(37, "B", 2)).hasValue(3);
+                try (var r = s.executeQuery("SELECT rules_version,view_scope,accepting FROM room_module")) {
+                    assertThat(r.next()).isTrue();
+                    assertThat(r.getInt(1)).isEqualTo(2);
+                    assertThat(r.getString(2)).isEqualTo("player");
+                    assertThat(r.getBoolean(3)).isFalse();
+                }
+                assertThat(upgraded.readAfter(37, 0)).hasSize(1);
+            }
+        }
     }
 
     @Test

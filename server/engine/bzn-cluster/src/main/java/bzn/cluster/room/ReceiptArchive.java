@@ -60,7 +60,11 @@ final class ReceiptArchive {
             throw new IllegalStateException("Ảnh rút gọn yêu cầu kho biên nhận");
         }
         generation++;
-        return Arrays.copyOfRange(bytes, 1, bytes.length);
+        return unwrap(bytes);
+    }
+
+    static byte[] unwrap(byte[] bytes) {
+        return bytes.length > 0 && bytes[0] == COMPACT ? Arrays.copyOfRange(bytes, 1, bytes.length) : bytes;
     }
 
     void store(long epoch, long seq, List<StoredReceipt> rows, Runnable confirmed) {

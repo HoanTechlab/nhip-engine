@@ -9,6 +9,11 @@ public sealed interface GameRules permits RoundRules, InstantRules, StateRules {
         return 1;
     }
 
+    /** Chỉ bật khi luật mới đọc được dữ liệu và kết quả cũ, bao gồm cả ảnh chụp. */
+    default boolean readsVersion(int previous) {
+        return previous == version();
+    }
+
     /** Tương thích với các constructor cũ nhận hai đối số luật riêng. */
     static GameRules of(RoundRules round, InstantRules instant) {
         if (round != null && instant != null) {

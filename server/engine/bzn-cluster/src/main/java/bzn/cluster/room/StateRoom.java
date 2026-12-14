@@ -53,6 +53,17 @@ final class StateRoom {
         return view.clone();
     }
 
+    byte[] individual(long user) {
+        if (!(rules instanceof StateRules.PlayerView player) || user <= 0) {
+            throw new IllegalArgumentException("Thiếu quyền đọc trạng thái riêng");
+        }
+        return copy(player.forPlayer(state.clone(), user));
+    }
+
+    boolean privateView() {
+        return rules instanceof StateRules.PlayerView;
+    }
+
     JournalRecord prepare(UUID recordId, UUID actionId, long user, long expectedVersion, int command, byte[] data,
                           Object target) {
         if (command <= 0 || expectedVersion < 0 || data.length > MAX_BYTES) {
@@ -112,6 +123,12 @@ final class StateRoom {
         if (entry.kind() == BetRoomCodec.HANDOFF_READY) {
             return;
         }
+        if (entry.kind() == RuleUpgrade.CHANGED) {
+            if (!rules.readsVersion(RuleUpgrade.target(entry.payload(), null))) {
+                throw new IllegalStateException("Luật không đọc được phiên bản đã nâng");
+            }
+            return;
+        }
         if (entry.kind() != CHANGED) {
             throw new IllegalStateException("Bản ghi không thuộc phòng trạng thái");
         }
@@ -124,7 +141,7 @@ final class StateRoom {
                 throw new IllegalStateException("Lệnh đã ghi không khớp phiên bản phòng");
             }
             receipts.put(receipt.request().actionId(), receipt);
-            if (io.receipts() == null && receipts.size() > MAX_RECEIPTS) {
+            if ((io == null || io.receipts() == null) && receipts.size() > MAX_RECEIPTS) {
                 receipts.pollFirstEntry();
             }
             state = nextState;
@@ -132,6 +149,12 @@ final class StateRoom {
             version = entry.seq();
             return null;
         });
+    }
+
+    void verifyView() {
+        if (!Arrays.equals(view, copy(rules.view(state.clone())))) {
+            throw new IllegalStateException("Luật mới diễn giải khác trạng thái đã ghi");
+        }
     }
 
     boolean known(UUID action) {
@@ -234,7 +257,7 @@ final class StateRoom {
     }
 
     private void verifyVersion(DataInputStream in) throws IOException {
-        if (in.readInt() != rules.version()) {
+        if (!rules.readsVersion(in.readInt())) {
             throw new IllegalStateException("Sai phiên bản module của phòng");
         }
     }

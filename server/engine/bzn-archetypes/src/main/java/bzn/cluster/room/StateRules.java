@@ -12,6 +12,11 @@ public non-sealed interface StateRules extends GameRules {
     /** Phần trạng thái mọi thành viên được phép đọc. */
     byte[] view(byte[] state);
 
+    /** Luật có hình chiếu riêng phải triển khai PlayerView. Phần này không phát chung. */
+    interface PlayerView extends StateRules {
+        byte[] forPlayer(byte[] state, long authenticatedUser);
+    }
+
     /** Trạng thái bền tiếp theo và phản hồi riêng cho người gửi. */
     record Transition(byte[] state, byte[] reply) {
     }

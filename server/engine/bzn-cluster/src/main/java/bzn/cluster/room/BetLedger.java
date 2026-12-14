@@ -93,6 +93,7 @@ public final class BetLedger {
                 }
             }
             case BetRoomCodec.HANDOFF_READY -> { }
+            case RuleUpgrade.CHANGED -> RuleUpgrade.target(p, this);
             case BetRoomCodec.SETTLEMENT -> startSettlement(BetRoomCodec.readPayout(p), e.seq(), e.epoch());
             case BetRoomCodec.BET_EXPIRED -> moveSettlement(BetRoomCodec.readTransferId(p), e, SettlementStage.COMPENSATING);
             case BetRoomCodec.BET_SETTLED -> moveSettlement(BetRoomCodec.readTransferId(p), e, SettlementStage.FINISHED);
@@ -152,6 +153,30 @@ public final class BetLedger {
             if (b.status() == Status.INTENT) {
                 byTransfer.put(t, new Bet(b.intent(), b.intentSeq(), b.intentEpoch(), Status.EXCLUDING, seq, epoch));
             }
+        }
+    }
+
+    void checkUpgrade(int previous, boolean automatic) {
+        if (hasUnresolved() || byTransfer.values().stream().anyMatch(b -> b.status() == Status.HELD
+                && !settlements.containsKey(b.intent().transferId()))) {
+            throw new IllegalStateException("Phòng còn công việc tiền chưa xong");
+        }
+        if (automatic && (window != null && window.rulesVersion() != previous
+                || open && !roundBets.isEmpty() || !open && resultRound() != round)) {
+            throw new IllegalStateException("Chưa tới ranh giới nâng luật ván");
+        }
+    }
+
+    void upgrade(int previous, boolean automatic) {
+        checkUpgrade(previous, automatic);
+        if (automatic) {
+            if (!open) {
+                openRound(Math.incrementExact(round));
+            } else if (window != null) {
+                round = Math.incrementExact(round);
+            }
+            window = null;
+            result = null;
         }
     }
 

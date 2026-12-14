@@ -66,7 +66,7 @@ final class RoomMain {
                 .connectionName("bzn-room-" + node).maxReconnects(-1).connectionTimeout(IO_TIMEOUT).build());
         try (var pool = new HikariDataSource(poolConfig); var region = new RegionalProbe(nats, regionName)) {
             ensurePartitions(pool);
-            var journal = new JdbcJournalStore(pool);
+            var journal = new JdbcJournalStore(pool, catalog.pins());
             var commands = catalog.usesWallet() ? new WalletCommandClient(nats, regionName, IO_TIMEOUT) : null;
             var stop = new CountDownLatch(1);
             var closed = new CountDownLatch(1);

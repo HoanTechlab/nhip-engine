@@ -111,7 +111,14 @@ public final class RoundRoomRoutes implements AutoCloseable {
                     route(inbox, host -> host.playSpin(spin, (ReplyTo) reply -> respondToSpin(inbox, (RoomHost.SpinReply) reply)));
                 }
                 case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> route(inbox, host -> respond(inbox, Envelope.getDefaultInstance()));
-                case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> route(inbox, host -> snapshot(inbox, host));
+                case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> route(inbox, host -> {
+                    if (host.hasPrivateView() && !Long.toUnsignedString(roomId)
+                            .equals(message.getHeaders().getFirst(NatsHeaders.JOINED_ROOM))) {
+                        error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                        return;
+                    }
+                    snapshot(inbox, host, user);
+                });
                 case SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE -> respond(inbox, Envelope.getDefaultInstance());
                 default -> error(inbox, ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
             }
@@ -204,10 +211,13 @@ public final class RoundRoomRoutes implements AutoCloseable {
     }
 
     /** Chỉ đọc: view hoặc outcome của luật lỗi thì trả "chưa phục vụ được", không cô lập phòng đang chạy đúng. */
-    private void snapshot(String inbox, RoomHost host) {
+    private void snapshot(String inbox, RoomHost host, long user) {
         RoomSnapshotResponse snapshot;
         try {
             snapshot = roomSnapshot(host);
+            if (host.hasPrivateView()) {
+                snapshot = snapshot.toBuilder().setState(ByteString.copyFrom(host.playerState(user))).build();
+            }
         } catch (RuntimeException e) {
             host.snapshotPresentationFailed(e);
             error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);

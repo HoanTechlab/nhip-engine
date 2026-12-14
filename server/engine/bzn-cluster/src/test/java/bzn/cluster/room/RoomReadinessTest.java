@@ -7,6 +7,25 @@ import org.junit.jupiter.api.Test;
 
 class RoomReadinessTest {
     @Test
+    void projectionsAreSeparatedByAuthenticatedUserWithoutMutatingStoredState() {
+        var io = new RoomHarness(744);
+        var rules = new StateRules.PlayerView() {
+            public byte[] initialState() { return new byte[]{9}; }
+            public byte[] view(byte[] state) { return new byte[]{0}; }
+            public byte[] forPlayer(byte[] state, long user) { return new byte[]{(byte) user, ++state[0]}; }
+            public Transition apply(byte[] state, long user, int command, byte[] data) {
+                return new Transition(data, data);
+            }
+        };
+        io.start(rules);
+        assertThat(io.host.hasPrivateView()).isTrue();
+        assertThat(io.host.publicState()).containsExactly(0);
+        assertThat(io.host.playerState(12)).containsExactly(12, 10);
+        assertThat(io.host.playerState(29)).containsExactly(29, 10);
+        assertThat(io.host.publicState()).containsExactly(0);
+    }
+
+    @Test
     void aRecoveredHoldMustBeDurableBeforeANewBet() {
         var io = new RoomHarness(789);
         io.start(null);

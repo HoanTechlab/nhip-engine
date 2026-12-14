@@ -104,6 +104,38 @@ class DeadlineTest {
     }
 
     @Test
+    void upgradeRefusesAnOpenTicketAndRequiresCompletedSettlement() {
+        var io = new RoomHarness(881);
+        var rules = new Rules();
+        io.start(rules);
+        io.timers.remove().run();
+        io.commit();
+        io.host.placeBet(new RoomHost.PlaceBet(io.ids.next(), 1, 5, 1, 100), "P");
+        io.commit();
+        var transfer = io.holds.remove().transferId();
+        var ledger = io.host.ledger();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ledger.checkUpgrade(7, true))
+                .isInstanceOf(IllegalStateException.class);
+        io.host.onHoldResult(transfer, HoldOutcome.HELD);
+        io.commit();
+        io.host.advanceRound(null);
+        io.commit();
+        io.timers.remove().run();
+        io.commit();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ledger.checkUpgrade(7, true))
+                .isInstanceOf(IllegalStateException.class);
+        io.host.settleBet(transfer, 100, "T");
+        io.commit();
+        io.host.onSettlementResult(transfer, SettlementOutcome.FINISHED);
+        io.commit();
+        ledger.upgrade(7, true);
+        assertThat(ledger.round()).isEqualTo(2);
+        assertThat(ledger.closesAt()).isZero();
+        assertThat(ledger.resultRound()).isZero();
+        assertThat(ledger.settlement(transfer)).isPresent();
+    }
+
+    @Test
     void nonDefaultSpinVersionSurvivesIntentSnapshotAndArchive() {
         var io = new RoomHarness(330);
         var rules = new InstantRules() {
