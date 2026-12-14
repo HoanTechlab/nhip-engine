@@ -1,0 +1,166 @@
+package bzn.wallet.pg;
+
+import static bzn.wallet.pg.WalletTransfers.Stage.COMPLETED;
+import static bzn.wallet.pg.WalletTransfers.Stage.IN_TRANSIT;
+import static bzn.wallet.pg.WalletTransfers.Stage.REJECTED;
+import static bzn.wallet.pg.WalletTransfers.Stage.REQUESTED;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import bzn.core.id.Uuid7Generator;
+import bzn.core.time.Clock;
+import bzn.testkit.containers.BznContainers;
+import bzn.wallet.api.AccountIds;
+import bzn.wallet.api.WalletRequest;
+import bzn.wallet.api.WalletStatus;
+import bzn.wallet.pg.WalletTransfers.Order;
+import java.sql.SQLException;
+import java.sql.SQLTransientException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+class WalletTransfersTest {
+    private static final PostgreSQLContainer PG = BznContainers.postgres();
+    private static final Uuid7Generator IDS = Uuid7Generator.system();
+    private static WalletDb db;
+
+    @BeforeAll
+    static void init() throws SQLException {
+        PG.start();
+        db = new WalletDb(PG).migrate();
+        db.openPlayers(10, 18, 1, 100);
+        db.openPlayers(10, 18, 2, 50);
+    }
+
+    @AfterAll
+    static void end() {
+        PG.stop();
+    }
+
+    private static PgWalletService owner(String node, int... parts) throws SQLException {
+        return new PgWalletService(db.ds, PgWalletService.Config.defaults(node).withLanes(1)
+                .withPartitions(parts).withTiming(0, 0, 0), Clock.system(), null).start();
+    }
+
+    private static void audit() throws SQLException {
+        assertThat(db.violations()).isEmpty();
+        assertThat(db.count("SELECT count(*) FROM wallet_transfer_audit WHERE clearing<>in_transit")).isZero();
+    }
+
+    @Test
+    void persistBeforeWriteFenceOldOwnersAndReplayAfterDestinationCommit() throws Exception {
+        Order order = new Order(IDS.next(), 10, 11, 1, 80);
+        try (var a = owner("a",10); var b = owner("b",11)) {
+            var oldSource = new WalletTransfers(a);
+            var oldDestination = new WalletTransfers(b);
+            assertThat(oldSource.submit(order)).isEqualTo(REQUESTED);
+            assertThat(oldSource.submit(order)).isEqualTo(REQUESTED);
+            assertThatThrownBy(() -> oldDestination.submit(order)).isInstanceOf(SQLTransientException.class);
+            assertThatThrownBy(() -> oldSource.submit(new Order(order.id(), 10, 11, 1, 81)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> oldSource.submit(new Order(order.id(), 10, 12, 1, 80)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> oldSource.submit(new Order(IDS.next(), 10, 999, 1, 40)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(db.balance(10, 1)).containsExactly(100, 0);
+            try (var newA = owner("new-a",10)) {
+                var source = new WalletTransfers(newA);
+                assertThatThrownBy(() -> oldSource.advance(order.id())).isInstanceOf(SQLTransientException.class);
+                assertThat(source.advance(order.id())).isEqualTo(IN_TRANSIT);
+                assertThat(source.submit(order)).isEqualTo(IN_TRANSIT);
+                assertThatThrownBy(() -> source.advance(order.id())).isInstanceOf(SQLTransientException.class);
+                assertThat(db.balance(10, 1)).containsExactly(20, 0);
+                assertThat(db.balance(11, 1)).containsExactly(100, 0);
+                var attempt = new WalletRequest.Credit(IDS.next(), 11, 1, AccountIds.of(AccountIds.CLEARING, 1024, 1), 80);
+                assertThat(b.submit(attempt).get(3, TimeUnit.SECONDS).status()).isEqualTo(WalletStatus.INVALID);
+                db.exec("SELECT * FROM bzn_wallet_apply(bzn_wallet_account_id(7,1024,1))");
+                assertThat(db.count("SELECT clearing FROM wallet_transfer_audit WHERE currency=1")).isEqualTo(80);
+                audit();
+                try (var newB = owner("new-b",11)) {
+                    assertThatThrownBy(() -> oldDestination.advance(order.id())).isInstanceOf(SQLTransientException.class);
+                    var target = new WalletTransfers(newB);
+                    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                        var one = pool.submit(() -> target.advance(order.id()));
+                        var two = pool.submit(() -> target.advance(order.id()));
+                        assertThat(one.get()).isEqualTo(COMPLETED);
+                        assertThat(two.get()).isEqualTo(COMPLETED);
+                    }
+                }
+                assertThat(source.submit(order)).isEqualTo(COMPLETED);
+            }
+        }
+        assertThat(db.balance(10, 2)).containsExactly(50, 0);
+        assertThat(db.balance(11, 1)).containsExactly(180, 0);
+        assertThat(db.count("SELECT count(*) FROM outbox WHERE topic IN ('balance:10','balance:11')")).isEqualTo(2);
+        db.exec("SELECT * FROM bzn_wallet_apply(bzn_wallet_account_id(7,1024,1))");
+        audit();
+    }
+
+    @Test
+    void failDuringDestinationNotificationRollsBackAndRetriesExactlyOnce() throws Exception {
+        var order = new Order(IDS.next(), 15, 16, 2, 25);
+        try (var both = owner("both", 15, 16)) {
+            var transfers = new WalletTransfers(both);
+            assertThat(transfers.submit(order)).isEqualTo(REQUESTED);
+            assertThat(transfers.advance(order.id())).isEqualTo(IN_TRANSIT);
+            db.exec("""
+                    CREATE FUNCTION test_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        IF NEW.topic='balance:16' THEN RAISE EXCEPTION 'test event failure'; END IF;
+                        RETURN NEW;
+                    END
+                    $$;
+                    CREATE TRIGGER test_fail_event BEFORE INSERT ON outbox
+                    FOR EACH ROW EXECUTE FUNCTION test_fail_event();
+                    """);
+            try {
+                assertThatThrownBy(() -> transfers.advance(order.id())).isInstanceOf(SQLException.class)
+                        .hasMessageContaining("test event failure");
+                assertThat(transfers.submit(order)).isEqualTo(IN_TRANSIT);
+                assertThat(db.balance(15, 2)).containsExactly(25, 0);
+                assertThat(db.balance(16, 2)).containsExactly(50, 0);
+                audit();
+            } finally {
+                db.exec("DROP TRIGGER test_fail_event ON outbox; DROP FUNCTION test_fail_event()");
+            }
+            assertThat(transfers.advance(order.id())).isEqualTo(COMPLETED);
+            assertThat(transfers.advance(order.id())).isEqualTo(COMPLETED);
+            assertThat(db.balance(16, 2)).containsExactly(75, 0);
+            assertThat(db.count("SELECT count(*) FROM outbox WHERE topic='balance:16'")).isOne();
+            audit();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("try") // Tự dừng bộ quét sau khi đã xác nhận số dư.
+    void twoDebitsCannotSpendTheSameFundsAndRecoveryDoesNotNeedTheCaller() throws Exception {
+        var one = new Order(IDS.next(), 12, 13, 1, 80);
+        var two = new Order(IDS.next(), 12, 14, 1, 80);
+        try (var a = owner("source",12); var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var source = new WalletTransfers(a);
+            assertThat(source.submit(one)).isEqualTo(REQUESTED);
+            assertThat(source.submit(two)).isEqualTo(REQUESTED);
+            var x = pool.submit(() -> source.advance(one.id()));
+            var y = pool.submit(() -> source.advance(two.id()));
+            assertThat(java.util.List.of(x.get(),y.get())).containsExactlyInAnyOrder(IN_TRANSIT, REJECTED);
+        }
+        assertThat(db.balance(12, 1)).containsExactly(20, 0);
+        audit();
+        try (var b = owner("receiver",13,14); var worker = new WalletTransfers(b).startRecovery()) {
+            long end = System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            while (db.count("SELECT count(*) FROM wallet_transfer WHERE source_part=12 AND stage='COMPLETED'") == 0
+                    && System.nanoTime() < end) Thread.sleep(30);
+            assertThat(db.balance(13, 1)[0]+db.balance(14, 1)[0]).isEqualTo(280);
+        }
+        try (var a = owner("source-after-restart",12)) {
+            var source = new WalletTransfers(a);
+            assertThat(java.util.List.of(source.submit(one),source.submit(two)))
+                    .containsExactlyInAnyOrder(COMPLETED, REJECTED);
+        }
+        audit();
+    }
+}

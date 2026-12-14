@@ -50,6 +50,12 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | H1 | Chiếu sự kiện phòng, đếm ván và phát lại qua con trỏ | Đạt trên PostgreSQL và NATS, xem [E10-06](../sprints/E10-06.md) |
 | A1 | Khớp hai phía, hoàn dư, huỷ trước khi chốt | Đạt trên mô phỏng và PostgreSQL, xem [E10-05](../sprints/E10-05.md) |
 
+### Đợt IV · Tiền qua phân vùng
+
+| ID | Điều kiện nghiệm thu | Kết quả |
+| --- | --- | --- |
+| W3 | Mỗi chủ ghi phần mình, phát lại từng chặng và khớp số trung chuyển | Đạt cục bộ, xem [E10-08](../sprints/E10-08.md) |
+
 ### Engine nạp luật (đã xong)
 
 | ID | Phụ trách | Tiêu chí chấp nhận | Trạng thái |
