@@ -20,7 +20,7 @@ Thứ tự gộp khi chỉ có một luồng: W0a → W0b → E1 → C0 → O1 �
 | E1 | Lõi | `T-FAULT`: luật ném lỗi khi rút kết quả hoặc tính thưởng thì phòng bị cô lập có báo động, không treo âm thầm, không huỷ phần đã chốt, phòng khác vẫn chạy. | Xong ([biên bản](../sprints/E1-ROOM-FAULT-ISOLATION.md)) |
 | C0 | Client | `T-ACCOUNT`: kho lệnh chờ tách theo tài khoản đã xác thực; B đăng nhập cùng máy không đọc hay gửi lại lệnh của A; A trở lại nhận đúng kết quả cũ. | Xong ([biên bản](../sprints/C0-CLIENT-ACCOUNT-STORE.md)) |
 | O1 | Đo lường | `T-MEASURE`: tách thời gian xếp hàng, chờ khoá, xử lý, ghi bền, trả lời; bật đo không chậm quá 5%. | Đạt thông lượng cục bộ. Còn kiểm độ trễ khi bão hoà |
-| W2 | Ví, phòng | `T-BOUND`: giới hạn hàng đợi làn ví và phòng, chừa chỗ cho chốt/huỷ, không đảo thứ tự một tài khoản. | Đạt T-BOUND cục bộ và đối chứng gom lệnh |
+| W2 | Ví, phòng | `T-BOUND`: giới hạn hàng đợi làn ví và phòng, chừa chỗ cho chốt/huỷ, không đảo thứ tự một tài khoản. | Đạt T-BOUND cục bộ và đối chứng gom lệnh. [E10-11](../sprints/E10-11.md) tách lệnh, giao dịch và nguyên nhân gửi lại. Còn trượt p99 tải hỗn hợp |
 | E2 | QC | DST thêm chốt đua hết hạn, mất phản hồi sau bù, lượt tức thời, trạng thái không tiền, đổi cổng. | Đạt trên bộ mô phỏng và PostgreSQL cục bộ |
 
 Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-01](../sprints/E10-01.md).

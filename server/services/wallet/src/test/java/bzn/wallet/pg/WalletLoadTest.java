@@ -21,17 +21,19 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.SplittableRandom;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -57,6 +59,7 @@ class WalletLoadTest {
     private final int maxBatch = intProp("maxBatch", 64);
     private final int lingerMicros = intProp("lingerMicros", 0);
     private final int pgCpus = intProp("pgCpus", 4);
+    private final boolean roomRetry = Boolean.getBoolean("load.roomRetry");
     private final boolean crash = Boolean.parseBoolean(System.getProperty("load.crash", "true"));
     /** 0: vòng kín (mỗi khách chờ kết quả rồi gửi tiếp). >0: vòng mở, số thao tác bắt đầu mỗi giây cố định. */
     private final int rate = intProp("rate", 0);
@@ -68,48 +71,40 @@ class WalletLoadTest {
     private volatile PgWalletService current;
     private volatile PgWalletService successor;
     private AtomicLongArray model;
-    private final AtomicLong retries = new AtomicLong();
+    private FixedRateLoad.Dispatches dispatch;
     private final AtomicLong rejected = new AtomicLong();
     private final AtomicLong mismatchesOrErrors = new AtomicLong();
     private volatile long crashAtMs = Long.MAX_VALUE;
     private volatile long takeoverDoneMs = Long.MAX_VALUE;
-    private volatile long firstOkAfterCrashMs = Long.MAX_VALUE;
+    private final AtomicLong firstOkAfterCrashMs = new AtomicLong(Long.MAX_VALUE);
     private long startMs;
-
-    /** Mẫu: (thời điểm xong, ms tương đối) << 24 | độ trễ µs (tối đa ~16,7 s). */
-    private static final class Samples {
-        long[] a = new long[1 << 14];
-        int n;
-
-        synchronized void add(long doneRelMs, long micros) {
-            if (n == a.length) {
-                a = Arrays.copyOf(a, n * 2);
-            }
-            a[n++] = (doneRelMs << 24) | Math.min(micros, (1 << 24) - 1);
-        }
-    }
 
     private int idx(long user, int currency) {
         return (int) (user - FIRST) * 2 + (currency - 1);
     }
 
-    /** Gửi tới chủ hiện tại; OUTCOME_UNKNOWN/NOT_OWNER → gửi lại cùng mã (idempotent) tới khi rõ kết quả. */
-    private WalletResult call(WalletRequest r, Samples s, long t0) throws Exception {
+    /** Tùy chọn mô phỏng lịch của RoomHost.retryDelay. Mặc định giữ nhịp 20 ms để so với kết quả cũ. */
+    static long retryDelayMs(boolean roomDelay, UUID transfer, int attempt) {
+        if (!roomDelay) return 20;
+        return (200L << (Math.min(5, attempt) - 1)) + Math.floorMod(transfer.hashCode(), 100);
+    }
+
+    /** Dùng lại nguyên lệnh khi quá tải, đổi chủ hoặc chưa rõ kết quả. */
+    private WalletResult call(WalletRequest r, WalletLoadSamples s, long t0) throws Exception {
+        int attempts = 0;
         while (true) {
             PgWalletService target = current;
             WalletResult res = target.submitScheduled(r, t0).get(60, TimeUnit.SECONDS);
-            if (res.status() != WalletStatus.OUTCOME_UNKNOWN && res.status() != WalletStatus.NOT_OWNER
-                    && res.status() != WalletStatus.OVERLOADED) {
+            if (!s.retry(res.status(), attempts == 0)) {
                 long now = System.nanoTime();
                 long rel = (now / 1_000_000) - startMs;
-                s.add(rel, (now - t0) / 1_000);
-                if (target == successor && firstOkAfterCrashMs == Long.MAX_VALUE && res.status() == WalletStatus.OK) {
-                    firstOkAfterCrashMs = rel;
+                s.command(rel, (now - t0) / 1_000);
+                if (target == successor && res.status() == WalletStatus.OK) {
+                    firstOkAfterCrashMs.accumulateAndGet(rel, Math::min);
                 }
                 return res;
             }
-            retries.incrementAndGet();
-            Thread.sleep(20);
+            Thread.sleep(retryDelayMs(roomRetry, r.txId(), ++attempts));
         }
     }
 
@@ -118,7 +113,7 @@ class WalletLoadTest {
                 && (r.state() == TxState.COMMITTED || r.state() == TxState.POSTED);
     }
 
-    private void client(int id, AtomicBoolean stop, Samples s) throws Exception {
+    private void client(int id, AtomicBoolean stop, WalletLoadSamples s) throws Exception {
         SplittableRandom rnd = new SplittableRandom(id);
         while (!stop.get()) {
             action(rnd, s, System.nanoTime());
@@ -129,30 +124,23 @@ class WalletLoadTest {
      * Vòng mở: bắt đầu {@code rate} thao tác mỗi giây theo lịch, không chờ thao tác trước. Độ trễ lệnh đầu tính từ thời
      * điểm theo lịch (tránh "coordinated omission": hệ chậm không làm bộ đo gửi chậm theo).
      */
-    private void openLoop(AtomicBoolean stop, Samples[] stripes, ExecutorService pool, List<Future<?>> tasks) {
-        long interval = 1_000_000_000L / rate;
-        long next = System.nanoTime();
-        long n = 0;
-        while (!stop.get() && n < (long) rate * seconds) {
-            long now = System.nanoTime();
-            while (next <= now && n < (long) rate * seconds) {
-                long t0 = next;
-                long id = n++;
-                Samples s = stripes[(int) (id % stripes.length)];
-                tasks.add(pool.submit(() -> {
-                    action(new SplittableRandom(id), s, t0);
-                    return null;
-                }));
-                next += interval;
-            }
-            if (tasks.size() > 200_000) {
-                tasks.removeIf(Future::isDone);
-            }
-            java.util.concurrent.locks.LockSupport.parkNanos(Math.max(0, next - System.nanoTime()));
-        }
+    private void openLoop(long start, WalletLoadSamples[] stripes, ExecutorService pool) throws InterruptedException {
+        var failure = new AtomicReference<Throwable>();
+        dispatch = FixedRateLoad.dispatch(start, seconds, rate, 32_768, pool, System::nanoTime,
+                java.util.concurrent.locks.LockSupport::parkNanos, (id, scheduled) -> {
+                    try {
+                        action(new SplittableRandom(id), stripes[(int) (id % stripes.length)], scheduled);
+                    } catch (Throwable error) {
+                        failure.compareAndSet(null, error);
+                    }
+                });
+        // Luồng phát chạy ngoài nhóm xử lý. Đợi cả những tác vụ đã xong từ đầu lượt đo.
+        pool.shutdown();
+        if (!pool.awaitTermination(120, TimeUnit.SECONDS)) throw new AssertionError("Còn tác vụ ví chưa xong");
+        if (failure.get() != null) throw new AssertionError("Bộ phát gặp lỗi", failure.get());
     }
 
-    private void action(SplittableRandom rnd, Samples s, long t0) throws Exception {
+    private void action(SplittableRandom rnd, WalletLoadSamples s, long t0) throws Exception {
         long user = FIRST + rnd.nextInt(players);
         int cur = rnd.nextInt(5) == 0 ? CHIP : VND;
         long bet = 100 + rnd.nextInt(901);
@@ -166,6 +154,7 @@ class WalletLoadTest {
                 model.addAndGet(idx(user, cur), win - bet);
             } else {
                 count(r);
+                return;
             }
         } else {
             WalletRequest.Hold h = new WalletRequest.Hold(IDS.next(), user, cur, GAME, bet,
@@ -183,15 +172,19 @@ class WalletLoadTest {
                     model.addAndGet(idx(user, cur), payout - bet);
                 } else {
                     count(st);
+                    return;
                 }
             } else {
                 WalletResult c = call(new WalletRequest.Cancel(h.txId(), user), s, System.nanoTime());
                 if (!(c.status() == WalletStatus.OK || c.status() == WalletStatus.DUPLICATE)
                         || c.state() != TxState.VOIDED) {
                     count(c);
+                    return;
                 }
             }
         }
+        long now = System.nanoTime();
+        s.completed(now / 1_000_000 - startMs, (now - t0) / 1_000);
     }
 
     private void count(WalletResult r) {
@@ -228,36 +221,6 @@ class WalletLoadTest {
         }
     }
 
-    private static long pct(long[] sorted, double p) {
-        if (sorted.length == 0) {
-            return -1;
-        }
-        return sorted[Math.min(sorted.length - 1, (int) Math.ceil(p * sorted.length) - 1)];
-    }
-
-    private static String window(String name, List<Samples> all, long fromMs, long toMs) {
-        int n = 0;
-        for (Samples s : all) {
-            n += s.n;
-        }
-        long[] lat = new long[n];
-        int k = 0;
-        for (Samples s : all) {
-            for (int i = 0; i < s.n; i++) {
-                long done = s.a[i] >>> 24;
-                if (done >= fromMs && done < toMs) {
-                    lat[k++] = s.a[i] & ((1 << 24) - 1);
-                }
-            }
-        }
-        lat = Arrays.copyOf(lat, k);
-        Arrays.sort(lat);
-        double secs = Math.max(1, toMs - fromMs) / 1000.0;
-        return String.format(Locale.ROOT, "%-22s ops=%d  %.0f ops/s  p50=%.2f ms  p99=%.2f ms  p99.9=%.2f ms  max=%.1f ms",
-                name, k, k / secs, pct(lat, 0.50) / 1000.0, pct(lat, 0.99) / 1000.0, pct(lat, 0.999) / 1000.0,
-                k == 0 ? 0 : lat[k - 1] / 1000.0);
-    }
-
     @Test
     void mixedLoadWithNodeCrash() throws Exception {
         String[] diag = Boolean.getBoolean("load.pglog")
@@ -284,36 +247,33 @@ class WalletLoadTest {
             long walFsyncMicros0 = scalar(db, "SELECT coalesce(sum(fsync_time), 0) * 1000 FROM pg_stat_io"
                     + " WHERE object = 'wal'");
             AtomicBoolean stop = new AtomicBoolean();
-            List<Samples> samples = new ArrayList<>();
+            List<WalletLoadSamples> samples = new ArrayList<>();
             long cpu0 = cpuNanos();
             long syncWaiters = 0;
             long ioWaiters = 0;
             long maxUnapplied = 0;
             long maxUnpublished = 0;
             String takeover = "không giết node";
-            startMs = System.nanoTime() / 1_000_000;
+            long startNanos = System.nanoTime();
+            startMs = startNanos / 1_000_000;
             long crashAt = crash ? seconds * 1000L * 2 / 3 : Long.MAX_VALUE;
             try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
                 List<Future<?>> running = new ArrayList<>();
                 if (rate > 0) {
-                    Samples[] stripes = new Samples[64];
+                    WalletLoadSamples[] stripes = new WalletLoadSamples[64];
                     for (int i = 0; i < stripes.length; i++) {
-                        stripes[i] = new Samples();
+                        stripes[i] = new WalletLoadSamples();
                         samples.add(stripes[i]);
                     }
-                    List<Future<?>> tasks = new ArrayList<>();
-                    Thread dispatcher = Thread.ofPlatform().name("load-dispatch").start(
-                            () -> openLoop(stop, stripes, pool, tasks));
-                    running.add(pool.submit(() -> {
-                        dispatcher.join();
-                        for (Future<?> f : tasks) {
-                            f.get();
-                        }
+                    var dispatcher = new FutureTask<Void>(() -> {
+                        openLoop(startNanos, stripes, pool);
                         return null;
-                    }));
+                    });
+                    running.add(dispatcher);
+                    Thread.ofPlatform().name("load-dispatch").start(dispatcher);
                 } else {
                     for (int i = 0; i < clients; i++) {
-                        Samples s = new Samples();
+                        WalletLoadSamples s = new WalletLoadSamples();
                         samples.add(s);
                         int id = i;
                         running.add(pool.submit(() -> {
@@ -351,7 +311,9 @@ class WalletLoadTest {
                 for (Future<?> f : running) {
                     f.get(120, TimeUnit.SECONDS);
                 }
-                long endMs = System.nanoTime() / 1_000_000 - startMs;
+                // Cận phải không bao gồm. Giữ cả các kết quả trong mili giây cuối.
+                long endMs = dispatch == null ? System.nanoTime() / 1_000_000 - startMs + 1
+                        : Math.max(seconds * 1000L, WalletLoadSamples.lastResultMs(samples) + 1);
                 long cpuMs = (cpuNanos() - cpu0) / 1_000_000;
                 long commits = scalar(db, "SELECT xact_commit FROM pg_stat_database WHERE datname = current_database()")
                         - commits0;
@@ -403,22 +365,42 @@ class WalletLoadTest {
                 out.append(String.format(Locale.ROOT, "dựng dữ liệu: %d ms (%d tài khoản + nạp ban đầu)%n", setupMs,
                         players * 2L));
                 out.append("trộn lệnh: 70% spin (đóng góp hũ 1%), 25% hold→settle, 5% hold→cancel; 80% VND, 20% CHIP\n");
+                out.append(roomRetry ? "lịch gửi lại theo phòng (200–3299 ms)\n" : "lịch gửi lại cố định 20 ms\n");
                 long steadyEnd = Math.min(crashAtMs, endMs);
-                out.append(window("ổn định (sau 5 s đầu)", samples, warm, steadyEnd)).append('\n');
+                out.append(WalletLoadSamples.window("ổn định (sau 5 s đầu)", samples, warm, steadyEnd, false)).append('\n');
+                out.append(WalletLoadSamples.window("nghiệp vụ ổn định", samples, warm, steadyEnd, true)).append('\n');
                 if (crash) {
-                    out.append(window("cửa sổ chuyển chủ", samples, crashAtMs, takeoverDoneMs + 1_000)).append('\n');
-                    out.append(window("sau chuyển chủ", samples, takeoverDoneMs + 1_000, endMs)).append('\n');
+                    out.append(WalletLoadSamples.window("cửa sổ chuyển chủ", samples, crashAtMs, takeoverDoneMs + 1_000, false)).append('\n');
+                    out.append(WalletLoadSamples.window("sau chuyển chủ", samples, takeoverDoneMs + 1_000, endMs, false)).append('\n');
+                    out.append(WalletLoadSamples.window("nghiệp vụ chuyển chủ", samples, crashAtMs,
+                            takeoverDoneMs + 1_000, true)).append('\n');
+                    out.append(WalletLoadSamples.window("nghiệp vụ sau đổi chủ", samples, takeoverDoneMs + 1_000,
+                            endMs, true)).append('\n');
+                    assertThat(firstOkAfterCrashMs.get()).isNotEqualTo(Long.MAX_VALUE);
                     out.append(takeover).append(String.format(Locale.ROOT, "; lệnh OK đầu tiên trên node-b sau %d ms kể "
                             + "từ lúc giết%n",
-                            firstOkAfterCrashMs - crashAtMs));
+                            firstOkAfterCrashMs.get() - crashAtMs));
                 }
-                out.append(window("toàn bộ", samples, 0, endMs)).append('\n');
+                out.append(WalletLoadSamples.window("toàn bộ", samples, 0, endMs, false)).append('\n');
+                out.append(WalletLoadSamples.window("nghiệp vụ hoàn tất", samples, 0, endMs, true)).append('\n');
+                var total = WalletLoadSamples.summarize(samples);
+                if (dispatch != null) {
+                    long within = WalletLoadSamples.completedBefore(samples, seconds * 1000L);
+                    out.append("bộ phát vòng mở: ").append(dispatch).append('\n');
+                    out.append(String.format(Locale.ROOT, "nghiệp vụ xong trong lịch=%d, sau lịch=%d, "
+                                    + "thời gian thêm đến kết quả cuối (làm tròn lên)=%d ms%n",
+                            within, total.completed() - within, endMs - seconds * 1000L));
+                }
+                out.append(String.format(Locale.ROOT, "lệnh ví=%d, lượt gửi=%d, lệnh cần thử lại=%d, "
+                                + "lượt gửi lại=%d (OVERLOADED=%d, NOT_OWNER=%d, OUTCOME_UNKNOWN=%d), DUPLICATE=%d%n",
+                        total.commands(), total.attempts(), total.retriedCommands(), total.attempts() - total.commands(),
+                        total.overloaded(), total.notOwner(), total.unknown(), total.duplicates()));
                 out.append(String.format(Locale.ROOT, "commit CSDL: %d (%.0f/s); fsync WAL: %d, trung bình %.2f ms; "
                                 + "node-a %s | node-b %s%n", commits, commits * 1000.0 / endMs, walFsync,
                         walFsync == 0 ? 0.0 : walFsyncMicros / 1000.0 / walFsync, a.metrics(),
                         b == null ? "-" : b.metrics()));
-                out.append(String.format(Locale.ROOT, "gửi lại (OUTCOME_UNKNOWN/NOT_OWNER): %d; không đủ tiền: %d; kết "
-                                + "quả lạ: %d; cập nhật HOT trên account: %s%n", retries.get(), rejected.get(),
+                out.append(String.format(Locale.ROOT, "không đủ tiền: %d; kết "
+                                + "quả lạ: %d; cập nhật HOT trên account: %s%n", rejected.get(),
                         mismatchesOrErrors.get(), hot));
                 out.append(String.format(Locale.ROOT, "bút toán chưa áp dụng tối đa: %d; outbox chưa phát tối đa: %d; "
                         + "xả hết sau khi dừng tải: %d ms; sự kiện số dư nhận (đã chống trùng): %d, lượt giao: %d%n",
@@ -444,6 +426,15 @@ class WalletLoadTest {
                     } catch (IOException e) {
                         System.out.println("không ghi được báo cáo: " + e);
                     }
+                }
+                assertThat(total.attempts())
+                        .isEqualTo(a.metrics().submitted() + (b == null ? 0 : b.metrics().submitted()))
+                        .isEqualTo(a.metrics().finished() + (b == null ? 0 : b.metrics().finished()));
+                assertThat(total.overloaded())
+                        .isEqualTo(a.metrics().overloaded() + (b == null ? 0 : b.metrics().overloaded()));
+                if (dispatch != null) {
+                    assertThat(dispatch.started()).isEqualTo(dispatch.offered());
+                    assertThat(total.completed() + rejected.get()).isEqualTo(dispatch.started());
                 }
                 assertThat(violations).isEmpty();
                 assertThat(modelDiff).isEmpty();
