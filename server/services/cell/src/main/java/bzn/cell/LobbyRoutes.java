@@ -27,9 +27,10 @@ public final class LobbyRoutes implements AutoCloseable {
     private static final int PAGE = 50;
     private static final String LIST = """
             SELECT m.room_id, m.module_id, m.game_id, m.archetype, m.rules_version, m.accepting, m.notice,
+                   m.jackpot_id, m.fee_code, m.completed_rounds, m.cancelled_rounds,
                    l.expires_at > statement_timestamp() AS live, f.room_id IS NOT NULL AS fault,
                    (SELECT bzn_dr_admission_state()) AS admission
-              FROM room_module m JOIN room_head h USING(room_id)
+              FROM game_room_catalog m JOIN room_head h USING(room_id)
               LEFT JOIN node_lease l ON l.node_id=h.owner_node
               LEFT JOIN room_faulted f ON f.room_id=m.room_id
              WHERE m.room_id > ? ORDER BY m.room_id LIMIT ?
@@ -54,6 +55,7 @@ public final class LobbyRoutes implements AutoCloseable {
     private final LobbyPresence presence = new LobbyPresence();
     private final Dispatcher updates;
     private final Dispatcher commands;
+    private final RoomReports reports;
 
     public LobbyRoutes(Connection nats, DataSource db, Clock clock) {
         this.nats = nats;
@@ -69,6 +71,8 @@ public final class LobbyRoutes implements AutoCloseable {
         updates.subscribe(Subjects.PRESENCE);
         commands = nats.createDispatcher(this::onRequest);
         commands.subscribe(Subjects.LOBBY, "lobby-workers");
+        reports = new RoomReports(db);
+        reports.start();
     }
 
     private void onRequest(Message message) {
@@ -116,6 +120,9 @@ public final class LobbyRoutes implements AutoCloseable {
                     result.addRooms(LobbyRoom.newBuilder().setRoomId(room).setModuleId(r.getString("module_id"))
                             .setArchetype(r.getString("archetype")).setGameId(r.getLong("game_id"))
                             .setRulesVersion(r.getInt("rules_version")).setNotice(r.getString("notice"))
+                            .setJackpotId(r.getLong("jackpot_id"))
+                            .setFeeCode(java.util.Objects.requireNonNullElse(r.getString("fee_code"), ""))
+                            .setCompletedRounds(r.getLong("completed_rounds")).setCancelledRounds(r.getLong("cancelled_rounds"))
                             .setAvailability(availability(r)).setOnlinePlayers(counts.rooms().getOrDefault(room, 0)));
                 }
             }
@@ -175,6 +182,7 @@ public final class LobbyRoutes implements AutoCloseable {
 
     @Override
     public void close() {
+        reports.close();
         nats.closeDispatcher(commands);
         nats.closeDispatcher(updates);
     }

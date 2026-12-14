@@ -97,6 +97,11 @@ message LobbyRoom {
   RoomAvailability availability = 6;
   uint32 online_players = 7;
   string notice = 8;
+  uint64 jackpot_id = 9;
+  string fee_code = 10;
+  // Đếm từ các quyết định kết quả đã ghi. Báo cáo có thể chậm hơn chủ phòng.
+  uint64 completed_rounds = 11;
+  uint64 cancelled_rounds = 12;
 }
 
 message LobbyListResponse {

@@ -59,6 +59,10 @@ it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng 
       {
         $typeName: "bzn.client.v1alpha1.LobbyRoom",
         roomId: id,
+        jackpotId: 0n,
+        feeCode: "",
+        completedRounds: 0n,
+        cancelledRounds: 0n,
         moduleId: "counter",
         gameId: BigInt(0),
         gameName: "Đếm",

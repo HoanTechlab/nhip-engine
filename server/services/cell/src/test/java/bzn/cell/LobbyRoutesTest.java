@@ -50,7 +50,18 @@ class LobbyRoutesTest {
                         INSERT INTO room_fault(room_id,owner_epoch,node_id,stage,detail)
                         VALUES (1,1,'live','draw','old'),(4,2,'live','draw','private');
                         """);
+                sql.execute("UPDATE room_module SET fee_code='table-test' WHERE room_id=1");
+                sql.execute("SELECT bzn_journal_append(1,2,0,gen_random_uuid(),12::smallint,decode('0200','hex'))");
+                sql.execute("SELECT bzn_journal_append(1,2,1,gen_random_uuid(),12::smallint,decode('0300','hex'))");
                 var page = list(nats, 0);
+                for (int i = 0; i < 40 && page.getRooms(0).getCancelledRounds() == 0; i++) {
+                    Thread.sleep(50);
+                    page = list(nats, 0);
+                }
+                assertThat(page.getRooms(0).getCompletedRounds()).isOne();
+                assertThat(page.getRooms(0).getCancelledRounds()).isOne();
+                assertThat(page.getRooms(0).getFeeCode()).isEqualTo("table-test");
+                assertThat(page.getRooms(0).getJackpotId()).isZero();
                 assertThat(page.getRoomsCount()).isEqualTo(50);
                 for (int i = 0; i < 50; i++) {
                     assertThat(page.getRooms(i).getRoomId()).isEqualTo(i + 1L);

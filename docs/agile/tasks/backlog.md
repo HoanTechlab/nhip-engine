@@ -31,7 +31,7 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | --- | --- | --- |
 | B1 | Khôi phục tới điểm trước huỷ và khớp nhật ký, sổ, mã, thông báo chờ | Đạt bài thử tách thư mục dữ liệu. Chưa diễn tập trên cụm dự phòng |
 | W1 | Mở VIN và XU một lần trước khi cấp phiên. Mất phản hồi hoặc mở đồng thời không đặt lại tiền | Đạt trong môi trường tích hợp cục bộ. Còn nghiệm thu trên nhiều cụm |
-| S1 | Danh mục có chữ ký, hiện diện, bảo trì, thông báo, trò chuyện | Có danh mục phòng phân trang, số người theo tài khoản và quyền theo phòng. Còn kiểm xuyên vùng và gắn lịch sử H1 |
+| S1 | Danh mục có chữ ký, hiện diện, bảo trì, thông báo, trò chuyện | Có danh mục phòng phân trang, số người theo tài khoản và quyền theo phòng. Đã gắn số ván H1, còn kiểm xuyên vùng |
 | C2 | Sảnh mẫu dùng một kết nối cho nhiều trò, hai màn hình chung ví, tự sửa khi lỡ sự kiện cuối | Có khung ứng dụng, thành phần hiển thị và sảnh web. Chưa nghiệm thu hũ và toàn bộ bộ trò theo kế hoạch |
 | E3 | Biên nhận bền và giới hạn lịch sử trong ảnh chụp | Đạt 1.000 và 10.000 ván, gồm đổi chủ trên PostgreSQL. [Biên bản E10-02](../sprints/E10-02.md) |
 
@@ -46,6 +46,7 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | C1 | Vòng đời phòng, nền tảng, đổi mạng và khôi phục | Đạt trên ba trình duyệt, xem [E10-04](../sprints/E10-04.md) |
 | D1 | Bản thử độc lập và ví dụ ngoài repo | Đã kiểm tự động. Cần nghiệm thu bởi người dùng bộ thư viện, xem [E10-04](../sprints/E10-04.md) |
 | A0 | Lượt có tham số, chốt nguyên tử và chống trùng | Đạt trên ví PostgreSQL và hai cổng, xem [E10-05](../sprints/E10-05.md) |
+| H1 | Chiếu sự kiện phòng, đếm ván và phát lại qua con trỏ | Đạt trên PostgreSQL và NATS, xem [E10-06](../sprints/E10-06.md) |
 | A1 | Khớp hai phía, hoàn dư, huỷ trước khi chốt | Đạt trên mô phỏng và PostgreSQL, xem [E10-05](../sprints/E10-05.md) |
 
 ### Engine nạp luật (đã xong)
