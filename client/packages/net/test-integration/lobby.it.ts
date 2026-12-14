@@ -1,6 +1,6 @@
 import { Currency, ErrorCode, RoomAvailability } from "@bzn/protocol";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { InstantRoom, Lobby, StateRoom } from "../src/index.js";
+import { InstantRoom, Lobby, SeatClient, StateRoom } from "../src/index.js";
 import { Harness, makeClient, waitFor } from "./support/harness.js";
 import { actionId } from "./support/two-cells.js";
 
@@ -48,7 +48,24 @@ it("đếm theo tài khoản trên hai cổng, chơi ở hai phòng và chỉ ch
     const partial = new Lobby(a, { ...config, games: config.games.slice(1) });
     expect((await partial.list()).rooms.map((r) => r.gameName)).toEqual(["Bộ đếm"]);
     await Promise.all([a.joinRoom(room), b.joinRoom(room)]);
+    const seats = new SeatClient(a, room + 100n);
+    const twin = new SeatClient(b, room + 100n);
+    await expect(seats.list()).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
     const snapshot = await counter.join();
+    await b.joinRoom(room + 100n);
+    const reservationId = actionId();
+    const held = await seats.reserve(0, reservationId);
+    expect(held.capacity).toBe(2);
+    expect(held.occupied[0]).toMatchObject({ reservationId, confirmed: false });
+    const claim = { position: 0, reservationId };
+    expect((await twin.confirm(claim)).occupied[0]?.confirmed).toBe(true);
+    await b.leaveRoom(room + 100n);
+    await b.joinRoom(room + 100n);
+    expect((await twin.list()).occupied[0]).toMatchObject({ reservationId, confirmed: true });
+    await expect(seats.reserve(1, actionId())).rejects.toMatchObject({ code: ErrorCode.STALE_STATE });
+    expect((await seats.release(claim)).occupied).toEqual([]);
+    expect((await twin.release(claim)).occupied).toEqual([]);
+    await b.leaveRoom(room + 100n);
     await counter.command("019ae9a4-3c00-7000-8000-000000000045", BigInt(snapshot.version), 1, Uint8Array.of(4));
     const next = await counter.state();
     expect(new DataView(next.state.buffer, next.state.byteOffset).getBigInt64(0)).toBe(4n);

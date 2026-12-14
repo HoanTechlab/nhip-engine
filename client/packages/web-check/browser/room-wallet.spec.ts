@@ -19,6 +19,11 @@ test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chơi ba ph�
     await page.locator("#catalog button").first().click();
     await page.locator("#catalog button").nth(1).click();
     await expect(page.locator("#open article")).toHaveCount(2);
+    await page.getByRole("button", { name: "Giữ ghế 1" }).click();
+    await page.getByRole("button", { name: "Xác nhận ghế 1" }).click();
+    await expect(page.getByRole("button", { name: "Giữ ghế 2" })).toBeDisabled();
+    await page.getByRole("button", { name: "Trả ghế 1" }).click();
+    await expect(page.getByRole("button", { name: "Giữ ghế 2" })).toBeEnabled();
     await page.getByRole("button", { name: "Tăng 1" }).click();
     await expect(page.locator("#open article").last().locator(".action p")).toHaveText("1");
     await page.getByRole("button", { name: "Chơi 10 VIN" }).click();

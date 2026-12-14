@@ -10,6 +10,7 @@ import {
   Lobby,
   type LobbySnapshot,
   RoundKit,
+  SeatClient,
   StateRoom,
   type Timers,
 } from "@bzn/net";
@@ -23,6 +24,7 @@ type Client = RoundKit | StateRoom | InstantKit;
 export interface OpenRoom extends RoomScope {
   readonly id: bigint;
   readonly client: Client;
+  readonly seats?: SeatClient;
   readonly messages: ReadSignal<readonly RoomChatEvent[]>;
   chat(text: string): Promise<void>;
 }
@@ -230,6 +232,7 @@ export class AppShell {
       const handle: OpenRoom = {
         id,
         client,
+        ...(room.seatCapacity > 0 ? { seats: new SeatClient(this.connection, id) } : {}),
         messages,
         get active() {
           return scope.active;

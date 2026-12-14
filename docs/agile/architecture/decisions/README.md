@@ -41,3 +41,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0034 | Nguồn tiền và công bố số hũ | W7 | [0034-jackpot-tiers.md](0034-jackpot-tiers.md) |
 | 0035 | Chuyển tiền giữa các phân vùng ví | W3 | [0035-wallet-transfers.md](0035-wallet-transfers.md) |
 | 0036 | Ký quỹ theo lần nhận ghế và quyết toán bàn | W4 | [0036-table-escrow.md](0036-table-escrow.md) |
+| 0037 | Giữ ghế theo tài khoản và vào lại từ thiết bị khác | S2 | [0037-seat-reservations.md](0037-seat-reservations.md) |
