@@ -1,7 +1,8 @@
-import { ErrorCode, RoomAvailability } from "@bzn/protocol";
+import { Currency, ErrorCode, RoomAvailability } from "@bzn/protocol";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { Lobby, StateRoom } from "../src/index.js";
+import { InstantRoom, Lobby, StateRoom } from "../src/index.js";
 import { Harness, makeClient, waitFor } from "./support/harness.js";
+import { actionId } from "./support/two-cells.js";
 
 let h: Harness;
 beforeAll(async () => {
@@ -66,6 +67,30 @@ it("đếm theo tài khoản trên hai cổng, chơi ở hai phòng và chỉ ch
       .poll(async () => (await lobby.list()).rooms.map((r) => r.onlinePlayers), { timeout: 10_000 })
       .toEqual([0, 0]);
     expect((await h.roundLedger()).intents).toBe(0);
+
+    const first = new InstantRoom(a, room + 200n);
+    const second = new InstantRoom(b, room + 200n);
+    await Promise.all([first.join(), second.join()]);
+    const id = actionId();
+    await expect(
+      first.spin("019ae9a4-3c00-7000-8000-000000000046", 10n, Currency.VIN, Uint8Array.of(2)),
+    ).rejects.toMatchObject({ code: ErrorCode.ACTION_EXPIRED });
+    await expect(first.spin(id, 10n, Currency.VIN, Uint8Array.of(4))).rejects.toMatchObject({
+      code: ErrorCode.INVALID_ARGUMENT,
+    });
+    const [left, right] = await Promise.all([
+      first.spin(id, 10n, Currency.VIN, Uint8Array.of(2)),
+      second.spin(id, 10n, Currency.VIN, Uint8Array.of(2)),
+    ]);
+    expect(left).toEqual(right);
+    expect(left).toMatchObject({ values: [2], payout: 2n });
+    await expect(second.spin(id, 10n, Currency.VIN, Uint8Array.of(3))).rejects.toMatchObject({
+      code: ErrorCode.DUPLICATE_ACTION_MISMATCH,
+    });
+    const balances = await b.refreshBalances();
+    expect(balances.find((x) => x.currency === Currency.VIN)?.amount).toBe(992n);
+    expect(balances.find((x) => x.currency === Currency.XU)?.amount).toBe(80n);
+    await Promise.all([first.leave(), second.leave()]);
   } finally {
     stop();
     a.stop();

@@ -24,6 +24,7 @@ public final class BetLedger {
     private static final byte SNAPSHOT_WITH_GAMES = 3;
     private static final byte SNAPSHOT_VARIABLE_SPINS = 4;
     private static final byte SNAPSHOT_RULES = 6;
+    private static final byte SNAPSHOT_PARAMETERS = 7;
 
     public enum Status {
         INTENT, HELD, REJECTED, EXCLUDING, EXCLUDED;
@@ -412,13 +413,15 @@ public final class BetLedger {
                     out.writeLong(result.round());
                     out.writeInt(result.value());
                     out.writeLong(result.reopenAt());
-                    if (version == SNAPSHOT_RULES) {
+                    if (version >= SNAPSHOT_RULES) {
                         out.writeInt(result.rulesVersion());
                     }
                 }
                 out.writeInt(spins.size());
                 for (Spin spin : spins.values()) {
-                    if (version == SNAPSHOT_RULES) {
+                    if (version == SNAPSHOT_PARAMETERS) {
+                        BetRoomCodec.writeParameterizedSpin(out, spin.intent());
+                    } else if (version == SNAPSHOT_RULES) {
                         BetRoomCodec.writeVersionedSpin(out, spin.intent());
                     } else {
                         BetRoomCodec.writeSpin(out, spin.intent(), version == SNAPSHOT_WITH_GAMES);
@@ -438,6 +441,9 @@ public final class BetLedger {
         if (!games) {
             return settlements.isEmpty() ? BetRoomCodec.VERSION : SNAPSHOT_WITH_SETTLEMENTS;
         }
+        if (spins.values().stream().anyMatch(s -> !s.intent().parametersHash().isEmpty())) {
+            return SNAPSHOT_PARAMETERS;
+        }
         if (resultVersion() > 0 || spins.values().stream().anyMatch(s -> s.intent().rulesVersion() != 1)) {
             return SNAPSHOT_RULES;
         }
@@ -447,7 +453,8 @@ public final class BetLedger {
 
     static BetLedger decode(byte[] bytes) {
         byte version = bytes.length == 0 ? 0 : bytes[0];
-        if (version < BetRoomCodec.VERSION || version > SNAPSHOT_VARIABLE_SPINS && version != SNAPSHOT_RULES) {
+        if (version < BetRoomCodec.VERSION || version > SNAPSHOT_VARIABLE_SPINS
+                && version != SNAPSHOT_RULES && version != SNAPSHOT_PARAMETERS) {
             throw new IllegalStateException("unsupported snapshot version " + version);
         }
         boolean games = version >= SNAPSHOT_WITH_GAMES;
@@ -496,12 +503,15 @@ public final class BetLedger {
                 }
                 if (in.readBoolean()) {
                     l.result = new BetRoomCodec.Result(in.readLong(), in.readInt(), in.readLong(),
-                            version == SNAPSHOT_RULES ? in.readInt() : 0);
+                            version >= SNAPSHOT_RULES ? in.readInt() : 0);
                 }
                 int count = in.readInt();
                 for (int k = 0; k < count; k++) {
-                    SpinIntent intent = version == SNAPSHOT_RULES ? BetRoomCodec.readVersionedSpin(in)
-                            : BetRoomCodec.readSpin(in, version == SNAPSHOT_WITH_GAMES);
+                    SpinIntent intent = switch (version) {
+                        case SNAPSHOT_PARAMETERS -> BetRoomCodec.readParameterizedSpin(in);
+                        case SNAPSHOT_RULES -> BetRoomCodec.readVersionedSpin(in);
+                        default -> BetRoomCodec.readSpin(in, version == SNAPSHOT_WITH_GAMES);
+                    };
                     long seq = in.readLong();
                     long epoch = in.readLong();
                     l.addSpin(new Spin(intent, seq, epoch, in.readBoolean() ? BetRoomCodec.readSpinOutcome(in) : null));

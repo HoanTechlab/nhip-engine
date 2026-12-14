@@ -23,11 +23,22 @@ export function checkActionSize(op: number, body: Uint8Array, room: bigint, limi
 
 /** Kiểm cả số lần xuất hiện. Bộ giải mã protobuf thường chỉ giữ trường đơn cuối cùng. */
 export function validateAction(op: number, body: Uint8Array, actionId: string) {
-  if (op !== RoundOp.BET && op !== InstantOp.SPIN && op !== StateOp.COMMAND) return;
+  if (op !== RoundOp.BET && op !== InstantOp.SPIN && op !== InstantOp.SPIN_WITH_PARAMETERS && op !== StateOp.COMMAND)
+    return;
   const reader = new BinaryReader(body);
   let valid = false;
+  let hasParameters = false;
   while (reader.pos < reader.len) {
     const [field, type] = reader.tag();
+    if (field === 4 && (op === InstantOp.SPIN || op === InstantOp.SPIN_WITH_PARAMETERS)) {
+      if (hasParameters || type !== WireType.LengthDelimited || op !== InstantOp.SPIN_WITH_PARAMETERS) {
+        throw new BznNetError("Tham số lượt không khớp mã lệnh", { retryable: false });
+      }
+      const length = reader.bytes().length;
+      if (length < 1 || length > 1024) throw new BznNetError("Độ dài tham số lượt không hợp lệ", { retryable: false });
+      hasParameters = true;
+      continue;
+    }
     if (field !== 1) {
       reader.skip(type, field);
       continue;
@@ -37,6 +48,8 @@ export function validateAction(op: number, body: Uint8Array, actionId: string) {
     }
     valid = true;
   }
+  if (op === InstantOp.SPIN_WITH_PARAMETERS && !hasParameters)
+    throw new BznNetError("Thiếu tham số lượt", { retryable: false });
   if (!valid || !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(actionId)) {
     throw new BznNetError("Cần actionId UUIDv7", { retryable: false });
   }

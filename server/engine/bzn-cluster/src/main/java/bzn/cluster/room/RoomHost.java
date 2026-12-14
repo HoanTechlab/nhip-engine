@@ -14,7 +14,9 @@ import bzn.journal.ReceiptStore.Key;
 import bzn.journal.Snapshot;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,7 +59,32 @@ public final class RoomHost {
         }
     }
 
-    public record PlaySpin(UUID actionId, long userId, int currency, long amount) {
+    public record PlaySpin(UUID actionId, long userId, int currency, long amount, byte[] parameters) {
+        public PlaySpin(UUID actionId, long userId, int currency, long amount) {
+            this(actionId, userId, currency, amount, new byte[0]);
+        }
+
+        public PlaySpin {
+            if (parameters.length > InstantRules.MAX_PARAMETERS) {
+                throw new IllegalArgumentException("Tham số lượt vượt giới hạn");
+            }
+            parameters = parameters.clone();
+        }
+
+        @Override public byte[] parameters() { return parameters.clone(); }
+
+        String parametersHash() {
+            return parameters.length == 0 ? "" : HexFormat.of().formatHex(ReceiptCodec.hash(parameters));
+        }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof PlaySpin s && actionId.equals(s.actionId) && userId == s.userId
+                    && currency == s.currency && amount == s.amount && Arrays.equals(parameters, s.parameters);
+        }
+
+        @Override public int hashCode() {
+            return 31 * actionId.hashCode() + Arrays.hashCode(parameters);
+        }
     }
 
     public enum SpinStatus { COMMITTED, REJECTED, MOVED, MISMATCH, INVALID, UNAVAILABLE, RATE_LIMITED, EXPIRED }

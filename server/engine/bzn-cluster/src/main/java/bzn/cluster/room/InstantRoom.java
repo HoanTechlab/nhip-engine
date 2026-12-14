@@ -66,7 +66,7 @@ final class InstantRoom {
         if (existing != null) {
             var intent = existing.intent();
             if (intent.userId() != cmd.userId() || intent.currency() != cmd.currency()
-                    || intent.amount() != cmd.amount()) {
+                    || intent.amount() != cmd.amount() || !intent.parametersHash().equals(cmd.parametersHash())) {
                 io.reply(replyTo, new SpinReply(SpinStatus.MISMATCH, null, 0));
             } else if (existing.outcome() != null) {
                 io.reply(replyTo, spinReply(existing));
@@ -86,7 +86,7 @@ final class InstantRoom {
         }
         boolean accepted;
         try {
-            accepted = cmd.amount() > 0 && rules.accepts(cmd.amount());
+            accepted = cmd.amount() > 0 && rules.accepts(cmd.currency(), cmd.amount(), cmd.parameters());
         } catch (IllegalArgumentException invalid) {
             accepted = false;
         } catch (RuntimeException ruleError) {
@@ -105,7 +105,7 @@ final class InstantRoom {
         // Module có thể từ chối tham số chi tiết. Chỉ đưa lệnh vào hàng chờ khi đã có kết quả hợp lệ.
         InstantRules.Draw draw;
         try {
-            draw = rules.draw(cmd.currency(), cmd.amount());
+            draw = rules.draw(cmd.currency(), cmd.amount(), cmd.parameters());
         } catch (IllegalArgumentException invalid) {
             io.reply(replyTo, new SpinReply(SpinStatus.INVALID, null, 0));
             return null;
@@ -115,7 +115,8 @@ final class InstantRoom {
             io.reply(replyTo, new SpinReply(SpinStatus.UNAVAILABLE, null, 0));
             return null;
         }
-        var spin = new SpinIntent(ids.next(), cmd.actionId(), cmd.userId(), cmd.currency(), cmd.amount(), draw, rules.version());
+        var spin = new SpinIntent(ids.next(), cmd.actionId(), cmd.userId(), cmd.currency(), cmd.amount(),
+                draw, rules.version(), cmd.parametersHash());
         var record = BetRoomCodec.spin(ids.next(), spin);
         queuedActions.put(cmd.actionId(), cmd);
         waitForSpin(cmd, replyTo);
