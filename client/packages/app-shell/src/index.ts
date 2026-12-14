@@ -1,3 +1,4 @@
+import { GameSessions, type RoomScope } from "@bzn/game-sdk";
 import {
   type AppConfig,
   Connection,
@@ -12,18 +13,18 @@ import {
   StateRoom,
   type Timers,
 } from "@bzn/net";
+import { bindForeground, type Lifecycle } from "@bzn/platform";
 import { RoomAvailability, type RoomChatEvent } from "@bzn/protocol";
 import { BalanceStore, bindConnection, type ReadSignal, SessionStore, signal } from "@bzn/state";
 
-type Options = Omit<ConnectionOptions, "urls" | "storage"> & { storage: KeyValueStorage };
+type Options = Omit<ConnectionOptions, "urls" | "storage"> & { storage: KeyValueStorage; lifecycle?: Lifecycle };
 type Client = RoundRoom | StateRoom | InstantRoom;
 
-export interface OpenRoom {
+export interface OpenRoom extends RoomScope {
   readonly id: bigint;
   readonly client: Client;
   readonly messages: ReadSignal<readonly RoomChatEvent[]>;
   chat(text: string): Promise<void>;
-  leave(): Promise<void>;
 }
 
 function game(connection: Connection, room: ListedRoom): Client {
@@ -53,8 +54,8 @@ export class AppShell {
   private readonly lobby: Lobby;
   private readonly timers: Timers;
   private readonly cleanup: (() => void)[];
-  private readonly subscriptions = new Map<bigint, () => void>();
-  private readonly opening = new Set<bigint>();
+  private readonly games = new GameSessions<OpenRoom>();
+  private account: bigint | undefined;
   private closed = false;
   private timer: unknown;
   private presenceTimer: unknown;
@@ -71,8 +72,15 @@ export class AppShell {
     this.lobby = new Lobby(conn, config);
     this.cleanup = [
       bindConnection(conn, { balances: this.balances, session: this.session }),
-      conn.on("resynced", ({ failedRooms }) => {
-        for (const id of failedRooms) this.detach(BigInt(id));
+      conn.on("authenticated", ({ userId }) => {
+        if (this.account !== undefined && this.account !== userId) {
+          this.close();
+          return;
+        }
+        this.account = userId;
+      }),
+      conn.on("roomRejected", ({ room }) => {
+        void this.games.leave(room).catch(() => undefined);
       }),
       conn.on("disconnected", () => this.listing.set(undefined)),
       conn.on("state", ({ state }) => {
@@ -82,6 +90,14 @@ export class AppShell {
         }
       }),
     ];
+    if (options.lifecycle)
+      this.cleanup.push(
+        bindForeground(
+          options.lifecycle,
+          () => this.onForeground(),
+          options.onHandlerError ?? (() => this.listing.set(undefined)),
+        ),
+      );
   }
 
   async start(): Promise<LobbySnapshot> {
@@ -146,7 +162,7 @@ export class AppShell {
   async enter(id: bigint): Promise<OpenRoom> {
     const current = this.membership.get().find((r) => r.id === id);
     if (current) return current;
-    if (this.opening.has(id)) throw new Error("Đang vào phòng");
+    if (this.closed) throw new Error("Phiên đã đóng");
     const room = this.listing.get()?.rooms.find((r) => BigInt(r.roomId) === id);
     if (
       !room ||
@@ -157,46 +173,38 @@ export class AppShell {
       throw new Error("Phòng chưa sẵn sàng");
     }
     const client = game(this.connection, room);
-    this.opening.add(id);
-    try {
-      await client.join();
+    return this.games.enter<unknown>(client, (scope) => {
       if (this.closed) throw new Error("Phiên đã đóng");
       const messages = signal<readonly RoomChatEvent[]>([]);
-      const off = this.lobby.watchChat(id, (event) => messages.set([...messages.get().slice(-49), event]));
-      this.subscriptions.set(id, () => {
-        off();
-        messages.set([]);
-      });
+      scope.subscribe(() => this.lobby.watchChat(id, (event) => messages.set([...messages.get().slice(-49), event])));
       const handle: OpenRoom = {
         id,
         client,
         messages,
+        get active() {
+          return scope.active;
+        },
+        subscribe: scope.subscribe,
+        leave: scope.leave,
         chat: async (text) => {
-          if (!this.membership.get().includes(handle)) throw new Error("Đã rời phòng");
+          if (!scope.active) throw new Error("Đã rời phòng");
           await this.lobby.chat(id, text);
         },
-        leave: async () => {
-          if (!this.membership.get().includes(handle)) return;
-          this.detach(id);
-          await client.leave();
-        },
       };
+      scope.subscribe(() => () => {
+        messages.set([]);
+        this.membership.set(this.membership.get().filter((r) => r !== handle));
+        this.refreshPresence();
+      });
       this.membership.set([...this.membership.get(), handle]);
       this.refreshPresence();
       return handle;
-    } catch (error) {
-      if (this.connection.joinedRooms.includes(id)) await client.leave().catch(() => undefined);
-      throw error;
-    } finally {
-      this.opening.delete(id);
-    }
+    });
   }
 
-  private detach(id: bigint) {
-    this.subscriptions.get(id)?.();
-    this.subscriptions.delete(id);
-    this.refreshPresence();
-    this.membership.set(this.membership.get().filter((r) => r.id !== id));
+  /** Dùng cả khi yêu cầu vào phòng vẫn đang chờ. */
+  leave(id: bigint): Promise<void> {
+    return this.games.leave(id);
   }
 
   close(): void {
@@ -204,7 +212,7 @@ export class AppShell {
     this.closed = true;
     this.timers.clearTimeout(this.presenceTimer);
     this.timers.clearTimeout(this.timer);
-    for (const id of this.subscriptions.keys()) this.detach(id);
+    void this.games.close().catch(() => undefined);
     this.listing.set(undefined);
     this.connection.signOut();
     for (const off of this.cleanup) off();

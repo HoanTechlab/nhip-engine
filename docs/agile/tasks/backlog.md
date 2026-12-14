@@ -43,6 +43,7 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | E5 | Hạn tuyệt đối và phiên bản luật của kết quả có thể phát lại | Đạt kiểm cục bộ, xem [E10-03](../sprints/E10-03.md) |
 | E6 | Ràng buộc mã băm gói luật với phiên bản, loại và quyền đọc | Đạt kiểm nâng trong bảo trì với PostgreSQL, xem [E10-03](../sprints/E10-03.md) |
 | P1 | Thương lượng phiên bản, giới hạn khung và một mã thao tác duy nhất | Đạt với hai phiên bản và hai cổng, xem [E10-03](../sprints/E10-03.md) |
+| C1 | Vòng đời phòng, nền tảng, đổi mạng và khôi phục | Đạt trên ba trình duyệt, xem [E10-04](../sprints/E10-04.md) |
 
 ### Engine nạp luật (đã xong)
 

@@ -142,6 +142,8 @@ export interface ConnectionEvents {
   balance: { eventId: string; balance: Balance };
   /** Ảnh chụp của một phòng vừa vào (`joinRoom`). Đồng bộ lại đi qua `resynced`. */
   roomSnapshot: { snapshot: RoomSnapshotResponse };
+  /** Yêu cầu vào lại bị từ chối dứt khoát. Lỗi tạm thời vẫn được thử lại riêng. */
+  roomRejected: { room: bigint; error: GatewayError };
   disconnected: { reason: string; url: string };
   draining: { url: string };
   gap: { expected: bigint; received: bigint };
@@ -969,6 +971,7 @@ export class Connection {
       if (error instanceof GatewayError && !isTransientForAction(error)) {
         if (this.hasPendingIn(room)) this.recovering.set(room, { body, paused: true });
         else this.recovering.delete(room);
+        this.emitter.emit("roomRejected", { room, error });
         this.emitter.emit("error", { error, where: `room ${room}` });
         return;
       }

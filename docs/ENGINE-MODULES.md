@@ -128,3 +128,28 @@ mã ví, tên luật, kiểu phòng hoặc phạm vi dữ liệu riêng.
 3. Nâng đủ các phòng dùng gói đó, xác minh cấu hình trên từng máy, kiểm tra nhận chủ và phát lại
    trước khi mở nhận lệnh. Lệnh nâng để phòng ở chế độ bảo trì. Đã ghi dữ liệu mới thì không hạ JAR cũ
    trực tiếp. Xem [ADR-0029](agile/architecture/decisions/0029-module-binding.md).
+
+## Vòng đời ứng dụng và phòng
+
+`@bzn/platform` cung cấp `browserLifecycle(window, document, navigator)`. Truyền vào tuỳ chọn
+`lifecycle` của `AppShell` để đồng bộ khi ra tiền cảnh, có mạng lại hoặc đổi mạng. Khi đóng sảnh,
+các hàm lắng nghe sẽ được gỡ. Nền tảng khác triển khai `Lifecycle` với `current` và `watch`.
+Trên web, dùng `WebIdentity` với cookie làm mới HttpOnly. `SessionSecrets` chỉ giữ trong bộ nhớ
+theo môi trường và tài khoản. Để giữ sau khi thoát ứng dụng gốc, cung cấp `SecretProvider`
+kết nối kho bảo mật của hệ điều hành. Kho lệnh chờ dùng riêng, không ghi token vào đó.
+
+Bộ quản lý `GameSessions` trong `@bzn/game-sdk` cấp một phiên cho mỗi phòng. Sảnh tự dùng bộ này.
+`enter` đồng thời trả cùng phiên. `leave` huỷ các đăng ký ngay và đợi lần vào đang chạy hoàn tất.
+Để rời trước khi nhận được đối tượng phòng, dùng `shell.leave(id)`. Ví dụ sau dùng sảnh và lớp `StateRoom` từ `@bzn/net`.
+
+```ts
+const room = await shell.enter(id);
+const client = room.client;
+if (client instanceof StateRoom) {
+  room.subscribe(() => client.watch(render));
+}
+await room.leave();
+```
+
+Khi mất ảnh tạm thời, kết nối thử lại riêng phòng đó. Khi bị từ chối quyền vào lại, sảnh đóng
+phiên phòng và xoá đăng ký. Không xoá lệnh tiền đang chờ. Đổi tài khoản cần tạo sảnh mới.
