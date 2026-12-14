@@ -4,6 +4,7 @@ import bzn.core.time.Clock;
 import bzn.wallet.WalletSchema;
 import bzn.wallet.api.AccountIds;
 import bzn.wallet.pg.PgWalletService;
+import bzn.wallet.pg.WalletTransfers;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.nats.client.Connection;
@@ -136,6 +137,7 @@ public final class WalletMain {
                  var directory = new WalletOwnerRoutes(nats, region, pool, managed);
                  var players = new PlayerWalletRoutes(nats, region, wallet);
                  var balances = new WalletBalanceRoutes(nats, wallet);
+                 var transfers = new WalletTransfers(wallet).startRecovery();
                  var jackpots = new JackpotPublisher(nats, region, pool)) {
                 nats.flush(NATS_TIMEOUT);
                 if (managed) {
