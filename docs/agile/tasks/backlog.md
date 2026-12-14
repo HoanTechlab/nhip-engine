@@ -56,6 +56,12 @@ Kết quả, số liệu và các điều kiện còn mở ở [biên bản E10-
 | --- | --- | --- |
 | W3 | Mỗi chủ ghi phần mình, phát lại từng chặng và khớp số trung chuyển | Đạt cục bộ, xem [E10-08](../sprints/E10-08.md) |
 
+### Đợt V · Bàn và ký quỹ
+
+| ID | Điều kiện nghiệm thu | Kết quả |
+| --- | --- | --- |
+| W4 | Hai bàn tranh cùng tiền, quyết toán khớp phí và hoàn ra một lần | Đạt kiểm ví nội bộ, xem [E10-08](../sprints/E10-08.md) |
+
 ### Engine nạp luật (đã xong)
 
 | ID | Phụ trách | Tiêu chí chấp nhận | Trạng thái |

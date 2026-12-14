@@ -67,7 +67,7 @@ final class Applier implements Runnable {
     private List<Target> load(Connection c) throws SQLException {
         List<Target> out = new ArrayList<>();
         try (PreparedStatement ps = c.prepareStatement(
-                "SELECT account_id, partition_id FROM account WHERE aggregate AND partition_id = ANY(?) ORDER BY 1")) {
+                "SELECT account_id, partition_id FROM account WHERE aggregate AND kind<>8 AND partition_id = ANY(?) ORDER BY 1")) {
             ps.setArray(1, c.createArrayOf("int4", PgWalletService.box(service.ownedPartitions())));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {

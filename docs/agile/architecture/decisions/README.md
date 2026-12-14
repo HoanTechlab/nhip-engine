@@ -40,3 +40,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0033 | Danh mục chung và lịch sử sự kiện phòng | H1 | [0033-room-reports.md](0033-room-reports.md) |
 | 0034 | Nguồn tiền và công bố số hũ | W7 | [0034-jackpot-tiers.md](0034-jackpot-tiers.md) |
 | 0035 | Chuyển tiền giữa các phân vùng ví | W3 | [0035-wallet-transfers.md](0035-wallet-transfers.md) |
+| 0036 | Ký quỹ theo lần nhận ghế và quyết toán bàn | W4 | [0036-table-escrow.md](0036-table-escrow.md) |
