@@ -224,6 +224,96 @@ class LobbyRoutesTest {
         }
     }
 
+    @Test
+    @SuppressWarnings("try")
+    void blockedLobbyChatDoesNotBlockRoomChatCatalogOrSeatsAndHistoryStaysOrdered() throws Exception {
+        try (var pg = BznContainers.postgres(); var broker = BznContainers.nats()) {
+            pg.start();
+            broker.start();
+            var ds = new PGSimpleDataSource();
+            ds.setURL(pg.getJdbcUrl());
+            ds.setUser(pg.getUsername());
+            ds.setPassword(pg.getPassword());
+            JournalSchema.migrate(ds);
+            var bus = Nats.connect(BznContainers.natsUrl(broker));
+            try (var c = ds.getConnection(); var sql = c.createStatement();
+                 var lobby = new LobbyRoutes(bus, ds, Clock.system())) {
+                bus.flush(Duration.ofSeconds(3));
+                sql.execute("""
+                        INSERT INTO node_lease(node_id,cell,expires_at) VALUES ('live','a',now()+interval '1 hour');
+                        INSERT INTO room_head(room_id,owner_node,owner_epoch) VALUES (3,'live',1),(4,'live',1);
+                        INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms,accepting)
+                        VALUES (3,'test',1,'state',1,1000,true),(4,'test',1,'state',1,1000,true);
+                        INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES (3,2,30000),(4,2,30000);
+                        """);
+                c.setAutoCommit(false);
+                sql.execute("SELECT pg_advisory_xact_lock(hashtextextended('chat:0',0))");
+                var headers = new Headers().add(NatsHeaders.USER, "15");
+                var text = RoomChatRequest.newBuilder().setText("xin chào").build();
+                var chat = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE)
+                        .setBody(text.toByteString()).build();
+                var sent = bus.requestWithTimeout(Subjects.LOBBY, headers, chat.toByteArray(), Duration.ofSeconds(4));
+                awaitBlocked(sql);
+                var history = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE).build();
+                var read = bus.requestWithTimeout(Subjects.LOBBY, headers, history.toByteArray(), Duration.ofSeconds(4));
+                var member = new Headers().add(NatsHeaders.USER, "16").add(NatsHeaders.JOINED_ROOM, "3");
+                var local = chat.toBuilder().setRoom(3).setOp(SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE).build();
+                assertThat(request(bus, member, local).hasError()).isFalse();
+                assertThat(list(bus, 0).getRoomsCount()).isEqualTo(2);
+                String seat = bzn.core.id.Uuid7Generator.system().next().toString();
+                var reservation = request(bus, member, seats(SeatAction.SEAT_ACTION_RESERVE, seat, 1));
+                assertThat(reservation.hasError()).isFalse();
+                assertThat(SeatSnapshot.parseFrom(reservation.getBody()).getOccupied(0).getReservationId()).isEqualTo(seat);
+                assertThat(sent.isDone()).isFalse();
+                assertThat(read.isDone()).isFalse();
+                c.rollback();
+                assertThat(Envelope.parseFrom(sent.get(3, TimeUnit.SECONDS).getData()).hasError()).isFalse();
+                var reply = Envelope.parseFrom(read.get(3, TimeUnit.SECONDS).getData());
+                assertThat(ChatHistory.parseFrom(reply.getBody()).getMessages(0).getText()).isEqualTo(text.getText());
+
+                // Khóa kéo dài phải nhả luồng xử lý. Lệnh đã báo lỗi không được phát tin muộn.
+                sql.execute("SELECT pg_advisory_xact_lock(hashtextextended('chat:0',0))");
+                var blocked = bus.requestWithTimeout(Subjects.LOBBY, headers, chat.toByteArray(), Duration.ofSeconds(4));
+                var queued = bus.requestWithTimeout(Subjects.LOBBY, headers, chat.toByteArray(), Duration.ofSeconds(4));
+                for (var future : java.util.List.of(blocked, queued)) {
+                    var result = Envelope.parseFrom(future.get(3, TimeUnit.SECONDS).getData());
+                    assertThat(result.getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_UNAVAILABLE);
+                }
+                c.rollback();
+                assertThat(ChatHistory.parseFrom(request(bus, headers, history).getBody()).getMessagesCount()).isOne();
+
+                // Chờ một hàng ghế không chiếm hết luồng đặt phòng khác.
+                sql.execute("SELECT FROM room_seating WHERE room_id=3 FOR UPDATE");
+                var lookup = seats(SeatAction.SEAT_ACTION_LIST, "", 0);
+                var delayed = bus.requestWithTimeout(Subjects.LOBBY, member, lookup.toByteArray(), Duration.ofSeconds(4));
+                awaitBlocked(sql);
+                var other = new Headers().add(NatsHeaders.USER, "17").add(NatsHeaders.JOINED_ROOM, "4");
+                var key = bzn.core.id.Uuid7Generator.system().next().toString();
+                var next = seats(SeatAction.SEAT_ACTION_RESERVE, key, 1).toBuilder().setRoom(4).build();
+                assertThat(request(bus, other, next).hasError()).isFalse();
+                assertThat(delayed.isDone()).isFalse();
+                c.rollback();
+                assertThat(Envelope.parseFrom(delayed.get(3, TimeUnit.SECONDS).getData()).hasError()).isFalse();
+            } finally {
+                bus.close();
+            }
+        }
+    }
+
+    private static void awaitBlocked(java.sql.Statement sql) throws Exception {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (true) {
+            sql.execute("SELECT pg_stat_clear_snapshot()");
+            try (var r = sql.executeQuery("""
+                    SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))
+                    """)) {
+                if (r.next()) break;
+            }
+            if (System.nanoTime() >= until) throw new AssertionError("Chưa thấy yêu cầu chờ khóa");
+            Thread.sleep(10);
+        }
+    }
+
     private static Envelope seats(SeatAction action, String key, int position) {
         var request = SeatRequest.newBuilder().setAction(action).setPosition(position).setReservationId(key).build();
         return Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE).setRoom(3)

@@ -19,6 +19,10 @@ final class RequestUser {
     }
 
     static boolean allowed(java.sql.Connection c, long user, long issued) throws java.sql.SQLException {
+        // Áp dụng riêng cho giao dịch sảnh hiện tại, kể cả khóa kênh hoặc khóa ghế sau bước kiểm quyền.
+        try (var limit = c.createStatement()) {
+            limit.execute("SET LOCAL lock_timeout = '1200ms'");
+        }
         try (var q = c.prepareStatement("SELECT bzn_lock_player(?,?)")) {
             q.setLong(1, user);
             q.setLong(2, issued);

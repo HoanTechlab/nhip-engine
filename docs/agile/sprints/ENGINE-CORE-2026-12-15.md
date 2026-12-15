@@ -167,3 +167,7 @@ So sánh A (`2893796`, đã kiểm người chơi với V13) và B (V13, ghép t
 Trung vị tăng 16,2%. Số lượt bộ phát bỏ giảm từ 251.398 xuống 140.628 trên 918.000 lượt mỗi bản. B hoàn tất 776.406 giao dịch trong lịch và 966 sau mốc, tổng 1.010.620 lệnh. Không có lượt lỡ lịch vì hết giờ phát, phản hồi quá tải, từ chối sau khi gửi, thử lại, lỗi, mất xác nhận, sai trạng thái, lệch số dư hoặc vi phạm sổ. Bài lỗi riêng ép hỏng SQL ở giữa nhóm và kiểm 15 biến động đúng thứ tự sau hoàn tác, thử lại và gửi trùng.
 
 Một cặp đối chứng tải nhẹ B, A ở mức 2.000 mỗi giây, cùng điều kiện, đều xử lý đủ 60.000 giao dịch và 78.000 lệnh, không bỏ lượt hoặc sai sổ. p99 giao dịch lần lượt 46,847 và 56,831 ms. p99 lệnh 34,559 và 45,055 ms. Chỉ có một cặp ở tải nhẹ. **Chưa đạt L3** vì còn bỏ lượt ở tải cao và p99 vượt 20 ms. Chưa đo dài trên cụm Q1.
+
+## K3, K3a, K6 · Tách hàng chờ chat, ghế và danh sách phòng
+
+Bản cũ hết thời gian chờ khi gửi tin phòng trong lúc giữ khóa chat sảnh. Đã kiểm với PostgreSQL và NATS sau khi tách hàng. Chat phòng, xem sảnh và giữ ghế trả lời trong khi chat sảnh còn bị chặn. Lịch sử sảnh đọc sau tin vừa gửi. Khi giữ khóa quá lâu, lệnh đang chạy và lệnh quá tuổi trong hàng đều báo không sẵn sàng và không ghi tin muộn. Giữ khóa ghế phòng 3 vẫn đặt được ghế phòng 4. Kiểm thêm giới hạn từng kênh, toàn nhóm, thứ tự luân phiên và dừng nhận việc.
