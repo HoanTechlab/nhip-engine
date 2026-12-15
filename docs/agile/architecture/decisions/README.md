@@ -50,3 +50,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0043 | Tìm và giữ ghế đúng điều kiện | K3 | [0043-quick-seats.md](0043-quick-seats.md) |
 | 0044 | Kiểm quyền chơi và ngừng nhận tại phòng | K4 | [0044-operations.md](0044-operations.md) |
 | 0045 | Tra sổ cá nhân và phê duyệt hoàn giao dịch thử | K5 | [0045-ledger-review.md](0045-ledger-review.md) |
+| 0046 | Tách xử lý bàn khi chờ ví | K6 | [0046-table-isolation.md](0046-table-isolation.md) |

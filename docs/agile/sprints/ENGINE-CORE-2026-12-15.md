@@ -33,3 +33,9 @@ Nền `08e7c22`. Đạt LobbyRoutesTest và GatewayIntegrationTest. Có kiểm c
 ## K5 · Tra sổ cá nhân và phê duyệt hoàn giao dịch thử
 
 Nền `d93070d`. WalletTransfersTest và TableEscrowTest đạt với PostgreSQL. Kiểm hai danh tính riêng, không tự duyệt, sai quyền, hạn mức ngày, không hoàn hai lần, hai lệnh tranh số dư, chủ cũ, khôi phục, kiểm sổ và tài khoản trung chuyển. Người ngoài tra mã gốc không thấy bút toán. Kiểm tra hai cổng, Chromium hiển thị và tìm bút toán đã ghi. Chưa có quyền phát hành tiền hay cấu hình hạn mức thật.
+
+## K6 · Tách xử lý bàn khi chờ ví
+
+Nền `65d2610`. TableJobsTest giữ một việc treo trong hai suất trong khi 256 việc của bàn khác hoàn tất, kiểm không nhận trùng, đủ tải và dừng. Đây là mô phỏng tại bộ lập lịch. Chưa thực hiện diễn tập nhiều máy với ví thật bị chậm.
+
+Chạy riêng `boundTest --tests '*sameHotAccountWithDefaultBatching*'` trên ví mặc định, PostgreSQL ghi bền cục bộ. Một tài khoản, 372 lệnh mỗi giây trong 60 giây. Hoàn tất 22.320 trong 22.320 mã mới, không từ chối, 22.316 trong phút đo, 4 lệnh cuối trong 8 ms sau ngừng gửi. Hàng chờ quan sát tối đa 18, 11.595 lô. p50 7,869 ms, p95 11,384 ms, p99 16,793 ms, tối đa 60,802 ms. Đạt kiểm số dư và bất biến sổ. Mức cũ 10.674 lệnh bị từ chối là trên tổng 22.320 mã ở bài ép quá tải T-BOUND tắt gom lệnh. Đối chứng hiện tại là T-NORMAL, không suy ra năng lực cực đại hay xác nhận L3.
