@@ -59,3 +59,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0052 | Ràng buộc khoản giữ với đúng người chơi | K5 | [0052-hold-owner.md](0052-hold-owner.md) |
 | 0053 | Gửi chung lệnh ví khi đã có lô lớn | K5, K7 | [0053-wallet-grouped-selects.md](0053-wallet-grouped-selects.md) |
 | 0054 | Tách hàng chờ chat, ghế và danh sách phòng | K3, K3a, K6 | [0054-lobby-queue-isolation.md](0054-lobby-queue-isolation.md) |
+| 0055 | Mở ván thủ công sau khi trả phòng sạch | K4 | [0055-manual-reopen.md](0055-manual-reopen.md) |

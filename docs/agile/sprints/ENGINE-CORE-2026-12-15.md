@@ -171,3 +171,7 @@ Một cặp đối chứng tải nhẹ B, A ở mức 2.000 mỗi giây, cùng �
 ## K3, K3a, K6 · Tách hàng chờ chat, ghế và danh sách phòng
 
 Bản cũ hết thời gian chờ khi gửi tin phòng trong lúc giữ khóa chat sảnh. Đã kiểm với PostgreSQL và NATS sau khi tách hàng. Chat phòng, xem sảnh và giữ ghế trả lời trong khi chat sảnh còn bị chặn. Lịch sử sảnh đọc sau tin vừa gửi. Khi giữ khóa quá lâu, lệnh đang chạy và lệnh quá tuổi trong hàng đều báo không sẵn sàng và không ghi tin muộn. Giữ khóa ghế phòng 3 vẫn đặt được ghế phòng 4. Kiểm thêm giới hạn từng kênh, toàn nhóm, thứ tự luân phiên và dừng nhận việc.
+
+## K4 · Mở ván thủ công sau khi trả phòng sạch
+
+Trước sửa, sau DRAIN, CLOSE, OPEN, chủ đã báo phục vụ nhưng vé ván 2 nhận `MOVED`. Sau sửa, thử trên PostgreSQL với ảnh chụp, gửi hai lần cùng mã, nhận đúng một lần mở ván, một ý định và một xác nhận giữ tiền. Thử lại không có ảnh chụp, thay thêm chủ trước khi mở, đối chứng bằng bàn giao thông thường. Chỉ phòng từng trả sạch mở đúng một lần. Đã kiểm phòng còn tiền không được đóng.

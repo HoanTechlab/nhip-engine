@@ -301,7 +301,46 @@ class NodeOwnershipPostgresTest {
             sql.execute("SELECT bzn_control_room(71,'OPEN','','Nhận lại')");
             await("nhận lại với thế hệ mới", () -> serving(engine, 71)
                     && store.head(71).orElseThrow().ownerEpoch() > parked.ownerEpoch());
+            var next = HostRig.bet(2, 3, 100);
+            assertThat(place(engine, 71, next).status()).isEqualTo(BetStatus.HELD);
+            assertThat(place(engine, 71, next).status()).isEqualTo(BetStatus.HELD);
+            assertThat(store.readAfter(71, parked.lastSeq())).extracting(e -> e.kind())
+                    .containsExactly(BetRoomCodec.ROUND_OPENED, BetRoomCodec.BET_INTENT, BetRoomCodec.BET_HELD);
             assertThat(errors).isEmpty();
+        }
+    }
+
+    @Test
+    void onlyAConfirmedDrainRestartsAfterAnotherOwnerDiesBeforeOpening() throws SQLException {
+        try (var c = ds.getConnection(); var sql = c.createStatement()) {
+            for (long room : List.of(74L, 75L)) {
+                store.createRoom(room);
+                sql.execute("""
+                        INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms)
+                        VALUES(%d,'manual',1,'manual',1,0)
+                        """.formatted(room));
+                long before = store.fence(room, "old", 0).orElseThrow();
+                var locked = BetRoomCodec.locked(UUID.randomUUID(), 1);
+                assertThat(store.append(room, before, 0, locked.recordId(), locked.kind(), locked.payload())).hasValue(1);
+                if (room == 74) sql.execute("SELECT bzn_control_room(74,'DRAIN','','Bảo trì')");
+                var marker = BetRoomCodec.handoffReady(UUID.randomUUID());
+                byte[] payload = room == 74 ? new byte[]{1, 1} : marker.payload();
+                assertThat(store.append(room, before, 1, marker.recordId(), marker.kind(), payload)).hasValue(2);
+                assertThat(store.release(room, "old", before)).isTrue();
+                if (room == 74) sql.execute("SELECT bzn_control_room(74,'OPEN','','Mở lại')");
+                // Không có ảnh chụp. Chủ trung gian dừng ngay sau khi giành quyền, chưa ghi thêm gì.
+                long middle = store.fence(room, "stalled", before).orElseThrow();
+                assertThat(store.load(room, 0).orElseThrow().resumeAfterDrain()).isEqualTo(room == 74);
+                assertThat(store.release(room, "stalled", middle)).isTrue();
+            }
+            var engine = node("next");
+            await("nhận lại hai phòng", () -> serving(engine, 74) && serving(engine, 75));
+            assertThat(onRoom(route(engine, 74).orElseThrow(), RoomHost::betsOpen)).isTrue();
+            assertThat(onRoom(route(engine, 75).orElseThrow(), RoomHost::betsOpen)).isFalse();
+            assertThat(store.readAfter(74, 2)).extracting(e -> e.kind()).containsExactly(BetRoomCodec.ROUND_OPENED);
+            assertThat(store.readAfter(75, 2)).isEmpty();
+            assertThat(store.load(74, 0).orElseThrow().resumeAfterDrain()).isFalse();
+            assertThat(wallet.holdEffects()).isZero();
         }
     }
 

@@ -157,7 +157,8 @@ public final class JdbcRoomIo implements RoomIo, ReceiptIo {
             Recovery r;
             try {
                 r = store.load(roomId, afterSeq)
-                        .map(l -> new Recovery(l.head(), l.snapshot(), l.entries(), false, l.observedAt()))
+                        .map(l -> new Recovery(l.head(), l.snapshot(), l.entries(), false, l.observedAt(),
+                                l.resumeAfterDrain()))
                         .orElse(Recovery.failure());
             } catch (JournalUnavailableException e) {
                 r = Recovery.failure();
