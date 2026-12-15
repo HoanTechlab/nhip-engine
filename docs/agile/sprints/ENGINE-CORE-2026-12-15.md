@@ -21,3 +21,7 @@ Nền `d87389c`. Đạt kiểm tra PostgreSQL và NATS với LobbyRoutesTest, th
 ## K2 · Ghi nhật ký theo lô và giới hạn độc lập theo ván
 
 Nền `35342cb`. Đạt kiểm thử cụm, lưu nhật ký và môi trường chạy. RoomCapacityTest mô phỏng 50.000 tài khoản và 100.000 vé cùng ván, từ chối vé 100.001, trả kết quả cũ cho mã lặp, đổi chủ và phát lại. Kiểm riêng mất phản hồi trước và sau khi ghi, từ chối 64 lệnh và mốc khóa. JournalSchemaTest kiểm thứ tự, quyền, bảo trì khi ghi lô trên PostgreSQL. Mô phỏng với ví trả lời ngay chưa đo công suất L2, thời gian phục hồi thực hoặc bộ nhớ trên máy chuẩn.
+
+## K3 · Tìm và giữ ghế đúng điều kiện
+
+Nền `d747218`. Đạt LobbyRoutesTest, RoomCatalogTest, kiểm kiểu, lobby.it.ts với hai cổng và ca hai người của room-wallet.spec.ts trên Chromium. Hai người cùng tranh chỗ cuối được xếp sang hai phòng. Kiểm hết ghế, thay điều kiện, hết hạn, lấy lại chỗ sau mở danh mục trên thiết bị khác, thử đọc ghế trước khi vào và số dư chưa giảm trước khi xác nhận.

@@ -47,3 +47,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0040 | Lịch dài, đối soát theo phần và chấm từng cửa sổ | K1 | [0040-wallet-gates.md](0040-wallet-gates.md) |
 | 0041 | Phân quyền trò chuyện theo kênh | K3a | [0041-managed-chat.md](0041-managed-chat.md) |
 | 0042 | Ghi nhật ký theo lô và giới hạn độc lập theo ván | K2 | [0042-room-journal-batch.md](0042-room-journal-batch.md) |
+| 0043 | Tìm và giữ ghế đúng điều kiện | K3 | [0043-quick-seats.md](0043-quick-seats.md) |

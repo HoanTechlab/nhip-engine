@@ -310,3 +310,4 @@ details {margin-top:12px}
 details input, details button {margin:8px 6px 0 0;max-width:100%}
 summary {cursor:pointer;color:var(--quiet)}
 .chat input {width:0}
+#quick { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 }

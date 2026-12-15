@@ -7,6 +7,7 @@ import bzn.protocol.client.v1alpha1.LobbyListRequest;
 import bzn.protocol.client.v1alpha1.LobbyListResponse;
 import bzn.protocol.client.v1alpha1.LobbyRoom;
 import bzn.protocol.client.v1alpha1.RoomAvailability;
+import bzn.protocol.client.v1alpha1.SeatGroup;
 import bzn.protocol.client.v1alpha1.SystemOp;
 import bzn.protocol.common.v1alpha1.Error;
 import bzn.protocol.common.v1alpha1.ErrorCode;
@@ -25,7 +26,7 @@ public final class LobbyRoutes implements AutoCloseable {
     private static final String LIST = """
             SELECT m.room_id, m.module_id, m.game_id,
                    CASE WHEN d.room_id IS NULL THEN m.archetype ELSE 'table' END AS archetype,
-                   m.rules_version, m.accepting, m.notice,
+                   m.rules_version, m.accepting, m.notice, d.currency, d.stake, d.buy_in, d.fee,
                    m.jackpot_id, m.fee_code, coalesce(d.finished,m.completed_rounds) AS completed_rounds,
                    m.cancelled_rounds, s.capacity,
                    l.expires_at > statement_timestamp() AS live, f.room_id IS NOT NULL AS fault,
@@ -78,6 +79,7 @@ public final class LobbyRoutes implements AutoCloseable {
             response = switch (frame.getOp()) {
                 case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE -> list(frame);
                 case SystemOp.SYSTEM_OP_TABLE_VALUE -> DuelTable.handle(db, message, frame, user);
+                case SystemOp.SYSTEM_OP_QUICK_SEAT_VALUE -> QuickSeats.reserve(db, frame, user);
                 case SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE -> RoomSeats.handle(db, message, frame, user);
                 case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE,
                      SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE, SystemOp.SYSTEM_OP_CHAT_MODERATE_VALUE ->
@@ -109,14 +111,20 @@ public final class LobbyRoutes implements AutoCloseable {
                         break;
                     }
                     long room = r.getLong("room_id");
-                    result.addRooms(LobbyRoom.newBuilder().setRoomId(room).setModuleId(r.getString("module_id"))
+                    var summary = LobbyRoom.newBuilder().setRoomId(room).setModuleId(r.getString("module_id"))
                             .setArchetype(r.getString("archetype")).setGameId(r.getLong("game_id"))
                             .setRulesVersion(r.getInt("rules_version")).setNotice(r.getString("notice"))
                             .setSeatCapacity(r.getInt("capacity"))
                             .setJackpotId(r.getLong("jackpot_id"))
                             .setFeeCode(java.util.Objects.requireNonNullElse(r.getString("fee_code"), ""))
                             .setCompletedRounds(r.getLong("completed_rounds")).setCancelledRounds(r.getLong("cancelled_rounds"))
-                            .setAvailability(availability(r)).setOnlinePlayers(counts.rooms().getOrDefault(room, 0)));
+                            .setAvailability(availability(r)).setOnlinePlayers(counts.rooms().getOrDefault(room, 0));
+                    if (summary.getSeatCapacity() > 0) {
+                        summary.setSeatGroup(SeatGroup.newBuilder().setModuleId(summary.getModuleId())
+                                .setRulesVersion(summary.getRulesVersion()).setCurrencyValue(r.getInt("currency"))
+                                .setStake(r.getLong("stake")).setBuyIn(r.getLong("buy_in")).setFee(r.getLong("fee")));
+                    }
+                    result.addRooms(summary);
                 }
             }
         }
