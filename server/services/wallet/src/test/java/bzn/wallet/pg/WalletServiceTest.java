@@ -553,6 +553,51 @@ class WalletServiceTest {
     }
 
     @Test
+    void indexedPotSelectionMatchesOriginalForSharedDedicatedAndMissingAccounts() throws Exception {
+        long player = newPlayer(1000);
+        int game = 7310;
+        for (int currency : new int[]{VND, CHIP}) {
+            db.openAggregate(AccountIds.HOUSE, game, currency, true);
+            db.openAggregate(AccountIds.JACKPOT, game, currency, false);
+            db.openAggregate(AccountIds.HOUSE, game + 1, currency, true);
+        }
+        try (var c = db.connect(); var q = c.createStatement();
+                var file = WalletServiceTest.class.getResourceAsStream("/db/wallet/V8__jackpot_tiers.sql")) {
+            // Biên dịch hàm đối chứng nguyên gốc trong phiên thử, không sao chép luật sang mã Java.
+            String migration = new String(java.util.Objects.requireNonNull(file).readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            int start = migration.indexOf("CREATE FUNCTION bzn_wallet_target_pot");
+            q.execute(migration.substring(start, migration.indexOf("$$;", start) + 3)
+                    .replace("FUNCTION bzn_wallet_target_pot", "FUNCTION pg_temp.previous_pot"));
+            q.execute("SELECT bzn_wallet_open_tier(7310,100,1,7311)");
+            q.execute("SELECT bzn_wallet_open_tier(7310,200,1,7312)");
+            q.execute("SELECT bzn_wallet_open_tier(7310,100,2,7313)");
+            try (var compare = c.prepareStatement("""
+                    WITH candidates AS (
+                        SELECT bzn_wallet_account_id(1,?,pc) AS player, bzn_wallet_account_id(2,g,hc) AS house,
+                            bzn_wallet_account_id(3,hint,cc) AS suggested, stake
+                        FROM unnest(ARRAY[1,2,3]) pc,unnest(ARRAY[1,2]) hc,unnest(ARRAY[1,2]) cc,
+                             unnest(ARRAY[7310,7311,7314]) g,unnest(ARRAY[7310,7311,7312,7313,7314,NULL]) hint,
+                             unnest(ARRAY[100,200,300,NULL]) stake
+                    ), results AS MATERIALIZED (
+                        SELECT pg_temp.previous_pot(player,house,suggested,stake) AS previous,
+                               bzn_wallet_target_pot(player,house,suggested,stake) AS current
+                        FROM candidates
+                    )
+                    SELECT count(*),count(current),count(*) FILTER (WHERE previous IS DISTINCT FROM current) FROM results
+                    """)) {
+                compare.setLong(1, player);
+                try (var result = compare.executeQuery()) {
+                    assertThat(result.next()).isTrue();
+                    assertThat(result.getInt(1)).isEqualTo(864);
+                    assertThat(result.getInt(2)).isPositive();
+                    assertThat(result.getInt(3)).isZero();
+                }
+            }
+        }
+    }
+
+    @Test
     void dedicatedPotChecksHouseStakeCurrencyAndOnlyPublishesAppliedFunds() throws Exception {
         svc.close();
         svc = new PgWalletService(db.ds, PgWalletService.Config.defaults("tiers").withLanes(4)

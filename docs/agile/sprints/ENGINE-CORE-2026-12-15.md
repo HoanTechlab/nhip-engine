@@ -72,3 +72,17 @@ Chấp nhận bản thử chức năng r2, giữ trạng thái chưa nghiệm th
 Trước vòng sau, chuẩn bị máy đo, máy ghi và bản sao độc lập. Chốt dung lượng lưu trữ và địa chỉ kiểm tra, đo riêng L1, sàng lọc L3 trong 30 phút trước phép hai giờ. Chỉ nâng tải L2 khi đủ năng lực ví. Kiểm nhóm bàn có một ví chậm khi đổi chủ. Sau đó mới tổng hợp L4 và F1–F3. Mọi lượt có mất mã, sai sổ hoặc lộ thông tin riêng đều dừng nghiệm thu.
 
 Khi triển khai thử bằng mã nguồn, áp các phiên bản mới V16–V19 của nhật ký và V11 của ví trước khi bật máy chủ mới. Tách quyền chủ dữ liệu, dịch vụ và người vận hành. Các quyết định 0040–0046 ghi cách kiểm tra, cấp quyền và quay lui. Gói Dot tự tạo dữ liệu mới.
+
+## K5, K7 · Tra hũ theo tài khoản và mức chơi
+
+Chạy riêng 3 cặp V11 và V12 trên PostgreSQL 18.7 mới mỗi lượt, bật ghi bền, 8 làn, 5.000 người, trần 384 giao dịch dở, phát 2.000 giao dịch/giây trong 30 giây. Tải trộn có 41.940 lượt tức thời và 18.060 lượt giữ rồi chốt. Mỗi lượt hoàn tất 60.000 giao dịch, 78.060 lệnh. Không từ chối, thử lại, bỏ lịch, mất xác nhận hoặc lệch sổ. Không tính phần xả cuối vào công suất.
+
+| Cặp và thứ tự chạy | Hoàn tất trong 30 giây V11 / V12 | p99 giao dịch V11 / V12 (ms) | p99 lệnh V11 / V12 (ms) |
+| --- | --- | --- | --- |
+| 1 · V11 trước | 59.980 / 59.978 | 70,143 / 47,615 | 51,967 / 36,095 |
+| 2 · V12 trước | 59.982 / 59.980 | 79,871 / 49,407 | 63,231 / 40,959 |
+| 3 · V11 trước | 59.980 / 59.979 | 94,719 / 57,087 | 73,215 / 48,127 |
+
+Trung vị của ba giá trị p99 giảm 38,1% với giao dịch và 35,2% với lệnh. Hai lượt đo riêng có bật thống kê hàm cho thấy tổng thời gian tra hũ giảm từ 29,615 xuống 3,213 giây cho 41.940 lần gọi. Số này cộng dồn trên các kết nối. Bản mới vượt qua phép so 864 tổ hợp gồm sai loại tiền, sai tài khoản, sai gợi ý và hũ riêng.
+
+**Chưa đạt L3.** Cả ba lượt V12 vẫn cao hơn 20 ms ở tải thấp hơn mức chuẩn. Cần giảm thời gian chờ ghi bền và đo lại trước khi sàng lọc trên cụm Q1. Không triển khai lên Dot trong đợt này.
