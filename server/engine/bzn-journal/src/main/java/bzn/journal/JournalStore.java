@@ -16,6 +16,15 @@ public interface JournalStore {
         return null;
     }
 
+    record Write(UUID recordId, short kind, byte[] payload) {}
+
+    /** Chỉ bật khi có thể ghi trọn lô hoặc hủy toàn bộ trong một giao dịch. */
+    default int appendLimit() { return 1; }
+
+    default OptionalLong appendBatch(long roomId, long epoch, long expectedSeq, List<Write> rows) {
+        throw new UnsupportedOperationException();
+    }
+
     void createRoom(long roomId);
 
     /** Rào: tăng thế hệ nếu thế hệ hiện tại là {@code seenEpoch}. Rỗng nghĩa là node khác đã giành trước. */

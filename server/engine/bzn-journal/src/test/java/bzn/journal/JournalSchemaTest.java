@@ -121,6 +121,38 @@ class JournalSchemaTest {
     }
 
     @Test
+    void batchAppendChecksSequenceOwnerAndAdmissionForEveryRow() throws SQLException {
+        var ds = new PGSimpleDataSource();
+        ds.setUrl(PG.getJdbcUrl());
+        ds.setUser(PG.getUsername());
+        ds.setPassword(PG.getPassword());
+        var store = new JdbcJournalStore(ds);
+        long room = 59001;
+        store.createRoom(room);
+        long epoch = store.fence(room, "batch-owner", 0).orElseThrow();
+        var rows = java.util.stream.IntStream.range(0, 64)
+                .mapToObj(i -> new JournalStore.Write(java.util.UUID.randomUUID(), (short) 1, new byte[]{(byte)i}))
+                .toList();
+        var invalid = List.of(rows.getFirst(), new JournalStore.Write(null, (short) 1, new byte[]{7}));
+        assertThatThrownBy(() -> store.appendBatch(room, epoch, 0, invalid)).isInstanceOf(JournalUnavailableException.class);
+        assertThat(store.head(room).orElseThrow().lastSeq()).isZero();
+        assertThat(store.appendBatch(room, epoch, 0, rows)).hasValue(64);
+        assertThat(store.appendBatch(room, epoch, 0, rows)).isEmpty();
+        assertThat(store.appendBatch(room, epoch - 1, 64, rows)).isEmpty();
+        var loaded = store.load(room, 0).orElseThrow();
+        assertThat(loaded.entries()).extracting(JournalEntry::recordId)
+                .isEqualTo(rows.stream().map(JournalStore.Write::recordId).toList());
+        try (var c = connect(); var q = c.createStatement()) {
+            q.execute("""
+                    INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms,accepting)
+                    VALUES(59001,'test',1,'round',1,1000,false)
+                    """);
+        }
+        assertThatThrownBy(() -> store.appendBatch(room, epoch, 64, rows)).isInstanceOf(JournalAdmissionException.class);
+        assertThat(store.head(room).orElseThrow().lastSeq()).isEqualTo(64);
+    }
+
+    @Test
     void sequenceStaysContinuousAcrossMidnight() throws SQLException {
         long room = 5001;
         try (Connection c = connect(); Statement s = c.createStatement()) {

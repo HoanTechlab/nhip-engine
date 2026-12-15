@@ -66,6 +66,29 @@ public final class JdbcJournalStore implements JournalStore {
     }
 
     @Override
+    public int appendLimit() { return 64; }
+
+    @Override
+    public OptionalLong appendBatch(long roomId, long epoch, long expectedSeq, List<Write> rows) {
+        int size = rows.size();
+        if (size < 2 || size > appendLimit() || rows.stream().anyMatch(r -> r.kind() != rows.getFirst().kind())) {
+            throw new IllegalArgumentException("Lô ghi không hợp lệ");
+        }
+        String args = String.join(",", java.util.Collections.nCopies(size, "?"));
+        String sql = "SELECT bzn_journal_batch(?,?,?,?,ARRAY[" + args + "]::uuid[],ARRAY[" + args + "]::bytea[])";
+        return queryLong(sql, ps -> {
+            ps.setLong(1, roomId);
+            ps.setLong(2, epoch);
+            ps.setLong(3, expectedSeq);
+            ps.setShort(4, rows.getFirst().kind());
+            for (int i = 0; i < size; i++) {
+                ps.setObject(5 + i, rows.get(i).recordId());
+                ps.setBytes(5 + size + i, rows.get(i).payload());
+            }
+        });
+    }
+
+    @Override
     public OptionalLong append(long roomId, long epoch, long expectedSeq, UUID recordId, short kind, byte[] payload) {
         return queryLong("SELECT bzn_journal_append(?, ?, ?, ?, ?, ?)", ps -> {
             ps.setLong(1, roomId);
@@ -284,6 +307,7 @@ public final class JdbcJournalStore implements JournalStore {
                 return rs.wasNull() ? OptionalLong.empty() : OptionalLong.of(v);
             }
         } catch (SQLException e) {
+            if ("BZ003".equals(e.getSQLState())) return OptionalLong.empty();
             if ("BZ001".equals(e.getSQLState())) {
                 throw new JournalAdmissionException(false, e);
             }

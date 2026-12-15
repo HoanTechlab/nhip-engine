@@ -121,7 +121,7 @@ public final class RoomHost {
     static final long RETRY_MS = 200;
     static final int MAX_PENDING = 512;
     static final int MAX_WAITERS = 8;
-    static final int MAX_TICKETS = 10_000;
+    static final int MAX_TICKETS = 100_000;
     private final Map<UUID, Integer> retryAttempts = new LinkedHashMap<>();
 
     private long retryDelay(UUID transfer) {
@@ -174,7 +174,7 @@ public final class RoomHost {
     private long lastSnapshotSeq;
     private BetLedger ledger = new BetLedger();
     private final ArrayDeque<JournalRecord> queue = new ArrayDeque<>();
-    private JournalRecord inFlight;
+    private List<JournalRecord> inFlight = List.of();
     private final Map<UUID, PlaceBet> uncommittedActions = new LinkedHashMap<>();
     private final Map<UUID, List<Object>> waiters = new LinkedHashMap<>();
     private final Map<UUID, SettlementWaiters> settlementWaiters = new LinkedHashMap<>();
@@ -377,7 +377,7 @@ public final class RoomHost {
             lastSeq = r.snapshot().seq();
             lastSnapshotSeq = lastSeq;
         }
-        boolean inFlightCommitted = false;
+        int matched = 0;
         for (JournalEntry e : r.entries()) {
             if (e.seq() <= lastSeq) {
                 continue;
@@ -391,8 +391,13 @@ public final class RoomHost {
             }
             apply(e);
             lastSeq = e.seq();
-            if (inFlight != null && e.recordId().equals(inFlight.recordId())) {
-                inFlightCommitted = true;
+            if (!inFlight.isEmpty()) {
+                if (matched >= inFlight.size() || !e.recordId().equals(inFlight.get(matched).recordId())
+                        || e.epoch() != epoch || e.kind() != inFlight.get(matched).kind()
+                        || !java.util.Arrays.equals(e.payload(), inFlight.get(matched).payload())) {
+                    throw new IllegalStateException("Nhật ký khác lô đang chờ");
+                }
+                matched++;
             }
         }
         if (lastSeq != r.head().lastSeq()) {
@@ -402,13 +407,15 @@ public final class RoomHost {
             roundRoom.synchronize(ledger, r.observedAt());
         }
         phase = recoveryPending() ? Phase.RECONCILING : Phase.SERVING;
-        if (inFlight != null) {
-            JournalRecord rec = inFlight;
-            inFlight = null;
-            if (inFlightCommitted) {
-                afterCommit(rec);
+        if (!inFlight.isEmpty()) {
+            var written = inFlight;
+            inFlight = List.of();
+            if (matched == written.size()) {
+                written.forEach(this::afterCommit);
+            } else if (matched == 0) {
+                written.reversed().forEach(queue::addFirst);
             } else {
-                queue.addFirst(rec);
+                throw new IllegalStateException("Nhật ký thiếu một phần lô");
             }
         }
         if (roundRoom != null && roundRoom.expired(ledger)) {
@@ -421,7 +428,7 @@ public final class RoomHost {
         pump();
         scheduleRound();
         // Chủ cũ có thể đã ghi thành công rồi dừng trước khi phát sự kiện.
-        if (stateRoom != null && !inFlightCommitted && stateRoom.version() > 0) {
+        if (stateRoom != null && matched == 0 && stateRoom.version() > 0) {
             io.stateChanged(this);
         }
         notifyRoundChanged();
@@ -531,7 +538,7 @@ public final class RoomHost {
      * Chỉ công bố hoàn ván khi kết quả huỷ đã ghi bền. Sau khi có kết quả thì chốt tiếp như cũ.
      */
     public boolean requestRoundCancellation(long expectedRound) {
-        if (phase != Phase.SERVING || roundRoom == null || inFlight != null || !queue.isEmpty()
+        if (phase != Phase.SERVING || roundRoom == null || !inFlight.isEmpty() || !queue.isEmpty()
                 || archive.busy() || !settlementWaiters.isEmpty()) {
             return false;
         }
@@ -578,7 +585,7 @@ public final class RoomHost {
                 return;
             }
             try {
-                roundRoom.tick(ledger, inFlight != null || !queue.isEmpty(), this::enqueue,
+                roundRoom.tick(ledger, !inFlight.isEmpty() || !queue.isEmpty(), this::enqueue,
                         () -> advanceRound(null), (id, payout) -> settleBet(id, payout, null));
             } catch (RuntimeException | Error failure) {
                 fault(roundRoom.stage(), failure);
@@ -801,13 +808,13 @@ public final class RoomHost {
      */
     public boolean handOff() {
         if (phase != Phase.SERVING || archive.busy() || roundRoom != null && !roundRoom.canHandOff(ledger)
-                || ledger.hasUnresolved() || inFlight != null || !queue.isEmpty()
+                || ledger.hasUnresolved() || !inFlight.isEmpty() || !queue.isEmpty()
                 || !uncommittedActions.isEmpty() || !deferred.isEmpty()) {
             return false;
         }
         phase = Phase.HANDING_OFF;
-        inFlight = BetRoomCodec.handoffReady(ids.next());
-        io.append(roomId, epoch, lastSeq, inFlight);
+        inFlight = List.of(BetRoomCodec.handoffReady(ids.next()));
+        io.append(roomId, epoch, lastSeq, inFlight.getFirst());
         return true;
     }
 
@@ -818,7 +825,7 @@ public final class RoomHost {
     }
 
     public void onSnapshotSaved(boolean ok) {
-        if (phase != Phase.HANDING_OFF || inFlight != null) {
+        if (phase != Phase.HANDING_OFF || !inFlight.isEmpty()) {
             return; // ảnh chụp định kỳ: lỗi không sao, lần sau chụp lại
         }
         if (ok || ++handoffSnapshotFailures >= HANDOFF_SNAPSHOT_ATTEMPTS) {
@@ -843,16 +850,19 @@ public final class RoomHost {
     // ---------------------------------------------------------------- ghi journal
 
     public void onAppended(AppendOutcome outcome) {
-        if (inFlight == null || (!active() && phase != Phase.HANDING_OFF)) {
+        if (inFlight.isEmpty() || (!active() && phase != Phase.HANDING_OFF)) {
             return;
         }
         switch (outcome) {
             case Committed c -> {
-                JournalRecord rec = inFlight;
-                inFlight = null;
-                apply(new JournalEntry(c.seq(), epoch, rec.recordId(), rec.kind(), rec.payload()));
-                lastSeq = c.seq();
-                afterCommit(rec);
+                var written = inFlight;
+                if (c.seq() != lastSeq + written.size()) throw new IllegalStateException("Sai thứ tự lô");
+                inFlight = List.of();
+                for (var rec : written) {
+                    apply(new JournalEntry(lastSeq + 1, epoch, rec.recordId(), rec.kind(), rec.payload()));
+                    lastSeq++;
+                }
+                written.forEach(this::afterCommit);
                 if (phase == Phase.RECONCILING && !recoveryPending()) {
                     phase = Phase.SERVING;
                     drainDeferred();
@@ -861,20 +871,22 @@ public final class RoomHost {
                 pump();
             }
             case Denied d -> {
-                JournalRecord refused = inFlight;
-                inFlight = null;
-                if (refused.kind() == StateRoom.CHANGED) {
-                    stateRoom.abandon(CommandStatus.BUSY);
-                } else if (refused.kind() == BetRoomCodec.SPIN_INTENT) {
-                    UUID action = BetRoomCodec.readSpin(refused.payload()).actionId();
-                    instantRoom.denied(action, d.rateLimited());
-                } else {
-                    UUID action = BetRoomCodec.readIntent(refused.payload()).actionId();
-                    uncommittedActions.remove(action);
-                    List<Object> targets = waiters.remove(action);
-                    BetStatus status = d.rateLimited() ? BetStatus.RATE_LIMITED : BetStatus.UNAVAILABLE;
-                    BetReply reply = new BetReply(action, status, null, ledger.round());
-                    targets.forEach(target -> io.reply(target, reply));
+                var rejected = inFlight;
+                inFlight = List.of();
+                for (var refused : rejected) {
+                    if (refused.kind() == StateRoom.CHANGED) {
+                        stateRoom.abandon(CommandStatus.BUSY);
+                    } else if (refused.kind() == BetRoomCodec.SPIN_INTENT) {
+                        UUID action = BetRoomCodec.readSpin(refused.payload()).actionId();
+                        instantRoom.denied(action, d.rateLimited());
+                    } else {
+                        UUID action = BetRoomCodec.readIntent(refused.payload()).actionId();
+                        uncommittedActions.remove(action);
+                        List<Object> targets = waiters.remove(action);
+                        BetStatus status = d.rateLimited() ? BetStatus.RATE_LIMITED : BetStatus.UNAVAILABLE;
+                        BetReply reply = new BetReply(action, status, null, ledger.round());
+                        targets.forEach(target -> io.reply(target, reply));
+                    }
                 }
                 pump();
             }
@@ -896,11 +908,28 @@ public final class RoomHost {
     }
 
     private void pump() {
-        while (active() && inFlight == null && !queue.isEmpty()) {
+        while (active() && inFlight.isEmpty() && !queue.isEmpty()) {
             JournalRecord next = queue.pollFirst();
             if (stillValid(next)) {
-                inFlight = next;
-                io.append(roomId, epoch, lastSeq, inFlight);
+                int limit = switch (next.kind()) {
+                    case BetRoomCodec.BET_INTENT, BetRoomCodec.BET_HELD, BetRoomCodec.BET_REJECTED,
+                         BetRoomCodec.BET_EXCLUDED, BetRoomCodec.SETTLEMENT, BetRoomCodec.BET_SETTLED ->
+                            Math.min(64, io.appendLimit());
+                    default -> 1;
+                };
+                if (limit > 1 && !queue.isEmpty() && queue.getFirst().kind() == next.kind()) {
+                    List<JournalRecord> batch = new ArrayList<>(limit);
+                    batch.add(next);
+                    while (batch.size() < limit && !queue.isEmpty() && queue.getFirst().kind() == next.kind()) {
+                        var tail = queue.removeFirst();
+                        if (stillValid(tail)) batch.add(tail);
+                    }
+                    inFlight = List.copyOf(batch);
+                } else {
+                    inFlight = List.of(next);
+                }
+                if (inFlight.size() > 1) io.appendBatch(roomId, epoch, lastSeq, inFlight);
+                else io.append(roomId, epoch, lastSeq, next);
             }
         }
     }
@@ -1174,7 +1203,7 @@ public final class RoomHost {
         faultCause = cause;
         retryAttempts.clear();
         queue.clear();
-        inFlight = null;
+        inFlight = List.of();
         uncommittedActions.clear();
         if (stateRoom != null) {
             stateRoom.abandon(CommandStatus.BUSY);
@@ -1221,7 +1250,7 @@ public final class RoomHost {
         deferred.clear();
         retryAttempts.clear();
         queue.clear();
-        inFlight = null;
+        inFlight = List.of();
         io.stopped(roomId, reason);
     }
 }

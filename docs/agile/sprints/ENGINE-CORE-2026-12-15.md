@@ -17,3 +17,7 @@ Dùng `BZN_T55_GATE=screen` với 1.800 giây hoặc `BZN_T55_GATE=full` với 7
 ## K3a · Phân quyền trò chuyện theo kênh
 
 Nền `d87389c`. Đạt kiểm tra PostgreSQL và NATS với LobbyRoutesTest, thư viện qua hai cổng ở lobby.it.ts, kiểm kiểu và hai ca Chromium ở room-wallet.spec.ts. Có thử từ chối sai quyền, sai kênh, lọc cụm từ cấm, tắt và mở tiếng, thu hồi, rời phòng, không lẫn tin, hiển thị văn bản có thẻ như chữ thường và không đổi sổ vì chat. Tài khoản 21 có quyền quản lý ở bộ thử RoundFixture. Cần đo riêng chi phí phát rộng ở tải thật.
+
+## K2 · Ghi nhật ký theo lô và giới hạn độc lập theo ván
+
+Nền `35342cb`. Đạt kiểm thử cụm, lưu nhật ký và môi trường chạy. RoomCapacityTest mô phỏng 50.000 tài khoản và 100.000 vé cùng ván, từ chối vé 100.001, trả kết quả cũ cho mã lặp, đổi chủ và phát lại. Kiểm riêng mất phản hồi trước và sau khi ghi, từ chối 64 lệnh và mốc khóa. JournalSchemaTest kiểm thứ tự, quyền, bảo trì khi ghi lô trên PostgreSQL. Mô phỏng với ví trả lời ngay chưa đo công suất L2, thời gian phục hồi thực hoặc bộ nhớ trên máy chuẩn.
