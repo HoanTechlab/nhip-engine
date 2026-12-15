@@ -59,7 +59,7 @@ export class AppShell {
   private readonly membership = signal<readonly OpenRoom[]>([]);
   readonly rooms: ReadSignal<readonly OpenRoom[]> = this.membership;
   private readonly connection: Connection;
-  private readonly lobby: Lobby;
+  readonly lobby: Lobby;
   private readonly timers: Timers;
   private readonly cleanup: (() => void)[];
   private readonly games = new GameSessions<OpenRoom>();
@@ -231,7 +231,12 @@ export class AppShell {
     return this.games.enter<unknown>(client, (scope) => {
       if (this.closed) throw new Error("Phiên đã đóng");
       const messages = signal<readonly RoomChatEvent[]>([]);
-      scope.subscribe(() => this.lobby.watchChat(id, (event) => messages.set([...messages.get().slice(-49), event])));
+      scope.subscribe(() =>
+        this.lobby.watchChat(id, (event) => {
+          const kept = messages.get().filter((m) => !BigInt(event.messageId) || event.messageId !== m.messageId);
+          messages.set(event.removed ? kept : [...kept.slice(-49), event]);
+        }),
+      );
       const handle: OpenRoom = {
         id,
         client,

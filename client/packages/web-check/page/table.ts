@@ -3,6 +3,8 @@ import { createActionId, type TableKit } from "@bzn/net";
 import { Currency, type SeatSnapshot, TablePhase, type TableView } from "@bzn/protocol";
 import { effect, signal } from "@bzn/state";
 
+import { chatPanel } from "./chat.js";
+
 type Translate = (vi: string, en: string) => string;
 
 export function tablePanel(
@@ -26,6 +28,7 @@ export function tablePanel(
   const duration = document.createElement("time");
   card.append(title, terms, status, duration, result, controls);
   parent.append(card);
+  const stopChat = chatPanel(shell, handle.id, card, tr, problem);
   const current = signal<{ view: TableView; seats: SeatSnapshot } | undefined>(undefined);
   let disposed = false;
   let writing = false;
@@ -161,6 +164,7 @@ export function tablePanel(
     disposed = true;
     clearInterval(poll);
     stop();
+    stopChat();
     card.remove();
   };
 }

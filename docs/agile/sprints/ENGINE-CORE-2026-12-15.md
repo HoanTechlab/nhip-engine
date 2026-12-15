@@ -13,3 +13,7 @@ Nền `840122a`. Kiểm chương trình bằng `python3 -B -m unittest discover 
 Mô phỏng đồng hồ với 96 MiB bộ nhớ Java cho phần lập lịch và thống kê, 73.440.000 lượt trong 24 cửa sổ, 40 lượt hoàn tất muộn được tính vào độ trễ nhưng không tăng thông lượng. Phép này không chạy cơ sở dữ liệu. Với PostgreSQL 18.7 cục bộ bật ghi bền, 2.000 người thử, bốn làn, 600 giao dịch mỗi giây trong 12 giây, đủ 7.200 mã, 9.349 lệnh, 7.196 giao dịch trong lịch, 4 sau lịch. Không có mã thiếu, lỡ lịch, từ chối hay lệch sổ. p99 lệnh 18,362 ms. Phân vị trên 20 ms đã được tăng độ phân giải sau lượt ngắn. Đây là kiểm chức năng bộ đo.
 
 Dùng `BZN_T55_GATE=screen` với 1.800 giây hoặc `BZN_T55_GATE=full` với 7.200 giây, `BZN_T55_RATE=10200`, đặt một giá trị `BZN_T55_CLIENTS` và số giây qua `BZN_T55_SECONDS`. Dùng ảnh đo và công cụ cùng mã. Kiểm tài nguyên trước khi dùng lệnh T-S5-5 của cụm đo chuyên biệt. Chưa chạy Q1 dài hoặc xác nhận mục tiêu công suất. Không đưa kết quả ngắn vào biên bản nghiệm thu L3.
+
+## K3a · Phân quyền trò chuyện theo kênh
+
+Nền `d87389c`. Đạt kiểm tra PostgreSQL và NATS với LobbyRoutesTest, thư viện qua hai cổng ở lobby.it.ts, kiểm kiểu và hai ca Chromium ở room-wallet.spec.ts. Có thử từ chối sai quyền, sai kênh, lọc cụm từ cấm, tắt và mở tiếng, thu hồi, rời phòng, không lẫn tin, hiển thị văn bản có thẻ như chữ thường và không đổi sổ vì chat. Tài khoản 21 có quyền quản lý ở bộ thử RoundFixture. Cần đo riêng chi phí phát rộng ở tải thật.

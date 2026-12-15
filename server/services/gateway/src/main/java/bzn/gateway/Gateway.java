@@ -11,7 +11,9 @@ import bzn.gateway.session.Outbound;
 import bzn.gateway.session.Session;
 import bzn.gateway.session.SessionRegistry;
 import bzn.gateway.wire.Frames;
+import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.JackpotSnapshot;
+import bzn.protocol.client.v1alpha1.RoomChatEvent;
 import bzn.protocol.client.v1alpha1.SystemOp;
 import bzn.protocol.client.v1alpha1.WalletOp;
 import bzn.protocol.common.v1alpha1.ErrorCode;
@@ -80,6 +82,12 @@ public final class Gateway implements AutoCloseable {
                 msg -> {
                     if (jackpots.equals(msg.getSubject())) {
                         publishJackpots(msg.getData());
+                    } else if (Subjects.LOBBY_CHAT.equals(msg.getSubject())) {
+                        // Tin sảnh có lịch sử riêng, không chiếm bộ đệm phát lại của giao dịch.
+                        byte[] frame = msg.getData();
+                        if (frame.length <= config.maxFrameBytes() && isLobbyChat(frame)) {
+                            for (Session session : registry.all()) session.sendLobbyFrame(frame);
+                        }
                     } else {
                         routerRef[0].onMessage(msg);
                     }
@@ -91,6 +99,7 @@ public final class Gateway implements AutoCloseable {
         this.workers = transport.newGroup(config.ioThreads());
         try {
             bus.subscribe(0, jackpots);
+            bus.subscribe(0, Subjects.LOBBY_CHAT);
             ServerBootstrap b = new ServerBootstrap()
                     .group(boss, workers)
                     .channel(transport.serverChannel())
@@ -118,6 +127,17 @@ public final class Gateway implements AutoCloseable {
     // Một dispatcher duy nhất. Mỗi ảnh thay thế ảnh trước, không chiếm bộ đệm phát lại.
     private long lastSampleMs;
 
+    private static boolean isLobbyChat(byte[] frame) {
+        try {
+            var envelope = Envelope.parseFrom(frame);
+            return envelope.getOp() == SystemOp.SYSTEM_OP_CHAT_EVENT_VALUE && envelope.getRoom() == 0
+                    && envelope.getSeq() == 0 && envelope.getRid() == 0 && !envelope.hasError()
+                    && RoomChatEvent.parseFrom(envelope.getBody()).getRoomId() == 0;
+        } catch (com.google.protobuf.InvalidProtocolBufferException invalid) {
+            return false;
+        }
+    }
+
     private void publishJackpots(byte[] data) {
         if (data.length == 0 || data.length > config.maxFrameBytes()) return;
         try {
@@ -127,7 +147,7 @@ public final class Gateway implements AutoCloseable {
             if (frame.length > config.maxFrameBytes()) return;
             lastSampleMs = snapshot.getServerTimeMs();
             for (Session session : registry.all()) {
-                session.sendJackpots(frame);
+                session.sendLobbyFrame(frame);
             }
         } catch (com.google.protobuf.InvalidProtocolBufferException ex) {
             log.warn("Bỏ ảnh hũ sai định dạng");

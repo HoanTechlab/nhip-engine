@@ -107,6 +107,10 @@ final class RoundFixture implements AutoCloseable {
         }
         try (var c = journalDs.getConnection(); var seats = c.prepareStatement(
                 "INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(?,2,15000)")) {
+            // Quyền thử nghiệm chỉ có trong môi trường RoundFixture.
+            try (var mods = c.createStatement()) {
+                mods.execute("INSERT INTO chat_moderator SELECT room_id,21 FROM room_module UNION ALL SELECT 0,21");
+            }
             seats.setLong(1, room + 100);
             seats.executeUpdate();
             seats.setLong(1, room + 300);

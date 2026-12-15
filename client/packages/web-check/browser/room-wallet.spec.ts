@@ -35,13 +35,23 @@ test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chơi ba ph�
     await other.locator("#catalog button").first().click();
     await expect(other.locator("#open article")).toHaveCount(1);
     const box = page.locator("#open article").first();
-    await box.locator("input").fill("<em>Xin chào</em>");
+    await box.getByPlaceholder("Nhắn trong phòng").fill("<em>Xin chào</em>");
     await box.getByRole("button", { name: "Gửi" }).click();
-    await expect(other.locator(".messages")).toHaveText("#21 · <em>Xin chào</em>");
+    await expect(other.locator("#open .messages")).toContainText("#21 · <em>Xin chào</em>");
     await expect(other.locator(".messages em")).toHaveCount(0);
     await expect(page.locator("#open article").last().locator(".messages")).toBeEmpty();
+    await box.locator("details summary").click();
+    await box.getByPlaceholder("Lý do xử lý").fill("Thử thu hồi");
+    await box.getByRole("button", { name: "Thu hồi" }).click();
+    await expect(other.locator("#open .messages")).toBeEmpty();
     await box.getByRole("button", { name: "Rời phòng" }).click();
     await expect(page.locator("#open article")).toHaveCount(1);
+    await expect(async () => {
+      await page.getByPlaceholder("Nhắn ở sảnh").fill("Chào sảnh");
+      await page.getByRole("button", { name: "Gửi ở sảnh" }).click();
+      await expect(other.locator("#lobby-chat .messages")).toContainText("Chào sảnh", { timeout: 1000 });
+    }).toPass({ timeout: 8000 });
+    await expect(other.locator("#open .messages")).toBeEmpty();
     await other.locator("#lang").click();
     await expect(other.locator("h1")).toHaveText("Game lobby");
     expect(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

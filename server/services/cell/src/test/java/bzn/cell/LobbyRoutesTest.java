@@ -6,6 +6,9 @@ import bzn.core.time.Clock;
 import bzn.gateway.bus.NatsHeaders;
 import bzn.gateway.bus.Subjects;
 import bzn.journal.JournalSchema;
+import bzn.protocol.client.v1alpha1.ChatAction;
+import bzn.protocol.client.v1alpha1.ChatHistory;
+import bzn.protocol.client.v1alpha1.ChatModeration;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.LobbyListRequest;
 import bzn.protocol.client.v1alpha1.LobbyListResponse;
@@ -90,6 +93,41 @@ class LobbyRoutesTest {
                 assertThat(request(nats, headers, chat).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_UNAVAILABLE);
                 sql.execute("UPDATE room_module SET accepting=true,notice='' WHERE room_id=3");
                 assertThat(request(nats, headers, chat).hasError()).isFalse();
+
+                var history = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE).setRoom(3).build();
+                var recent = ChatHistory.parseFrom(request(nats, headers, history).getBody());
+                assertThat(recent.getMessagesCount()).isOne();
+                assertThat(recent.getModerator()).isFalse();
+                var admin = new Headers().add(NatsHeaders.USER, "17").add(NatsHeaders.JOINED_ROOM, "3");
+                var mute = ChatModeration.newBuilder().setUserId(15).setDurationSeconds(60)
+                        .setAction(ChatAction.CHAT_ACTION_MUTE).setReason("Gửi trùng");
+                var cmd = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_CHAT_MODERATE_VALUE).setRoom(3)
+                        .setBody(mute.build().toByteString());
+                sql.execute("INSERT INTO chat_moderator VALUES(0,17)");
+                assertThat(request(nats, admin, cmd.build()).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                sql.execute("INSERT INTO chat_moderator VALUES(3,17)");
+                assertThat(request(nats, admin, cmd.build()).hasError()).isFalse();
+                assertThat(ChatHistory.parseFrom(request(nats, headers, history).getBody()).getMuted()).isTrue();
+                assertThat(request(nats, headers, chat).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                var global = chat.toBuilder().clearRoom().setOp(SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE).build();
+                sql.execute("DELETE FROM lobby_chat_clock");
+                sql.execute("INSERT INTO chat_blocked_phrase VALUES('CHÀO')");
+                assertThat(request(nats, headers, global).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                sql.execute("DELETE FROM chat_blocked_phrase");
+                assertThat(request(nats, headers, global).hasError()).isFalse();
+                var remove = ChatModeration.newBuilder().setMessageId(recent.getMessages(0).getMessageId())
+                        .setAction(ChatAction.CHAT_ACTION_REMOVE).setReason("Sai kênh").build();
+                cmd.setBody(remove.toByteString()).clearRoom();
+                assertThat(request(nats, admin, cmd.build()).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_STALE_STATE);
+                assertThat(request(nats, admin, cmd.setRoom(3).build()).hasError()).isFalse();
+                assertThat(ChatHistory.parseFrom(request(nats, headers, history).getBody()).getMessagesList()).isEmpty();
+                var release = mute.setAction(ChatAction.CHAT_ACTION_UNMUTE).clearDurationSeconds().build();
+                assertThat(request(nats, admin, cmd.setBody(release.toByteString()).build()).hasError()).isFalse();
+                assertThat(ChatHistory.parseFrom(request(nats, headers, history).getBody()).getMuted()).isFalse();
+                try (var audit = sql.executeQuery("SELECT count(*) FROM chat_audit WHERE actor_id=17 AND room_id=3 AND user_id=15")) {
+                    assertThat(audit.next()).isTrue();
+                    assertThat(audit.getInt(1)).isEqualTo(3);
+                }
 
                 sql.execute("INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(3,2,30000)");
                 assertThat(list(nats, 0).getRooms(2).getSeatCapacity()).isEqualTo(2);
