@@ -10,7 +10,11 @@ import java.util.List;
  * biết. {@code failed} nghĩa là không đọc được (thử lại sau).
  */
 public record Recovery(RoomHead head, Snapshot snapshot, List<JournalEntry> entries, boolean failed,
-                       long observedAt) {
+                       long observedAt, boolean resumeAfterDrain) {
+    public Recovery(RoomHead head, Snapshot snapshot, List<JournalEntry> entries, boolean failed, long observedAt) {
+        this(head, snapshot, entries, failed, observedAt, false);
+    }
+
     public Recovery(RoomHead head, Snapshot snapshot, List<JournalEntry> entries, boolean failed) {
         this(head, snapshot, entries, failed, 0);
     }

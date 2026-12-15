@@ -155,8 +155,18 @@ public final class JdbcJournalStore implements JournalStore {
             c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             try {
                 RoomHead head;
-                try (PreparedStatement ps = c.prepareStatement(
-                        "SELECT owner_node, owner_epoch, last_seq FROM room_head WHERE room_id = ?")) {
+                boolean resumeAfterDrain;
+                // Ảnh chụp có thể đã bao gồm dấu trả phòng. Chủ mới có thể chết trước khi kịp mở ván.
+                try (PreparedStatement ps = c.prepareStatement("""
+                        SELECT h.owner_node, h.owner_epoch, h.last_seq,
+                               CASE WHEN m.archetype='manual' AND m.accepting AND h.last_seq>0 THEN
+                                   bzn_room_drained(h.room_id, (
+                                       SELECT j.owner_epoch FROM room_journal j
+                                       WHERE j.room_id=h.room_id AND j.seq=h.last_seq AND j.owner_epoch<h.owner_epoch
+                                   ), h.last_seq)
+                               ELSE false END
+                        FROM room_head h LEFT JOIN room_module m USING(room_id) WHERE h.room_id=?
+                        """)) {
                     ps.setLong(1, roomId);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (!rs.next()) {
@@ -164,6 +174,7 @@ public final class JdbcJournalStore implements JournalStore {
                             return Optional.empty();
                         }
                         head = new RoomHead(roomId, rs.getString(1), rs.getLong(2), rs.getLong(3));
+                        resumeAfterDrain = rs.getBoolean(4);
                     }
                 }
                 Snapshot snap = null;
@@ -189,7 +200,7 @@ public final class JdbcJournalStore implements JournalStore {
                     observedAt = rs.getLong(1);
                 }
                 c.commit();
-                return Optional.of(new RoomLoad(head, snap, entries, observedAt));
+                return Optional.of(new RoomLoad(head, snap, entries, observedAt, resumeAfterDrain));
             } catch (SQLException e) {
                 c.rollback();
                 throw e;

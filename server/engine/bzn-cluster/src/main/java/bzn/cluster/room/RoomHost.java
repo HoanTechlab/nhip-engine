@@ -407,7 +407,11 @@ public final class RoomHost {
         if (roundRoom != null) {
             roundRoom.synchronize(ledger, r.observedAt());
         }
-        phase = recoveryPending() ? Phase.RECONCILING : Phase.SERVING;
+        // Sau OPEN, chỉ chủ mới của phòng thủ công đã trả sạch mới được tự mở ván kế tiếp.
+        // Phải chờ ROUND_OPENED ghi bền trước khi nhận vé. Bàn giao thông thường vẫn giữ nguyên ván.
+        boolean resume = r.resumeAfterDrain() && roundRoom != null && !roundRoom.automatic()
+                && !draining && !ledger.open() && !ledger.hasUnpaidHolds() && !recoveryPending();
+        phase = resume || recoveryPending() ? Phase.RECONCILING : Phase.SERVING;
         if (!inFlight.isEmpty()) {
             var written = inFlight;
             inFlight = List.of();
@@ -419,7 +423,7 @@ public final class RoomHost {
                 throw new IllegalStateException("Nhật ký thiếu một phần lô");
             }
         }
-        if (roundRoom != null && roundRoom.expired(ledger)) {
+        if (resume || roundRoom != null && roundRoom.expired(ledger)) {
             advanceRound(null);
         }
         resolvePending();

@@ -78,7 +78,7 @@ WHERE room_id=:room;
 1. Kiểm tra đúng phòng và phiên bản luật. Dừng cấp chỗ và nhận lệnh chơi mới bằng `SELECT bzn_control_room(:room,'DRAIN','Đang bảo trì','Bảo trì theo lịch');`. Phòng đang chơi vẫn xử lý kết quả và hoàn trả. Chạy lại câu đọc trạng thái ở trên để theo dõi.
 2. Chờ `seats`, `active_entries` và `pending_hands` về 0, `owner_node` trống. Kiểm tra thêm bằng `SELECT bzn_room_drained(room_id,owner_epoch,last_seq) FROM engine_room_status WHERE room_id=:room;`. Ván thủ công còn giữ tiền cần được chốt qua luật của trò. Chỉ dấu trao chủ thông thường chưa đủ cho phép đóng.
 3. Khi điều kiện đã đủ, dùng `SELECT bzn_control_room(:room,'CLOSE','','Đã xử lý xong');`. Phòng đóng không hiện ở sảnh và không được cấp chủ. Nếu còn khoản dở, để tiến trình xử lý tiếp và kiểm tra lại. Không sửa tay quyền chủ.
-4. Khi cho chơi trở lại, dùng `SELECT bzn_control_room(:room,'OPEN','','Kết thúc bảo trì');`. Đợi chủ mới có hiệu lực trước khi công bố sẵn sàng. Có thể dùng OPEN để hủy yêu cầu dừng đang chờ.
+4. Khi cho chơi trở lại, dùng `SELECT bzn_control_room(:room,'OPEN','','Kết thúc bảo trì');`. Đợi chủ mới có hiệu lực trước khi công bố sẵn sàng. Với phòng thủ công đã trả sạch, chủ mới ghi mở đúng một ván kế tiếp trước khi nhận vé. Có thể dùng OPEN để hủy yêu cầu dừng đang chờ. Khi chưa có xác nhận trả sạch, luật trò chơi vẫn quyết định chốt tiền và mở ván.
 
 ## Quản lý người chơi và trò chuyện
 
