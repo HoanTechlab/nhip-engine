@@ -85,8 +85,8 @@ test("hai người chơi một ván kín và nhận đúng số tiền trên hai
       const web = await serveDist(h, index === 0 ? 21 : 22);
       servers.push(web);
       await tab.goto(`${web.origin}/lobby.html`);
-      await tab.locator("#catalog .room").filter({ hasText: "Đấu trí" }).getByRole("button").click();
-      await tab.getByRole("button", { name: `Chọn ghế ${index + 1}` }).click();
+      await tab.locator("#quick button").filter({ hasText: "Đấu trí" }).click();
+      await expect(tab.locator("#open .phase")).toContainText(`Đang giữ ghế ${index + 1}`);
       await expect(tab.locator("#VIN strong")).toHaveText("1.000");
       await tab.getByRole("button", { name: "Xác nhận 20 VIN" }).click();
       await expect(tab.locator("#VIN strong")).toHaveText("980");

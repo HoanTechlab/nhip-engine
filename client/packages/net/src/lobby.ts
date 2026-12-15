@@ -9,11 +9,14 @@ import {
   LobbyListRequestSchema,
   LobbyListResponseSchema,
   type LobbyRoom,
+  QuickSeatRequestSchema,
+  QuickSeatResponseSchema,
   type RoomChatEvent,
   RoomChatEventSchema,
   RoomChatRequestSchema,
   type RoomSeat,
   SeatAction,
+  type SeatGroup,
   SeatRequestSchema,
   SeatSnapshotSchema,
   SystemOp,
@@ -93,6 +96,20 @@ export class Lobby {
       last = at;
       listener(snapshot);
     });
+  }
+
+  async quickSeat(group: SeatGroup, reservationId: string) {
+    this.ensureValid();
+    if (!this.names.has(group.moduleId)) throw new Error("Trò chưa có trong danh mục");
+    const reply = await this.connection.requestMessage(
+      SystemOp.QUICK_SEAT,
+      QuickSeatRequestSchema,
+      { group, reservationId },
+      QuickSeatResponseSchema,
+    );
+    if (!reply.seat || !BigInt(reply.roomId) || reply.seat.reservationId !== reservationId)
+      throw new Error("Kết quả giữ ghế không hợp lệ");
+    return { roomId: BigInt(reply.roomId), seat: reply.seat };
   }
 
   async chat(room: bigint, text: string): Promise<void> {

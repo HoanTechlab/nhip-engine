@@ -103,6 +103,26 @@ message LobbyRoom {
   uint64 completed_rounds = 11;
   uint64 cancelled_rounds = 12;
   uint32 seat_capacity = 13;
+  SeatGroup seat_group = 14;
+}
+
+message SeatGroup {
+  string module_id = 1;
+  uint32 rules_version = 2;
+  bzn.common.v1alpha1.Currency currency = 3;
+  int64 stake = 4;
+  int64 buy_in = 5;
+  int64 fee = 6;
+}
+
+message QuickSeatRequest {
+  SeatGroup group = 1;
+  string reservation_id = 2;
+}
+
+message QuickSeatResponse {
+  uint64 room_id = 1;
+  RoomSeat seat = 2;
 }
 
 message LobbyListResponse {

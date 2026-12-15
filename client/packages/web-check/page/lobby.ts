@@ -251,6 +251,8 @@ async function start() {
     };
   }
   const active = new Map<bigint, () => void>();
+  const quickIds = new Map<string, string>();
+  const finding = new Set<string>();
   const cleanup = [
     chatPanel(shell, BigInt(0), el("lobby-chat"), tr, problem),
     effect(() => {
@@ -307,6 +309,64 @@ async function start() {
       el("online").textContent = listing?.onlinePlayers
         ? listing.onlinePlayers + tr(" người trực tuyến", " online")
         : tr("Đang cập nhật…", "Updating…");
+      const groups = new Set<string>();
+      el("quick").replaceChildren(
+        ...(listing?.rooms ?? []).flatMap((room) => {
+          const group = room.seatGroup;
+          if (!group || ![RoomAvailability.ONLINE, RoomAvailability.LIMITED].includes(room.availability)) return [];
+          const key = JSON.stringify([
+            group.moduleId,
+            group.rulesVersion,
+            group.currency,
+            String(group.stake),
+            String(group.buyIn),
+            String(group.fee),
+          ]);
+          if (groups.has(key)) return [];
+          groups.add(key);
+          const label =
+            tr("Tìm ghế · ", "Find seat · ") +
+            room.gameName +
+            (group.currency
+              ? ` · ${group.stake} ${Currency[group.currency]}${tr(" · Vào bàn ", " · Buy-in ")}${group.buyIn}${tr(" · Phí ", " · Fee ")}${group.fee}`
+              : tr(" · Miễn phí", " · Free"));
+          const find = button(
+            label,
+            async () => {
+              if (finding.has(key)) return;
+              finding.add(key);
+              const id = quickIds.get(key) ?? createActionId(shell.serverNow());
+              quickIds.set(key, id);
+              try {
+                const held = await shell.lobby.quickSeat(group, id);
+                if (!active.has(held.roomId)) {
+                  await shell.refresh();
+                  await shell.enter(held.roomId);
+                }
+                quickIds.delete(key);
+                message("Đã giữ ghế. Kiểm tra và xác nhận trong phòng.", "Seat held. Review and confirm in the room.");
+              } catch (e) {
+                if (e instanceof GatewayError) {
+                  quickIds.delete(key);
+                  if (e.code === ErrorCode.UNAVAILABLE || e.code === ErrorCode.STALE_STATE) {
+                    message(
+                      "Hết ghế phù hợp hoặc bạn đã có chỗ. Kiểm tra phòng đang mở.",
+                      "No available seat or already seated.",
+                    );
+                    return;
+                  }
+                }
+                throw e;
+              } finally {
+                finding.delete(key);
+              }
+            },
+            "quiet",
+          );
+          find.disabled = finding.has(key);
+          return [find];
+        }),
+      );
       el("catalog").replaceChildren(
         ...(listing?.rooms ?? []).map((room) => {
           const row = node("div", "", "room");

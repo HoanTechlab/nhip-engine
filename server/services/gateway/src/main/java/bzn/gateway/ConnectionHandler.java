@@ -232,6 +232,13 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                     forward(env, Subjects.LOBBY, true, t0, ok -> {
                         if (ok) session.watchLobby();
                     });
+            case SystemOp.SYSTEM_OP_QUICK_SEAT_VALUE -> {
+                if (!session.watchesLobby() || env.getRoom() != 0) {
+                    send(Frames.error(env.getOp(), rid, 0, ErrorCode.ERROR_CODE_PERMISSION_DENIED, "open lobby first", 0));
+                } else {
+                    forward(env, Subjects.LOBBY, false, t0, null);
+                }
+            }
             case SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE, SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE,
                  SystemOp.SYSTEM_OP_CHAT_MODERATE_VALUE, SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE -> {
                 if (env.getRoom() == 0 ? !session.watchesLobby() : !session.rooms().contains(env.getRoom())) {

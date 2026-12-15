@@ -39,12 +39,13 @@ final class RoomSeats {
             try (var policy = c.prepareStatement("""
                     SELECT s.capacity,s.hold_ms,
                            m.accepting AND l.expires_at > clock_timestamp() AND f.room_id IS NULL
-                             AND (m.archetype='state' OR bzn_dr_admission_state()<>'blocked'),
+                             AND ((m.archetype='state' AND NOT EXISTS (SELECT FROM duel_table t WHERE t.room_id=s.room_id))
+                                  OR bzn_dr_admission_state()<>'blocked'),
                            EXISTS (SELECT FROM duel_table t WHERE t.room_id=s.room_id)
                     FROM room_seating s JOIN room_module m USING(room_id) JOIN room_head h USING(room_id)
                     LEFT JOIN node_lease l ON l.node_id=h.owner_node
                     LEFT JOIN room_faulted f ON f.room_id=s.room_id
-                    WHERE s.room_id=? FOR UPDATE OF s
+                    WHERE s.room_id=? FOR UPDATE OF s FOR SHARE OF m
                     """)) {
                 policy.setLong(1, room);
                 try (var rows = policy.executeQuery()) {

@@ -12,6 +12,8 @@ import bzn.protocol.client.v1alpha1.ChatModeration;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.LobbyListRequest;
 import bzn.protocol.client.v1alpha1.LobbyListResponse;
+import bzn.protocol.client.v1alpha1.QuickSeatRequest;
+import bzn.protocol.client.v1alpha1.QuickSeatResponse;
 import bzn.protocol.client.v1alpha1.RoomAvailability;
 import bzn.protocol.client.v1alpha1.RoomChatRequest;
 import bzn.protocol.client.v1alpha1.SystemOp;
@@ -155,6 +157,30 @@ class LobbyRoutesTest {
                 assertThat(request(nats, visitor, fresh).hasError()).isFalse();
                 assertThat(request(nats, headers, reserve).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_ACTION_EXPIRED);
 
+                sql.execute("UPDATE room_module SET accepting=false WHERE room_id=3");
+                sql.execute("INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(2,1,30000),(4,1,30000),(5,1,30000),(6,1,30000)");
+                var group = list(nats, 0).getRooms(4).getSeatGroup();
+                var quick = QuickSeatRequest.newBuilder().setGroup(group)
+                        .setReservationId(bzn.core.id.Uuid7Generator.system().next().toString());
+                var fast = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_QUICK_SEAT_VALUE).setBody(quick.build().toByteString()).build();
+                var fast2 = fast.toBuilder().setBody(quick.clone().setReservationId(
+                        bzn.core.id.Uuid7Generator.system().next().toString()).build().toByteString()).build();
+                try (var threads = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                    var a = threads.submit(() -> QuickSeats.reserve(ds, fast, 15));
+                    var b = threads.submit(() -> QuickSeats.reserve(ds, fast2, 16));
+                    var one = a.get(5, TimeUnit.SECONDS);
+                    var two = b.get(5, TimeUnit.SECONDS);
+                    assertThat(java.util.List.of(QuickSeatResponse.parseFrom(one.getBody()).getRoomId(),
+                            QuickSeatResponse.parseFrom(two.getBody()).getRoomId())).containsExactlyInAnyOrder(5L,6L);
+                    assertThat(request(nats, headers, fast).getBody()).isEqualTo(one.getBody());
+                    assertThat(request(nats, visitor, fast).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                    var changed = fast.toBuilder().setBody(quick.setGroup(group.toBuilder().setStake(1)).build().toByteString()).build();
+                    assertThat(request(nats, headers, changed).getError().getCode())
+                            .isEqualTo(ErrorCode.ERROR_CODE_DUPLICATE_ACTION_MISMATCH);
+                    var full = fast.toBuilder().setBody(quick.setGroup(group)
+                            .setReservationId(bzn.core.id.Uuid7Generator.system().next().toString()).build().toByteString()).build();
+                    assertThat(request(nats, admin, full).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_UNAVAILABLE);
+                }
                 sql.execute("INSERT INTO dr_admission(reduced_bets_per_second) VALUES(1)");
                 var blocked = list(nats, 0);
                 assertThat(blocked.getRooms(0).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_MAINTENANCE);
