@@ -21,7 +21,7 @@ Người viết trò dùng thư viện để tìm chỗ, ngồi, vào lại từ
 
 ## Quy tắc ra quyết định
 
-- Một phòng hiện giới hạn 10.000 vé. Mục tiêu L2 là ít nhất 10.000 vé đã giữ và xác nhận mỗi giây trong 10 giây liên tiếp, ít nhất ba ván, 50.000 người. Tăng số vé trong mô phỏng là bước tiền kiểm. Phải đo riêng thời gian xác nhận, thời gian quyết toán, kích thước ảnh và thời gian phục hồi.
+- Ở mốc so sánh, một phòng giới hạn 10.000 vé. Mục tiêu L2 là ít nhất 10.000 vé đã giữ và xác nhận mỗi giây trong 10 giây liên tiếp, ít nhất ba ván, 50.000 người. Tăng số vé trong mô phỏng là bước tiền kiểm. Phải đo riêng thời gian xác nhận, thời gian quyết toán, kích thước ảnh và thời gian phục hồi.
 - Mỗi lượt chuẩn L3 phát 10.200 giao dịch nghiệp vụ mỗi giây, 70% tức thời và 30% giữ rồi chốt. Chạy sàng lọc 30 phút trước hai giờ. Mỗi cửa sổ 5 phút và toàn lượt cần ít nhất 10.000 giao dịch hoàn tất mỗi giây và p99 dưới 20 ms cho giao dịch lẫn lệnh. p99 là ngưỡng của 99% mẫu. Tách lần gửi lại khỏi giao dịch. Không bỏ mẫu thất bại.
 - Dừng nghiệm thu nếu mất mã, lệch một đơn vị tiền, lộ dữ liệu riêng, quyền chủ cũ còn ghi được hoặc không thể đối chiếu. Mỗi thay đổi dữ liệu dùng phiên bản mới, giữ khả năng đọc bản cũ, dừng nhận mới và xử lý hết lệnh dở trước khi quay lui.
 - Chạy từng lượt tải riêng. Dự toán dung lượng dữ liệu, nhật ký, bản sao, tệp đối chiếu và giới hạn bộ nhớ trước khi tăng tải. Máy hiện tại chỉ dùng cho thử nghiệm cục bộ. Không dùng cụm dịch vụ cũ, tự cấp máy hay chuyển quyền ghi thật.

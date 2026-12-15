@@ -39,3 +39,36 @@ Nền `d93070d`. WalletTransfersTest và TableEscrowTest đạt với PostgreSQL
 Nền `65d2610`. TableJobsTest giữ một việc treo trong hai suất trong khi 256 việc của bàn khác hoàn tất, kiểm không nhận trùng, đủ tải và dừng. Đây là mô phỏng tại bộ lập lịch. Chưa thực hiện diễn tập nhiều máy với ví thật bị chậm.
 
 Chạy riêng `boundTest --tests '*sameHotAccountWithDefaultBatching*'` trên ví mặc định, PostgreSQL ghi bền cục bộ. Một tài khoản, 372 lệnh mỗi giây trong 60 giây. Hoàn tất 22.320 trong 22.320 mã mới, không từ chối, 22.316 trong phút đo, 4 lệnh cuối trong 8 ms sau ngừng gửi. Hàng chờ quan sát tối đa 18, 11.595 lô. p50 7,869 ms, p95 11,384 ms, p99 16,793 ms, tối đa 60,802 ms. Đạt kiểm số dư và bất biến sổ. Mức cũ 10.674 lệnh bị từ chối là trên tổng 22.320 mã ở bài ép quá tải T-BOUND tắt gom lệnh. Đối chứng hiện tại là T-NORMAL, không suy ra năng lực cực đại hay xác nhận L3.
+
+## Đối chiếu tích hợp và gói thử
+
+Kiểm tra bản tích hợp nền 94e2341. Bộ kiểm Java bật cả phép thử mô phỏng hoàn trả và phát lại hạt giống 5. Kết quả 236 ca, không bỏ qua, không lỗi. Kiểm kiểu và quy tắc dự án cho ứng dụng đã đạt. Có 133 kiểm thử đơn vị phía ứng dụng và hai kiểm thử công cụ chấm tải. Kiểm giao thức so với cả nhánh tích hợp và bản 1715681 đã đạt.
+
+Trong bộ kết nối hai cổng, 11 ca đã đạt, gồm đo cập nhật số dư. Có 13 ca yêu cầu cấu hình cụm riêng hoặc kịch bản tải chưa chạy. Tách các ca này khỏi số đạt. Kết quả cục bộ không thay thế nghiệm thu trên máy đích.
+
+Bổ sung một ca tích hợp với 56 phiên WebSocket, hai cổng thật và hai phòng. Phát 52 tin sảnh, đủ 2.912 lượt nhận trong 804 ms đo từ khi gửi tới lúc mọi phiên nhận đủ. Lịch sử giữ đúng 50 tin rồi còn 49 sau thu hồi. Có một người rời, một người chuyển phòng, hai tin phòng tới đúng 55 phiên còn tham gia. Kiểm trực tiếp khung sự kiện, không thấy lẫn phòng, lặp mã hay tạo lệnh ví. Số này mô tả một lượt thử ngắn, không phải công suất liên tục của sảnh.
+
+Có 15 ca đạt trên Chromium, Firefox và WebKit. Thử rớt kết nối, vào lại, số dư hai loại tiền, tìm ghế, hai người chơi kín, tra sổ, ký tự HTML trong tin chat và thu hồi tin. Gói `BitZero-Dot-r2-linux-x64.zip` có `DOT.md` trùng với bản rời. Đã giải nén, kiểm băm và chạy `--check`, `--self-test`, mở phiên độc lập trên cổng tự cấp nội bộ, kiểm đường sức khỏe và chạy `tools/dot/probe.mjs` trên Chromium. Hai tài khoản từ 1.000 VIN, cuối ván lần lượt 1.009 và 990 VIN, phí 1 VIN. Không còn khoản chờ, ký quỹ hoặc sai lệch. Đã dừng phiên thử. Chưa triển khai lên Dot hoặc máy chủ vận hành.
+
+## Đo ngắn ví hỗn hợp trên máy cục bộ
+
+Mỗi lượt dùng một PostgreSQL 18.7 mới với fsync và xác nhận ghi bền được bật. Có 5.000 tài khoản, hai loại tiền, tám phần mười lượt dùng VIN, 70% tức thời và 30% giữ rồi chốt theo bộ sinh. Gửi 2.000 giao dịch nghiệp vụ mỗi giây trong 30 giây, tối đa 384 giao dịch dở. Đo đường ghi qua dịch vụ ví, chưa tính phát thông báo tới máy khách.
+
+| Số làn ghi | Xong trong 30 giây | Xong sau mốc | Từ chối | p99 giao dịch | p99 lệnh ví |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | 59.970 | 30 | 0 | 75,775 ms | 60,415 ms |
+| 8 | 59.981 | 19 | 0 | 62,207 ms | 49,151 ms |
+| 16 | 59.984 | 16 | 0 | 103,423 ms | 83,967 ms |
+| 16 có lấy mẫu | 59.983 | 17 | 0 | 114,175 ms | 91,647 ms |
+
+Mỗi lượt hoàn tất đủ 60.000 giao dịch, 78.060 lệnh ví. Không bỏ lượt, lỡ lịch, thử lại, mất mã, lệch trạng thái, lệch số dư hay vi phạm sổ. Không lượt nào đạt p99 dưới 20 ms cho cả giao dịch lẫn lệnh. Mỗi cấu hình chỉ chạy một lần cho từng chế độ lấy mẫu, giữ nguyên cấu hình mặc định.
+
+Lượt chẩn đoán 16 làn lấy mẫu khoảng một phần mười lệnh. Trong 7.841 mẫu, p99 ở hàng chờ là 40,894 ms, xử lý trong giao dịch 50,331 ms, chờ ghi bền 11,010 ms và kiểm khóa 2,818 ms. Các phân vị rời không cộng được thành phân vị toàn tuyến. Lượt này có chi phí đo riêng. Cần đo lại nhiều lượt, tách giai đoạn khởi động, số lần trao đổi với cơ sở dữ liệu trong mỗi lô, độ trễ ghi bền và thời gian chờ trên mỗi làn.
+
+## Đánh giá và bàn giao
+
+Chấp nhận bản thử chức năng r2, giữ trạng thái chưa nghiệm thu K6 trên hai cụm và K7. Chưa xác nhận 200.000 phiên mỗi cụm, 50.000 người cùng chơi một phòng, 10.000 giao dịch mỗi giây trong hai giờ có bản sao ghi bền hay thời gian phục hồi khi mất vùng. Chưa mở cổng công cộng, đổi quyền ghi, cấp máy mới hoặc dùng tiền thật.
+
+Trước vòng sau, chuẩn bị máy đo, máy ghi và bản sao độc lập. Chốt dung lượng lưu trữ và địa chỉ kiểm tra, đo riêng L1, sàng lọc L3 trong 30 phút trước phép hai giờ. Chỉ nâng tải L2 khi đủ năng lực ví. Kiểm nhóm bàn có một ví chậm khi đổi chủ. Sau đó mới tổng hợp L4 và F1–F3. Mọi lượt có mất mã, sai sổ hoặc lộ thông tin riêng đều dừng nghiệm thu.
+
+Khi triển khai thử bằng mã nguồn, áp các phiên bản mới V16–V19 của nhật ký và V11 của ví trước khi bật máy chủ mới. Tách quyền chủ dữ liệu, dịch vụ và người vận hành. Các quyết định 0040–0046 ghi cách kiểm tra, cấp quyền và quay lui. Gói Dot tự tạo dữ liệu mới.

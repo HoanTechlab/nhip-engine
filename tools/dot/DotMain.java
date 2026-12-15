@@ -87,12 +87,20 @@ public final class DotMain {
         return table(c, room, TableRequest.newBuilder().setActionValue(1));
     }
 
-    private static void enter(TestClient client, int seat, long id) throws Exception {
+    private static void enter(TestClient client, int seat, LobbyRoom room) throws Exception {
+        long id = room.getRoomId();
+        var reservation = IDS.next().toString();
+        var req = QuickSeatRequest.newBuilder().setGroup(room.getSeatGroup()).setReservationId(reservation)
+                .build().toByteString();
+        var response = call(client, SYSTEM_OP_QUICK_SEAT_VALUE, 0, req);
+        var held = QuickSeatResponse.parseFrom(response);
+        if (held.getRoomId() != id || held.getSeat().getPosition() != seat || held.getSeat().getConfirmed()
+                || !reservation.equals(held.getSeat().getReservationId()) || vin(client) != 1000
+                || !call(client, SYSTEM_OP_QUICK_SEAT_VALUE, 0, req).equals(response)) {
+            throw new IllegalStateException("Giữ ghế sai hoặc trừ tiền sớm");
+        }
         call(client, SYSTEM_OP_ROOM_JOIN_VALUE, id, ByteString.EMPTY);
         var terms = view(client, id);
-        var reservation = IDS.next().toString();
-        call(client, SYSTEM_OP_ROOM_SEATS_VALUE, id, SeatRequest.newBuilder().setActionValue(2)
-                .setPosition(seat).setReservationId(reservation).build().toByteString());
         var buy = TableRequest.newBuilder().setActionValue(2).setActionId(IDS.next().toString())
                 .setReservationId(reservation).setBuyIn(terms.getBuyIn()).setCurrency(terms.getCurrency())
                 .setStake(terms.getStake()).setFee(terms.getFee());
@@ -126,10 +134,27 @@ public final class DotMain {
                     || vin(a) != 1000 || vin(b) != 1000) throw new IllegalStateException("Sai dữ liệu đầu vào");
             var lobby = LobbyListResponse.parseFrom(call(a, SYSTEM_OP_LOBBY_LIST_VALUE, 0, ByteString.EMPTY));
             if (lobby.getRoomsCount() != 4) throw new IllegalStateException("Thiếu phòng");
-            long id = lobby.getRoomsList().stream().filter(r -> "table".equals(r.getArchetype()))
-                    .findFirst().orElseThrow().getRoomId();
-            enter(a, 0, id);
-            enter(b, 1, id);
+            call(b, SYSTEM_OP_LOBBY_LIST_VALUE, 0, ByteString.EMPTY);
+            var room = lobby.getRoomsList().stream().filter(r -> "table".equals(r.getArchetype())).findFirst().orElseThrow();
+            long id = room.getRoomId();
+            var hello = RoomChatRequest.newBuilder().setText("Chào sảnh").build().toByteString();
+            call(b, SYSTEM_OP_LOBBY_CHAT_VALUE, 0, hello);
+            var history = ChatHistory.parseFrom(call(a, SYSTEM_OP_CHAT_HISTORY_VALUE, 0, ByteString.EMPTY));
+            if (!history.getModerator() || history.getMessagesCount() != 1 || history.getMessages(0).getUserId() != 22
+                    || !b.call(SYSTEM_OP_CHAT_HISTORY_VALUE, id, ByteString.EMPTY).hasError()) {
+                throw new IllegalStateException("Sai lịch sử hoặc quyền kênh");
+            }
+            var remove = ChatModeration.newBuilder().setAction(ChatAction.CHAT_ACTION_REMOVE)
+                    .setMessageId(history.getMessages(0).getMessageId()).setReason("Kiểm tra").build().toByteString();
+            if (!b.call(SYSTEM_OP_CHAT_MODERATE_VALUE, 0, remove).hasError()) throw new IllegalStateException("Sai quyền");
+            call(a, SYSTEM_OP_CHAT_MODERATE_VALUE, 0, remove);
+            if (ChatHistory.parseFrom(call(b, SYSTEM_OP_CHAT_HISTORY_VALUE, 0, ByteString.EMPTY)).getMessagesCount() != 0)
+                throw new IllegalStateException("Còn tin đã thu hồi");
+            enter(a, 0, room);
+            call(a, SYSTEM_OP_ROOM_CHAT_VALUE, id, RoomChatRequest.newBuilder().setText("Chào bàn").build().toByteString());
+            enter(b, 1, room);
+            if (ChatHistory.parseFrom(call(b, SYSTEM_OP_CHAT_HISTORY_VALUE, id, ByteString.EMPTY)).getMessagesCount() != 1)
+                throw new IllegalStateException("Thiếu tin phòng");
             var first = phase(a, id, TablePhase.TABLE_PHASE_PLAYING);
             pick(a, id, first, 2);
             var second = view(b, id);
@@ -140,6 +165,11 @@ public final class DotMain {
             if (phase(a, id, TablePhase.TABLE_PHASE_CLOSED).getReturned() != 29
                     || phase(b, id, TablePhase.TABLE_PHASE_CLOSED).getReturned() != 10
                     || vin(a) != 1009 || vin(b) != 990) throw new IllegalStateException("Sai số dư");
+            var page = WalletHistory.parseFrom(call(a, WalletOp.WALLET_OP_HISTORY_VALUE, 0,
+                    WalletHistoryRequest.newBuilder().setCurrencyValue(1).build().toByteString()));
+            if (page.getEntriesList().stream().noneMatch(line -> line.getAmount() == 29)) {
+                throw new IllegalStateException("Thiếu bút toán trả tiền");
+            }
             String ledger = fixture.tableLedger().strip();
             if (!ledger.equals("{\"hands\":1,\"fees\":1,\"discrepancies\":0,\"pending\":0,\"imbalances\":0,\"escrow\":0}")) {
                 throw new IllegalStateException("Sai đối soát " + ledger);

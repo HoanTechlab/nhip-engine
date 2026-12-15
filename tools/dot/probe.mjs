@@ -25,11 +25,32 @@ try {
     await expect(f.locator("#catalog .room")).toHaveCount(4);
     await expect(f.locator("#online")).toContainText("2 người");
   }
+  const mod = both[0].locator("#lobby-chat");
+  const player = both[1].locator("#lobby-chat");
+  await expect(player.locator("details")).toBeHidden();
+  await player.locator("form input").fill("Chào sảnh");
+  await player.locator("form button").click();
+  await expect(mod.locator(".messages")).toContainText("Chào sảnh");
+  await mod.locator("summary").click();
+  await mod.getByPlaceholder("Lý do xử lý").fill("Thử kiểm duyệt");
+  await mod.getByPlaceholder("Mã người chơi").fill("22");
+  await mod.getByRole("button", {name:"Tắt tiếng 5 phút"}).click();
+  await expect(mod.getByRole("status")).toContainText("Đã xử lý");
+  await player.locator("form input").fill("Thử khi bị tắt tiếng");
+  await player.locator("form button").click();
+  await expect(player.getByRole("status")).toContainText("Không được phép");
+  await mod.getByRole("button", {name:"Mở tiếng"}).click();
+  await mod.getByRole("button", {name:"Thu hồi"}).click();
+  await expect(player.locator(".messages")).toBeEmpty();
+  await player.locator("form input").fill("");
+  await mod.locator("summary").click();
+  await Promise.all(both.map(f => f.locator("#player").scrollIntoViewIfNeeded()));
   const dir = process.env.DEMO_DIR;
   if (dir) await page.screenshot({ path: dir + "/paired.png" });
   for (const [i, f] of both.entries()) {
-    await f.locator("#catalog .room").filter({ hasText: "Đấu trí" }).getByRole("button").click();
-    await f.getByRole("button", { name: "Chọn ghế " + (i + 1) }).click();
+    await f.locator("#quick button").filter({ hasText: "Đấu trí" }).click();
+    await expect(f.locator("#open .phase")).toContainText("Đang giữ ghế " + (i + 1));
+    await expect(f.locator("#VIN strong")).toHaveText("1.000");
     await f.getByRole("button", { name: "Xác nhận 20 VIN" }).click();
     await expect(f.locator("#VIN strong")).toHaveText("980");
   }
@@ -37,6 +58,13 @@ try {
   await both[1].getByRole("button", { name: "Đá", exact: true }).click();
   await expect(both[0].locator("#VIN strong")).toHaveText("1.009", { timeout: 12000 });
   await expect(both[1].locator("#VIN strong")).toHaveText("990", { timeout: 12000 });
+  await both[0].getByPlaceholder("Nhắn trong phòng").fill("Chào bàn");
+  await both[0].locator("#open form button").click();
+  await expect(both[1].locator("#open .messages")).toContainText("Chào bàn");
+  await expect(player.locator(".messages")).toBeEmpty();
+  await both[0].locator("#history summary").click();
+  await expect(both[0].locator("#history ol")).toContainText("+29 VIN");
+  await both[0].locator("#history summary").click();
   await page.setViewportSize({ width: 390, height: 820 });
   await page.locator('label[for="b"]').click();
   await expect(both[1].locator("#player")).toBeVisible();
@@ -45,7 +73,7 @@ try {
   await page.locator('label[for="a"]').click();
   await expect(both[0].locator("#VIN strong")).toHaveText("1.009");
   if (dir) await page.screenshot({ path: dir + "/mobile.png" });
-  console.log("OK giao diện 21/22, bốn phòng, ván 1009/990 và màn hình nhỏ");
+  console.log("OK sảnh 21/22, kiểm duyệt, chat phòng, ghép ghế, ván 1009/990, tra sổ và màn hình nhỏ");
 } finally {
   await browser.close();
 }
