@@ -903,6 +903,71 @@ class WalletServiceTest {
     }
 
     @Test
+    void conflictingSpinNeverBecomesADuplicateOrConsumesTheNewAction() throws Exception {
+        long user = newPlayer(1_000);
+        long other = newPlayer(500);
+        var original = new WalletRequest.Spin(IDS.next(), IDS.next(), user, VND, GAME, POT, 10, 30, 1);
+        assertResult(await(svc.submit(original)), WalletStatus.OK, TxState.COMMITTED);
+        var conflicting = new WalletRequest.Spin(IDS.next(), original.txId(), other, VND, GAME, POT, 20, 0, 1);
+        for (int i = 0; i < 2; i++) {
+            assertThat(await(svc.submit(conflicting)).status()).isEqualTo(WalletStatus.MISMATCH);
+        }
+        assertThat(db.count("SELECT count(*) FROM action_registry WHERE action_id=?", conflicting.actionId())).isZero();
+        var fresh = new WalletRequest.Spin(conflicting.actionId(), IDS.next(), other, VND, GAME, POT, 20, 0, 1);
+        assertResult(await(svc.submit(fresh)), WalletStatus.OK, TxState.COMMITTED);
+        assertResult(await(svc.submit(original)), WalletStatus.DUPLICATE, TxState.COMMITTED);
+        assertBalance(user, 1_020, 0);
+        assertBalance(other, 480, 0);
+    }
+
+    @Test
+    void aLegacyConflictingReceiptCannotProveASpinAndAnUnknownPlayerCanRetry() throws Exception {
+        long user = NEXT_USER.getAndIncrement();
+        var request = new WalletRequest.Spin(IDS.next(), IDS.next(), user, VND, GAME, POT, 12, 0, 0);
+        assertThat(await(svc.submit(request)).status()).isEqualTo(WalletStatus.NO_ACCOUNT);
+        db.openPlayers(user, user, VND, 300);
+        assertResult(await(svc.submit(request)), WalletStatus.OK, TxState.COMMITTED);
+        var oldAlias = new WalletRequest.Spin(IDS.next(), request.txId(), user, VND, GAME, POT, 20, 0, 0);
+        var missing = new WalletRequest.Spin(IDS.next(), IDS.next(), user, VND, GAME, POT, 20, 0, 0);
+        try (var c = db.connect(); var insert = c.prepareStatement(
+                "INSERT INTO action_registry(action_id,tx_id,request_hash) VALUES(?,?,?)")) {
+            for (var saved : List.of(oldAlias, missing)) {
+                insert.setObject(1, saved.actionId());
+                insert.setObject(2, saved.txId());
+                insert.setBytes(3, RequestHash.of(saved));
+                insert.executeUpdate();
+            }
+        }
+        assertThat(await(svc.submit(oldAlias))).isEqualTo(WalletResult.of(WalletStatus.MISMATCH));
+        assertThat(await(svc.submit(missing))).isEqualTo(WalletResult.of(WalletStatus.MISMATCH));
+        assertThat(db.state(missing.txId())).isNull();
+        assertResult(await(svc.submit(request)), WalletStatus.DUPLICATE, TxState.COMMITTED);
+        assertBalance(user, 288, 0);
+    }
+
+    @Test
+    void sameActionOnTwoLanesHasOneReceiptAndOneDebit() throws Exception {
+        long first = newPlayer(100);
+        long second = newPlayer(100);
+        var action = IDS.next();
+        var a = new WalletRequest.Spin(action, IDS.next(), first, VND, GAME, POT, 20, 0, 0);
+        var b = new WalletRequest.Spin(action, IDS.next(), second, VND, GAME, POT, 20, 0, 0);
+        var one = svc.submit(a);
+        var two = svc.submit(b);
+        var oneStatus = await(one).status();
+        assertThat(List.of(oneStatus, await(two).status()))
+                .containsExactlyInAnyOrder(WalletStatus.OK, WalletStatus.MISMATCH);
+        var won = oneStatus == WalletStatus.OK ? a : b;
+        var lost = won == a ? b : a;
+        assertResult(await(svc.submit(won)), WalletStatus.DUPLICATE, TxState.COMMITTED);
+        assertThat(await(svc.submit(lost))).isEqualTo(WalletResult.of(WalletStatus.MISMATCH));
+        assertThat(db.state(lost.txId())).isNull();
+        assertThat(db.count("SELECT count(*) FROM action_registry WHERE action_id=?", action)).isOne();
+        assertBalance(won.userId(), 80, 0);
+        assertBalance(lost.userId(), 100, 0);
+    }
+
+    @Test
     void actionIdMismatchIsRejected() throws Exception {
         long u = newPlayer(1_000);
         UUID action = IDS.next();
