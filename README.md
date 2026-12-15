@@ -2,7 +2,7 @@
 
 Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm thư viện client. Luật của từng game
 được nạp bằng module. Bầu cua và MiniPoker chỉ dùng trong bộ kiểm thử.
-[Kế hoạch ưu tiên sảnh, phòng, người chơi, ví và sức tải](docs/agile/architecture/ENGINE-CORE-2026-12-15.md) · [Biên bản](docs/agile/sprints/ENGINE-CORE-2026-12-15.md)
+[Kế hoạch ưu tiên sảnh, phòng, người chơi, ví và sức tải](docs/agile/architecture/ENGINE-CORE-2026-12-15.md) · [Kết quả ngày 16/12](docs/agile/sprints/ENGINE-CORE-2026-12-16.md) · [Đối chiếu biên nhận ví](docs/WALLET-RECEIPTS.md)
 
 
 ## Thử sảnh, bốn phòng và ví
