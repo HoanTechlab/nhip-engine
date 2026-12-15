@@ -61,9 +61,13 @@ import json, sys
 with open(sys.argv[1], encoding='utf-8') as source:
     r = json.load(source)
 f = r["fixedRate"]
-print(f'Lịch {f["rate"]}/s | hoàn tất đúng hạn {f["businessInWindow"]}/{f["offered"]} | '
-      f'đầy chỗ {f["capacityDrops"]} | lỡ lịch {f["scheduleMisses"]} | ví từ chối {r["rejected"]} | '
-      f'p99 giao dịch {f["businessLatencyMs"]["p99"]} ms | p99 lệnh {r["latencyMs"]["p99"]} ms')
+print(f'Lịch {f["rate"]}/s trong {r["seconds"]} giây | đến lịch {f["offered"]} | đã gửi {f["started"]} | '
+      f'chưa gửi vì đầy {f["capacityDrops"]} | lỡ lịch {f["scheduleMisses"]}')
+print(f'Xong trong lịch {f["businessInWindow"]} ({f["businessPerSec"]:.2f}/s) | '
+      f'xong sau lịch {f["businessCompleted"] - f["businessInWindow"]} | có biên nhận {r["ackedTx"]} | '
+      f'từ chối nghiệp vụ {r["rejected"]} | lần ví báo quá tải {f["overloaded"]}')
+print(f'Lệnh ví thành công {r["okOps"]} | p99 giao dịch {f["businessLatencyMs"]["p99"]} ms | '
+      f'p99 lệnh {r["latencyMs"]["p99"]} ms')
 PY
 )
 i=0
