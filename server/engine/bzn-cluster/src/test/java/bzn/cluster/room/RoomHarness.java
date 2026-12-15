@@ -26,6 +26,13 @@ final class RoomHarness implements RoomIo {
     RoomHost host;
     long epoch;
     JournalRecord pending;
+    int limit = 1;
+    List<JournalRecord> rest = List.of();
+    @Override public int appendLimit() { return limit; }
+    @Override public void appendBatch(long room, long owner, long seq, List<JournalRecord> batch) {
+        append(room, owner, seq, batch.getFirst());
+        rest = batch.subList(1, batch.size());
+    }
     Snapshot snapshot;
     ReceiptIo receipts;
     int releases;
@@ -55,6 +62,10 @@ final class RoomHarness implements RoomIo {
 
     void persist() {
         journal.add(new JournalEntry(journal.size() + 1, epoch, pending.recordId(), pending.kind(), pending.payload()));
+        for (var rec : rest) {
+            journal.add(new JournalEntry(journal.size() + 1, epoch, rec.recordId(), rec.kind(), rec.payload()));
+        }
+        rest = List.of();
         pending = null;
     }
 

@@ -172,11 +172,23 @@ public final class JdbcRoomIo implements RoomIo, ReceiptIo {
 
     @Override
     public void append(long roomId, long epoch, long expectedSeq, JournalRecord record) {
+        write(() -> store.append(roomId, epoch, expectedSeq, record.recordId(), record.kind(), record.payload()));
+    }
+
+    @Override
+    public int appendLimit() { return store.appendLimit(); }
+
+    @Override
+    public void appendBatch(long roomId, long epoch, long expectedSeq, List<JournalRecord> records) {
+        write(() -> store.appendBatch(roomId, epoch, expectedSeq, records.stream()
+                .map(r -> new JournalStore.Write(r.recordId(), r.kind(), r.payload())).toList()));
+    }
+
+    private void write(java.util.function.Supplier<OptionalLong> append) {
         submit(() -> {
             AppendOutcome o;
             try {
-                OptionalLong seq = store.append(roomId, epoch, expectedSeq, record.recordId(), record.kind(),
-                        record.payload());
+                OptionalLong seq = append.get();
                 o = seq.isPresent() ? new AppendOutcome.Committed(seq.getAsLong()) : new AppendOutcome.Lost();
             } catch (JournalAdmissionException e) {
                 o = new AppendOutcome.Denied(e.rateLimited());

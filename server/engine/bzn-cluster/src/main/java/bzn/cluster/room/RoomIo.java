@@ -26,6 +26,13 @@ public interface RoomIo {
     /** Ghi một bản ghi có rào → {@link RoomHost#onAppended}. */
     void append(long roomId, long epoch, long expectedSeq, JournalRecord record);
 
+    default int appendLimit() { return 1; }
+
+    /** Callback báo số thứ tự cuối cùng, hoặc thất bại cho cả lô. */
+    default void appendBatch(long roomId, long epoch, long expectedSeq, java.util.List<JournalRecord> records) {
+        throw new UnsupportedOperationException();
+    }
+
     /** Gọi ví giữ tiền cho một ý định ĐÃ ghi journal → {@link RoomHost#onHoldResult}. */
     void hold(Journaled<BetIntent> intent);
 
