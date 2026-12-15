@@ -108,6 +108,12 @@ class ManyTablesTest {
                             duel_entry WHERE bzn_duel_act(room_id,player,uuidv7(),3,reservation_id,1,
                                 CASE position WHEN 0 THEN 1 ELSE 3 END,1,20,10,1,decode('03','hex'))=0
                             """)).isEqualTo(80);
+                    // Ngừng nhận giữa ván. Ngay cả khi chủ phòng đã rời, 2 ghế có tiền vẫn cản CLOSE.
+                    room.execute("SELECT bzn_control_room(301,'DRAIN','','Dừng giữa ván')");
+                    room.execute("SELECT bzn_room_release(301,'room',1)");
+                    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                            room.execute("SELECT bzn_control_room(301,'CLOSE','','Hai ghế còn tiền')"))
+                            .isInstanceOf(SQLException.class).hasMessageContaining("not drained");
                     try (var next = owner(db, "after");
                          var routes = new EscrowRoutes(bus, "local", "after", next);
                          var recovery = new WalletTransfers(next).startRecovery();
@@ -119,6 +125,8 @@ class ManyTablesTest {
                                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - ready));
                     }
                 }
+                room.execute("SELECT bzn_control_room(301,'CLOSE','','Hai ghế đã nhận lại tiền')");
+                assertThat(count(room, "engine_room_status WHERE room_id=301 AND closed_at IS NOT NULL")).isOne();
                 assertThat(count(room, "lobby_seat WHERE released_ms IS NULL")).isZero();
                 assertThat(count(room, "duel_hand WHERE settled AND fee=1 AND change_a=9 AND change_b=-10")).isEqualTo(40);
                 assertThat(count(room, "duel_entry WHERE returned=CASE position WHEN 0 THEN 29 ELSE 10 END")).isEqualTo(80);

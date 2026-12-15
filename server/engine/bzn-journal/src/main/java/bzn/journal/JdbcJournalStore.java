@@ -5,6 +5,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -287,17 +288,27 @@ public final class JdbcJournalStore implements JournalStore {
 
     @Override
     public List<RoomHead> roomsToClaim(String node) {
+        return claimPlan(node).candidates();
+    }
+
+    @Override
+    public ClaimPlan claimPlan(String node) {
         try (Connection c = ds.getConnection();
-             PreparedStatement ps = c.prepareStatement(
-                     "SELECT room_id, owner_node, owner_epoch, last_seq FROM bzn_rooms_to_claim(?)")) {
+             PreparedStatement ps = c.prepareStatement("""
+                     SELECT h.room_id,h.owner_node,h.owner_epoch,h.last_seq,m.draining
+                     FROM bzn_rooms_to_claim(?) h LEFT JOIN room_module m USING(room_id)
+                     ORDER BY h.room_id
+                     """)) {
             ps.setString(1, node);
             List<RoomHead> out = new ArrayList<>();
+            var draining = new HashSet<Long>();
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     out.add(new RoomHead(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4)));
+                    if (rs.getBoolean(5)) draining.add(rs.getLong(1));
                 }
             }
-            return out;
+            return new ClaimPlan(out, draining);
         } catch (SQLException e) {
             throw new JournalUnavailableException(e);
         }

@@ -3,6 +3,7 @@ package bzn.journal;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -69,6 +70,12 @@ public interface JournalStore {
 
     /** Phòng cần nhận (chưa có chủ, chủ hết lease, hoặc chủ là chính {@code node}), kèm thế hệ hiện tại. */
     List<RoomHead> roomsToClaim(String node);
+
+    record ClaimPlan(List<RoomHead> candidates, Set<Long> draining) {}
+
+    default ClaimPlan claimPlan(String node) {
+        return new ClaimPlan(roomsToClaim(node), Set.of());
+    }
 
     /**
      * Ghi nhận phòng bị cô lập (E1) ở thế hệ {@code epoch} của {@code node}. Chỉ ghi khi node vẫn là chủ đúng thế hệ đó;

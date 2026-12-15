@@ -182,6 +182,7 @@ public final class RoomHost {
     private final Set<UUID> walletInFlight = new HashSet<>();
     private final Set<UUID> outcomeQueued = new HashSet<>();
     private int handoffSnapshotFailures;
+    private boolean draining;
     private String faultStage;
     private Throwable faultCause;
 
@@ -555,6 +556,10 @@ public final class RoomHost {
             }
             return;
         }
+        if (draining && !ledger.open()) {
+            if (replyTo != null) io.reply(replyTo, new RoundReply(false, ledger.round(), false));
+            return;
+        }
         var record = roundRoom.advance(ledger, !settlementWaiters.isEmpty());
         if (record != null) {
             enqueue(record);
@@ -801,19 +806,36 @@ public final class RoomHost {
 
     // ---------------------------------------------------------------- trao phòng có kế hoạch
 
+    /** Nhận trạng thái từ cùng lượt quét với thế hệ chủ. Không tự tính tiền cho ván thủ công. */
+    public void observeDrain(long seenEpoch, boolean requested) {
+        if (seenEpoch != epoch || !active()) return;
+        draining = requested;
+        if (!draining || phase != Phase.SERVING) return;
+        if (roundRoom != null && !roundRoom.automatic() && ledger.open()) {
+            if (queue.isEmpty() && inFlight.isEmpty() && !archive.busy()) advanceRound(null);
+            return;
+        }
+        handOff(true);
+    }
+
     /**
      * Trao phòng ở ranh giới an toàn giữa hai ván: ván đã khoá, mọi vé đã có kết quả, không còn bản ghi chờ.
      * Trả false nếu chưa tới ranh giới. Các bước: HANDOFF_READY → ảnh chụp → trả phòng (owner_node = NULL);
      * node được chọn rào với thế hệ hiện tại để nhận.
      */
     public boolean handOff() {
+        return handOff(false);
+    }
+
+    private boolean handOff(boolean forClosure) {
         if (phase != Phase.SERVING || archive.busy() || roundRoom != null && !roundRoom.canHandOff(ledger)
                 || ledger.hasUnresolved() || !inFlight.isEmpty() || !queue.isEmpty()
                 || !uncommittedActions.isEmpty() || !deferred.isEmpty()) {
             return false;
         }
+        if (forClosure && (!settlementWaiters.isEmpty() || ledger.hasUnpaidHolds())) return false;
         phase = Phase.HANDING_OFF;
-        inFlight = List.of(BetRoomCodec.handoffReady(ids.next()));
+        inFlight = List.of(forClosure ? BetRoomCodec.drained(ids.next()) : BetRoomCodec.handoffReady(ids.next()));
         io.append(roomId, epoch, lastSeq, inFlight.getFirst());
         return true;
     }

@@ -280,6 +280,11 @@ public final class BetLedger {
         return Collections.unmodifiableCollection(byTransfer.values());
     }
 
+    boolean hasUnpaidHolds() {
+        return byTransfer.values().stream().anyMatch(b -> b.status() == Status.HELD
+                && !settlements.containsKey(b.intent().transferId()));
+    }
+
     int pendingMoney() {
         return pending.size() + spinning.size() + unsettled.size();
     }

@@ -104,6 +104,48 @@ class JournalSchemaTest {
         }
     }
 
+    @Test
+    void revokeCutsOffTokensIssuedWhileWaitingForAnAcceptedActionAndScalesAcrossAccounts() throws Exception {
+        try (var accepted = connect(); var sql = accepted.createStatement();
+             var admin = connect(); var op = admin.createStatement()) {
+            accepted.setAutoCommit(false);
+            assertThat(scalar(sql, "SELECT bzn_lock_player(62001,1)::int")).isOne();
+            var caller = scalar(op, "SELECT pg_backend_pid()");
+            try (var jobs = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                op.setQueryTimeout(8);
+                var revoke = jobs.submit(() -> op.execute("SELECT bzn_control_player(62001,'REVOKE','Đổi phiên')"));
+                try {
+                    long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+                    String blocked = "SELECT (pg_backend_pid()=ANY(pg_blocking_pids(" + caller + ")))";
+                    while (scalar(sql, blocked + "::int") == 0 && System.nanoTime() < until) Thread.sleep(10);
+                    assertThat(revoke.isDone()).isFalse();
+                    assertThat(scalar(sql, blocked + "::int")).isOne();
+                    Thread.sleep(5);
+                    long during = scalar(sql, "SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint");
+                    accepted.commit();
+                    revoke.get(5, TimeUnit.SECONDS);
+                    assertThat(scalar(sql, "SELECT bzn_player_allowed(62001," + during + ")::int")).isZero();
+                    assertThat(scalar(sql, "SELECT bzn_player_allowed(62001,revoked_ms+1)::int FROM player_access WHERE user_id=62001"))
+                            .isOne();
+                } finally {
+                    accepted.rollback();
+                }
+            }
+            long start = System.nanoTime();
+            op.execute("SELECT bzn_control_player(id,'REVOKE','Thu hồi hàng loạt') FROM generate_series(63001,64000) id");
+            System.out.printf("REVOKE_DRILL users=1000 elapsedMs=%d%n",
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start));
+            assertThat(scalar(sql, """
+                    SELECT count(*) FROM player_access WHERE user_id BETWEEN 63001 AND 64000
+                    AND NOT bzn_player_allowed(user_id,revoked_ms) AND bzn_player_allowed(user_id,revoked_ms+1)
+                    """)).isEqualTo(1000);
+            assertThat(scalar(sql, """
+                    SELECT count(*) FROM engine_control_audit WHERE area='PLAYER' AND action='REVOKE'
+                    AND target BETWEEN 63001 AND 64000
+                    """)).isEqualTo(1000);
+        }
+    }
+
     private static long scalar(Statement s, String query) throws SQLException {
         try (var r = s.executeQuery(query)) {
             r.next();

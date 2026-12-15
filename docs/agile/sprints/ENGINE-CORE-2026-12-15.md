@@ -93,3 +93,13 @@ Trung vị của ba giá trị p99 giảm 38,1% với giao dịch và 35,2% vớ
 - `WalletTransfersTest` tạo 64 lệnh trừ bị giữ ở một phân vùng. Lệnh thứ 65 của phân vùng khác hoàn tất khi khóa vẫn còn. Thả khóa, 64 lệnh đầu hoàn thành, đối chiếu sổ thành công.
 - `ManyTablesTest` chạy 40 bàn qua dịch vụ phòng, định tuyến NATS và hai PostgreSQL tách riêng trên cùng máy. Tạo trước các ghế giữ, gọi hàm vào bàn, đổi chủ ví và khởi động lại bộ xử lý bàn giữa ván. Kết quả 80 người, 40 ván, 160 lượt chuyển, 40 đơn vị phí. Cả 80 ghế được trả, 40 người còn 109 và 40 người còn 90 đơn vị. Không lệch sổ hoặc tồn trung chuyển. Một lượt kiểm cục bộ mất 1.566 ms đến khi đủ ghế và 1.356 ms từ lúc đó tới khi trả xong. Thời gian bao gồm khởi động dịch vụ trong bài thử, không đại diện cho độ trễ một lệnh.
 - Chưa kiểm trên hai cụm tách máy, chưa phải nghiệm thu tải L2 hoặc L3. Bài này không phát sinh 80 kết nối trình duyệt.
+
+## K4 · Dừng, trả quyền và mở lại phòng an toàn
+
+Kiểm tra trên PostgreSQL với bộ điều phối thật. Phòng sạch được trả, không rơi vào danh sách nhận lại, chặn cả hai dạng lệnh nhận chủ và ghi bằng thế hệ đã trả. OPEN cấp lại với thế hệ cao hơn. Phòng còn khoản giữ bị chặn đóng. Mốc bàn giao cũ chưa đủ điều kiện đóng, vẫn cho nhận tiếp để hoàn tất công việc.
+
+Giữ khóa thao tác trước khi thu hồi phiên rồi phát sinh mốc cấp trong thời gian chờ. Sau khi thu hồi, mốc này không được chơi. Kiểm riêng 1.000 tài khoản bằng một câu lệnh PostgreSQL, đủ 1.000 dòng kiểm toán, mốc cũ bị chặn, mốc mới hợp lệ. Một lượt mất 38 ms trong kho thử. Đây là kiểm tra quy tắc ở cơ sở dữ liệu, chưa phải 1.000 thiết bị thực kết nối.
+
+Thao tác vận hành và quyền kiểm duyệt được mô tả trong [hướng dẫn sảnh](../../LOBBY.md).
+
+Đã chạy lại 40 bàn với lệnh ngừng nhận giữa ván trên một bàn. Dù đã trả quyền chủ, CLOSE vẫn bị từ chối khi còn hai ghế ký quỹ. Chỉ sau khi chốt xong và hoàn trả đầy đủ mới đóng được. Bộ kiểm thử sau V20 đạt 243 bài Java, 133 bài TypeScript, 2 bài Python, kiểm kiểu và kiểm tương thích giao thức.

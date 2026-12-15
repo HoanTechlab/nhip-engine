@@ -50,10 +50,12 @@ public final class HostHandle {
     }
 
     /** A moved room may have stayed idle and never attempted an append with its old epoch. */
-    void observeEpoch(long epoch) {
+    void observeOwner(long epoch, boolean draining) {
         submit(h -> {
             if (h.epoch() > 0 && h.epoch() < epoch) {
                 h.stop(RoomHost.Phase.STOPPED);
+            } else {
+                h.observeDrain(epoch, draining);
             }
         });
     }
