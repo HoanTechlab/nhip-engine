@@ -61,3 +61,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0054 | Tách hàng chờ chat, ghế và danh sách phòng | K3, K3a, K6 | [0054-lobby-queue-isolation.md](0054-lobby-queue-isolation.md) |
 | 0055 | Mở ván thủ công sau khi trả phòng sạch | K4 | [0055-manual-reopen.md](0055-manual-reopen.md) |
 | 0056 | Đối chiếu mã thao tác với giao dịch tức thời | K5 | [0056-spin-receipts.md](0056-spin-receipts.md) |
+| 0057 | Giảm số câu ghi sổ cho một lượt và dùng lại kế hoạch truy vấn | K5, K7 | [0057-wallet-write-plans.md](0057-wallet-write-plans.md) |
