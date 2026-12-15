@@ -6,6 +6,8 @@ import java.util.concurrent.CompletableFuture;
 /**
  * API Wallet Service (kế hoạch 5.3). Không lộ CSDL bên dưới, để có thể đổi lõi sổ cái (PostgreSQL / TigerBeetle,
  * D-V2-4) mà bên gọi không đổi.
+ * Khi hàng đợi đọc số dư hoặc lịch sử đầy, kết quả thất bại với
+ * {@link java.util.concurrent.RejectedExecutionException}. Bên gọi có thể thử lại sau.
  */
 public interface WalletService extends WalletCommands, AutoCloseable {
 

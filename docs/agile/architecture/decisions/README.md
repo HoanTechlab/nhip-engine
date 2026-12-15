@@ -62,3 +62,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0055 | Mở ván thủ công sau khi trả phòng sạch | K4 | [0055-manual-reopen.md](0055-manual-reopen.md) |
 | 0056 | Đối chiếu mã thao tác với giao dịch tức thời | K5 | [0056-spin-receipts.md](0056-spin-receipts.md) |
 | 0057 | Giảm số câu ghi sổ cho một lượt và dùng lại kế hoạch truy vấn | K5, K7 | [0057-wallet-write-plans.md](0057-wallet-write-plans.md) |
+| 0058 | Giới hạn lượt đọc ví và gom số dư khi vào lại | K5, K6 | [0058-bounded-wallet-reads.md](0058-bounded-wallet-reads.md) |

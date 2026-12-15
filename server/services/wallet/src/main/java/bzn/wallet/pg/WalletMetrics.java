@@ -8,6 +8,10 @@ public final class WalletMetrics {
 
     private final WalletStages stages = new WalletStages();
     final LongAdder overloaded = new LongAdder();
+    final LongAdder balanceBusy = new LongAdder();
+    final LongAdder historyBusy = new LongAdder();
+    final LongAdder balanceRequests = new LongAdder();
+    final LongAdder balanceQueries = new LongAdder();
 
     public long overloaded() {
         return overloaded.sum();
@@ -162,12 +166,14 @@ public final class WalletMetrics {
                         + "entriesApplied=%d applierMs=%d outboxPublished=%d batchSizes[1,2-3,4-7,8-15,16-31,32-63,64+]=%s"
                         + " batchMs[0,1,2-3,4-7,8-15,16-31,32-63,64-127,128-255,256+]=%s commitMs=%s"
                         + " expiryProbes=%d expiryLockBatches=%d checkViolations=%d constraintViolations=%d uniqueViolations=%d"
-                        + " partitionsCreated=%d partitionFailures=%d partitionsCoveredUntil=%d partitionGaps=%d grouped=%d",
+                        + " partitionsCreated=%d partitionFailures=%d partitionsCoveredUntil=%d partitionGaps=%d grouped=%d"
+                        + " balanceBusy=%d historyBusy=%d balanceRequests=%d balanceQueries=%d",
                 b, ops(), b == 0 ? "0" : (ops() * 10 / b) / 10 + "." + (ops() * 10 / b) % 10,
                 batchFallbacks(), notOwner(), expired(), applierRuns(), entriesApplied(), applierMicros() / 1000,
                 outboxPublished(), java.util.Arrays.toString(batchSizeHistogram()),
                 java.util.Arrays.toString(batchMillisHistogram()), java.util.Arrays.toString(commitMillisHistogram()),
                 expiryProbes.sum(), expiryLockBatches.sum(), checkViolations(), constraintViolations(), uniqueViolations(),
-                partitionsCreated(), partitionMaintenanceFailures(), partitionsCoveredUntilMillis, partitionGaps, grouped.sum());
+                partitionsCreated(), partitionMaintenanceFailures(), partitionsCoveredUntilMillis, partitionGaps, grouped.sum(),
+                balanceBusy.sum(), historyBusy.sum(), balanceRequests.sum(), balanceQueries.sum());
     }
 }

@@ -19,6 +19,7 @@ import io.nats.client.Dispatcher;
 import io.nats.client.JetStream;
 import io.nats.client.Message;
 import io.nats.client.PublishOptions;
+import java.util.concurrent.RejectedExecutionException;
 
 /** Ảnh chụp số dư đọc từ ví. Sự kiện phát từ outbox, đợi JetStream xác nhận trước khi xoá dòng chờ phát. */
 public final class WalletBalanceRoutes implements AutoCloseable {
@@ -65,7 +66,7 @@ public final class WalletBalanceRoutes implements AutoCloseable {
                 wallet.history(RequestUser.parse(request), currency, key(filter.getBeforeTxId()), key(filter.getReferenceId()))
                         .whenComplete((rows, failure) -> {
                             if (failure != null) {
-                                error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
+                                readFailure(inbox, failure);
                                 return;
                             }
                             var history = WalletHistory.newBuilder();
@@ -88,7 +89,7 @@ public final class WalletBalanceRoutes implements AutoCloseable {
             long user = RequestUser.parse(request);
             wallet.balances(user).whenComplete((balances, failure) -> {
                 if (failure != null) {
-                    error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
+                    readFailure(inbox, failure);
                     return;
                 }
                 var body = BalancesGetResponse.newBuilder();
@@ -117,8 +118,14 @@ public final class WalletBalanceRoutes implements AutoCloseable {
                 .build();
     }
 
+    private void readFailure(String inbox, Throwable failure) {
+        error(inbox, failure instanceof RejectedExecutionException
+                ? ErrorCode.ERROR_CODE_RATE_LIMITED : ErrorCode.ERROR_CODE_UNAVAILABLE);
+    }
+
     private void error(String inbox, ErrorCode code) {
-        nats.publish(inbox, Envelope.newBuilder().setError(Error.newBuilder().setCode(code)).build().toByteArray());
+        nats.publish(inbox, Envelope.newBuilder().setError(Error.newBuilder().setCode(code)
+                .setRetryAfterMs(code == ErrorCode.ERROR_CODE_RATE_LIMITED ? 250 : 0)).build().toByteArray());
     }
 
     @Override
