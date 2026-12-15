@@ -45,3 +45,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0038 | Bàn hai người và quyết toán theo quyết định đã ghi | A4, C4 | [0038-duel-table.md](0038-duel-table.md) |
 | 0039 | Tách luật so lựa chọn của bàn và kiểm phiên bản trước quyết toán | A4, E6 | [0039-table-rules.md](0039-table-rules.md) |
 | 0040 | Lịch dài, đối soát theo phần và chấm từng cửa sổ | K1 | [0040-wallet-gates.md](0040-wallet-gates.md) |
+| 0041 | Phân quyền trò chuyện theo kênh | K3a | [0041-managed-chat.md](0041-managed-chat.md) |

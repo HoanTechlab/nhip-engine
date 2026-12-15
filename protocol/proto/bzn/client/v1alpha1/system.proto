@@ -119,6 +119,31 @@ message RoomChatEvent {
   uint64 room_id = 1;
   uint64 user_id = 2;
   string text = 3;
+  uint64 message_id = 4;
+  bool removed = 5;
+}
+
+message ChatHistoryRequest {}
+
+message ChatHistory {
+  repeated RoomChatEvent messages = 1;
+  bool moderator = 2;
+  bool muted = 3;
+}
+
+enum ChatAction {
+  CHAT_ACTION_UNSPECIFIED = 0;
+  CHAT_ACTION_MUTE = 1;
+  CHAT_ACTION_UNMUTE = 2;
+  CHAT_ACTION_REMOVE = 3;
+}
+
+message ChatModeration {
+  ChatAction action = 1;
+  uint64 user_id = 2;
+  uint32 duration_seconds = 3;
+  uint64 message_id = 4;
+  string reason = 5;
 }
 
 // Số đã áp dụng, không bao gồm các khoản góp còn chờ.

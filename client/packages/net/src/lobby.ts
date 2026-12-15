@@ -1,5 +1,9 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import {
+  type ChatAction,
+  ChatHistoryRequestSchema,
+  ChatHistorySchema,
+  ChatModerationSchema,
   type JackpotSnapshot,
   JackpotSnapshotSchema,
   LobbyListRequestSchema,
@@ -93,12 +97,41 @@ export class Lobby {
 
   async chat(room: bigint, text: string): Promise<void> {
     const body = toBinary(RoomChatRequestSchema, create(RoomChatRequestSchema, { text }));
-    await this.connection.request(SystemOp.ROOM_CHAT, body, { room });
+    this.ensureValid();
+    await this.connection.request(room === BigInt(0) ? SystemOp.LOBBY_CHAT : SystemOp.ROOM_CHAT, body, { room });
+  }
+
+  history(room: bigint) {
+    this.ensureValid();
+    return this.connection.requestMessage(SystemOp.CHAT_HISTORY, ChatHistoryRequestSchema, {}, ChatHistorySchema, {
+      room,
+    });
+  }
+
+  async moderate(
+    room: bigint,
+    command: {
+      action: ChatAction;
+      reason: string;
+      userId?: bigint;
+      messageId?: bigint;
+      durationSeconds?: number;
+    },
+  ): Promise<void> {
+    this.ensureValid();
+    const body = toBinary(ChatModerationSchema, create(ChatModerationSchema, command));
+    await this.connection.request(SystemOp.CHAT_MODERATE, body, { room });
   }
 
   watchChat(room: bigint, listener: (event: RoomChatEvent) => void): () => void {
     return this.connection.subscribeMessage(SystemOp.CHAT_EVENT, RoomChatEventSchema, (event, frame) => {
-      if (BigInt(frame.room) === room && BigInt(event.roomId) === room && this.connection.joinedRooms.includes(room)) {
+      if (
+        BigInt(frame.room) === room &&
+        BigInt(event.roomId) === room &&
+        this.connection.pendingOwner &&
+        this.connection.serverNow() < this.config.expiresAtMs &&
+        (room === BigInt(0) || this.connection.joinedRooms.includes(room))
+      ) {
         listener(event);
       }
     });

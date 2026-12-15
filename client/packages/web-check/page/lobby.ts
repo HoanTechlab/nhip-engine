@@ -4,6 +4,7 @@ import { browserLifecycle } from "@bzn/platform";
 import { Currency, ErrorCode, RoomAvailability, type RoundView, type SeatSnapshot } from "@bzn/protocol";
 import { effect, signal } from "@bzn/state";
 import { type Locale, statusText, units, walletText } from "@bzn/ui-kit";
+import { chatPanel } from "./chat.js";
 import { tablePanel } from "./table.js";
 
 const locale = signal<Locale>("vi");
@@ -159,28 +160,6 @@ async function start() {
       handle.subscribe(() => client.watch(showRound));
     }
     action.append(outcome, submit);
-    const messages = node("div", "", "messages");
-    messages.setAttribute("aria-live", "polite");
-    const form = node("form", "", "chat");
-    const input = node("input");
-    input.required = true;
-    input.maxLength = 240;
-    const send = node("button");
-    form.append(input, send);
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      if (send.disabled || !input.value.trim()) return;
-      const value = input.value;
-      send.disabled = true;
-      try {
-        await handle.chat(value);
-        if (input.value === value) input.value = "";
-      } catch (e) {
-        problem(e);
-      } finally {
-        send.disabled = false;
-      }
-    };
     const seats = node("div", "", "seating");
     const clientSeats = handle.seats;
     const chairs = signal<SeatSnapshot | undefined>(undefined);
@@ -256,20 +235,14 @@ async function start() {
         };
       });
     }
-    view.append(top, action, seats, messages, form);
+    view.append(top, action, seats);
     el("open").append(view);
     const labels = effect(() => {
       title.textContent = `${roomName(client instanceof StateRoom ? "state" : client instanceof RoundKit ? "round" : "instant")} · ${id}`;
       leave.textContent = tr("Rời phòng", "Leave");
-      send.textContent = tr("Gửi", "Send");
-      input.placeholder = tr("Nhắn trong phòng", "Room message");
-      input.setAttribute("aria-label", input.placeholder);
       submit.textContent = client instanceof StateRoom ? tr("Tăng 1", "Add 1") : tr("Chơi 10 VIN", "Play 10 VIN");
     });
-    const chat = effect(() => {
-      messages.replaceChildren(...handle.messages.get().map((m) => node("p", `#${m.userId} · ${m.text}`)));
-      messages.scrollTop = messages.scrollHeight;
-    });
+    const chat = chatPanel(shell, id, view, tr, problem);
     void update().catch(problem);
     return () => {
       labels();
@@ -279,6 +252,7 @@ async function start() {
   }
   const active = new Map<bigint, () => void>();
   const cleanup = [
+    chatPanel(shell, BigInt(0), el("lobby-chat"), tr, problem),
     effect(() => {
       const rooms = shell.directory.get()?.rooms;
       el("jackpots").replaceChildren(

@@ -60,7 +60,11 @@ public final class Session {
         watchingLobby = true;
     }
 
-    public synchronized void sendJackpots(byte[] frame) {
+    public synchronized boolean watchesLobby() {
+        return watchingLobby && !closed;
+    }
+
+    public synchronized void sendLobbyFrame(byte[] frame) {
         if (watchingLobby && !closed && out != null) out.send(frame);
     }
     private long detachedAtNanos;

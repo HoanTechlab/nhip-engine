@@ -1,15 +1,12 @@
 package bzn.cell;
 
 import bzn.core.time.Clock;
-import bzn.gateway.bus.NatsHeaders;
 import bzn.gateway.bus.Subjects;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.LobbyListRequest;
 import bzn.protocol.client.v1alpha1.LobbyListResponse;
 import bzn.protocol.client.v1alpha1.LobbyRoom;
 import bzn.protocol.client.v1alpha1.RoomAvailability;
-import bzn.protocol.client.v1alpha1.RoomChatEvent;
-import bzn.protocol.client.v1alpha1.RoomChatRequest;
 import bzn.protocol.client.v1alpha1.SystemOp;
 import bzn.protocol.common.v1alpha1.Error;
 import bzn.protocol.common.v1alpha1.ErrorCode;
@@ -39,20 +36,6 @@ public final class LobbyRoutes implements AutoCloseable {
               LEFT JOIN node_lease l ON l.node_id=h.owner_node
               LEFT JOIN room_faulted f ON f.room_id=m.room_id
              WHERE m.room_id > ? ORDER BY m.room_id LIMIT ?
-            """;
-    private static final String CHAT = """
-            WITH available AS (
-                SELECT m.room_id FROM room_module m JOIN room_head h USING(room_id)
-                JOIN node_lease l ON l.node_id=h.owner_node
-                WHERE m.room_id=? AND m.accepting AND l.expires_at > statement_timestamp()
-                  AND NOT EXISTS (SELECT 1 FROM room_faulted f WHERE f.room_id=m.room_id)
-            ), admitted AS (
-                INSERT INTO lobby_chat_clock AS c(user_id, sent_at)
-                SELECT ?, clock_timestamp() FROM available
-                ON CONFLICT(user_id) DO UPDATE SET sent_at=excluded.sent_at
-                WHERE c.sent_at <= excluded.sent_at - interval '1 second' RETURNING user_id
-            )
-            SELECT EXISTS (SELECT FROM available), EXISTS (SELECT FROM admitted)
             """;
     private final Connection nats;
     private final DataSource db;
@@ -96,7 +79,9 @@ public final class LobbyRoutes implements AutoCloseable {
                 case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE -> list(frame);
                 case SystemOp.SYSTEM_OP_TABLE_VALUE -> DuelTable.handle(db, message, frame, user);
                 case SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE -> RoomSeats.handle(db, message, frame, user);
-                case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE -> chat(message, frame, user);
+                case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE,
+                     SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE, SystemOp.SYSTEM_OP_CHAT_MODERATE_VALUE ->
+                        ManagedChat.handle(db, nats, message, frame, user);
                 default -> error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
             };
         } catch (InvalidProtocolBufferException | IllegalArgumentException e) {
@@ -151,36 +136,6 @@ public final class LobbyRoutes implements AutoCloseable {
         }
         return money && "limited".equals(r.getString("admission"))
                 ? RoomAvailability.ROOM_AVAILABILITY_LIMITED : RoomAvailability.ROOM_AVAILABILITY_ONLINE;
-    }
-
-    private Envelope chat(Message message, Envelope frame, long user)
-            throws SQLException, InvalidProtocolBufferException {
-        long room = frame.getRoom();
-        if (room <= 0 || !Long.toString(room).equals(message.getHeaders().getFirst(NatsHeaders.JOINED_ROOM))) {
-            return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
-        }
-        String raw = RoomChatRequest.parseFrom(frame.getBody()).getText();
-        String text = raw.strip();
-        if (text.isEmpty() || text.codePointCount(0, text.length()) > 240 || raw.codePoints().anyMatch(Character::isISOControl)) {
-            return error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
-        }
-        try (var c = db.getConnection(); var query = c.prepareStatement(CHAT)) {
-            query.setLong(1, room);
-            query.setLong(2, user);
-            try (var r = query.executeQuery()) {
-                if (!r.next() || !r.getBoolean(1)) {
-                    return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
-                }
-                if (!r.getBoolean(2)) {
-                    return error(ErrorCode.ERROR_CODE_RATE_LIMITED);
-                }
-            }
-        }
-        var event = RoomChatEvent.newBuilder().setRoomId(room).setUserId(user).setText(text).build();
-        var out = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_CHAT_EVENT_VALUE).setRoom(room)
-                .setBody(event.toByteString()).build();
-        nats.publish(Subjects.roomOut(room), out.toByteArray());
-        return Envelope.getDefaultInstance();
     }
 
     static Envelope error(ErrorCode code) {

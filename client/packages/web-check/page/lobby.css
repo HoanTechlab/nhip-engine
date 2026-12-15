@@ -304,3 +304,9 @@ input {
 .duel strong {
   color: var(--mint);
 }
+#lobby-chat {margin-top:20px}
+.messages button {padding:3px 8px;margin-inline-start:8px;font-size:.8rem}
+details {margin-top:12px}
+details input, details button {margin:8px 6px 0 0;max-width:100%}
+summary {cursor:pointer;color:var(--quiet)}
+.chat input {width:0}

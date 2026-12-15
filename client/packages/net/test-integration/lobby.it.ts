@@ -1,4 +1,4 @@
-import { Currency, ErrorCode, RoomAvailability } from "@bzn/protocol";
+import { ChatAction, Currency, ErrorCode, RoomAvailability } from "@bzn/protocol";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { InstantRoom, Lobby, SeatClient, StateRoom } from "../src/index.js";
 import { Harness, makeClient, waitFor } from "./support/harness.js";
@@ -78,7 +78,37 @@ it("đếm theo tài khoản trên hai cổng, chơi ở hai phòng và chỉ ch
     await expect(other.chat(room, "gửi quá nhanh")).rejects.toMatchObject({ code: ErrorCode.RATE_LIMITED });
     await waitFor("tin nhắn tới cổng bên kia", () => chat.length === 1);
     expect(chat).toEqual(["21|Xin chào"]);
+    const message = (await lobby.history(room)).messages[0];
+    expect(message?.text).toBe("Xin chào");
+    await expect(other.chat(0n, "ở sảnh")).rejects.toMatchObject({ code: ErrorCode.RATE_LIMITED });
     await a.leaveRoom(room);
+    await expect(lobby.history(room)).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    const roomAfterLeave: string[] = [];
+    const unsubscribe = lobby.watchChat(room, (event) => roomAfterLeave.push(event.text));
+    const hall: string[] = [];
+    const unwatch = other.watchChat(0n, (event) => hall.push(event.removed ? "đã ẩn" : event.text));
+    await new Promise((resolve) => setTimeout(resolve, 1050));
+    await other.chat(room, "chỉ trong phòng");
+    await waitFor("tin phòng sau khi rời", () => chat.length === 2);
+    expect(roomAfterLeave).toEqual([]);
+    expect(hall).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 1050));
+    await lobby.chat(0n, "Xin chào sảnh");
+    await waitFor("tin sảnh sang cổng bên kia", () => hall.length === 1);
+    const recent = await other.history(0n);
+    expect(recent.messages.map((m) => m.text)).toEqual(["Xin chào sảnh"]);
+    expect(recent.moderator).toBe(true);
+    await lobby.moderate(0n, {
+      action: ChatAction.REMOVE,
+      reason: "gửi nhầm",
+      messageId: BigInt(recent.messages[0]?.messageId ?? 0),
+    });
+    await waitFor("thu hồi ở cổng thứ hai", () => hall.length === 2);
+    expect(hall).toEqual(["Xin chào sảnh", "đã ẩn"]);
+    expect((await other.history(0n)).messages).toEqual([]);
+    expect(chat).toEqual(["21|Xin chào", "21|chỉ trong phòng"]);
+    unsubscribe();
+    unwatch();
     await expect(lobby.chat(room, "đã rời")).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
     await counter.leave();
     await expect
