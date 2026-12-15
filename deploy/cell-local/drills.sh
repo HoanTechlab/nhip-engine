@@ -418,6 +418,19 @@ t_s5_5() (
   local require_slo=${BZN_T55_REQUIRE_SLO:-0} modes=${BZN_T55_MODES:-async q1 q2}
   [[ "$rate" =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'BZN_T55_RATE không hợp lệ'
   [[ "$require_slo" = 0 || "$require_slo" = 1 ]] || die 'BZN_T55_REQUIRE_SLO cần 0 hoặc 1'
+  [[ "$secs" =~ ^[1-9][0-9]{0,3}$ ]] && (( secs <= 7200 && rate * secs <= 100000000 )) ||
+    die 'Cần lịch hợp lệ, tối đa hai giờ và 100 triệu lượt'
+  local target=${BZN_T55_GATE:-short}
+  case "$target" in
+    short) ;;
+    screen|full)
+      require_slo=1
+      [[ "$rate" = 10200 ]] && { [[ "$target" = screen && "$secs" = 1800 ]] ||
+        [[ "$target" = full && "$secs" = 7200 ]]; } || die 'Cần lịch 10200 lượt/giây trong 1800 hoặc 7200 giây'
+      ;;
+    *) die 'BZN_T55_GATE cần short, screen hoặc full' ;;
+  esac
+  export BZN_DRILL_TIMEOUT=${BZN_DRILL_TIMEOUT:-$((secs + 3600))}
   if [ "$require_slo" = 1 ]; then
     modes=${BZN_T55_MODES:-q1}
     [ "$modes" = q1 ] && [ "$rate" -ge 10000 ] || die 'nghiệm thu cần Q1 và lịch gửi ít nhất 10000 lượt/giây'
@@ -435,36 +448,10 @@ t_s5_5() (
         load=(--clients "$c")
       fi
       if [ "$require_slo" = 1 ]; then assert_sync_storage 1; fi
-      r=$("$CELL" drill "t-s5-5-$m-$c" run --seconds "$secs" "${load[@]}" --lanes 8 --verify-timeout-s 300 |
+      r=$("$CELL" drill "t-s5-5-$m-$c" run --seconds "$secs" "${load[@]}" --lanes 8 --verify-timeout-s 1800 |
         grep '^DRILL_RESULT' | sed 's/^DRILL_RESULT //')
       if [ "$require_slo" = 1 ]; then assert_sync_storage 1; fi
-      python3 - "$m" "$c" "$r" "$rate" "$require_slo" <<'PY'
-import json, sys
-m, c, r = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
-l = r["latencyMs"]
-violations = r["missingAckedTx"] + r.get("ackStateMismatches", 0) + r["balanceMismatches"] + r["invariantViolations"]
-print(f"T-S5-5: {m} | {c} | {r['okPerSec']} | {l['p50']} | {l['p99']} | {l['p999']} | "
-      f"{r['errors']} | {violations}")
-f = r.get("fixedRate")
-if int(sys.argv[4]) and (f is None or f["rate"] != int(sys.argv[4]) or f["maxInFlight"] != int(c)):
-    sys.exit("Job không chạy đúng lịch yêu cầu. Hãy nạp lại ảnh với cell.sh drill-image.")
-if f is not None:
-    b = f["businessLatencyMs"]
-    print(f"  gửi {f['rate']}/s; xong trong cửa sổ {f['businessPerSec']}/s; "
-          f"p50/p99/p99.9 {b['p50']}/{b['p99']}/{b['p999']} ms; "
-          f"lệnh ví trong cửa sổ {f['walletPerSec']}/s; "
-          f"bỏ do quá tải {f['capacityDrops']}; lỡ lịch {f['scheduleMisses']}; "
-          f"từ chối {r['rejected']}; chưa rõ {r['unresolvedAccounts']}")
-    if f["offered"] != r["seconds"] * f["rate"] or f["offered"] != (
-        f["started"] + f["capacityDrops"] + f["scheduleMisses"]
-    ) or f["businessCompleted"] + r["rejected"] != f["started"]:
-        sys.exit("Số lượt đo vòng mở không đối soát được")
-if violations or r["errors"] or r["unresolvedAccounts"] or not r["okOps"]:
-    sys.exit("Lượt đo không hợp lệ do có sai lệch, lỗi hoặc không ghi được")
-if sys.argv[5] == "1" and (f["businessPerSec"] < 10000 or f["businessLatencyMs"]["p99"] >= 20
-                           or l["p99"] >= 20 or r["rejected"]):
-    sys.exit("T-S5-5 chưa đạt SLO với bản sao đồng bộ Q1")
-PY
+      python3 "$D/grade_wallet.py" "$m" "$c" "$rate" "$require_slo" "$secs" "$target" <<<"$r"
     done
   done
 )

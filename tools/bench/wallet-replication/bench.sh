@@ -127,10 +127,11 @@ up() {
 run() {
   local tag=${1:?ảnh đo} clients=${2:?số máy khách} seconds=${3:-60} lanes=${4:-8} rate=${5:-0} db pwd config
   tag_ok "$tag"
-  [[ "$clients" =~ ^[1-9][0-9]{0,2}$ && "$seconds" =~ ^[1-9][0-9]{0,2}$ ]] || die 'số máy khách/thời gian không hợp lệ'
+  [[ "$clients" =~ ^[1-9][0-9]{0,2}$ && "$seconds" =~ ^[1-9][0-9]{0,3}$ ]] || die 'số máy khách/thời gian không hợp lệ'
   [[ "$lanes" =~ ^[1-9][0-9]?$ ]] && [ "$lanes" -le 64 ] || die 'số làn phải từ 1 đến 64'
   [[ "$rate" =~ ^(0|[1-9][0-9]{0,5})$ ]] || die 'tốc độ gửi không hợp lệ'
-  (( rate * seconds <= 1200000 )) || die 'một lượt đo hỗ trợ tối đa 1.200.000 lệnh bắt đầu theo lịch'
+  (( seconds <= 7200 && rate * seconds <= 100000000 && (rate > 0 || seconds <= 999) )) ||
+    die 'tối đa 100 triệu lượt trong 7200 giây theo lịch hoặc 999 giây vòng kín'
   if [ "${BZN_PROFILE_WAITS:-0}" = 1 ] && [ "$rate" -ne 0 ]; then
     die 'lượt chẩn đoán dùng chế độ vòng kín'
   fi

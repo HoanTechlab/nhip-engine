@@ -1,0 +1,41 @@
+import unittest
+from grade_wallet import grade
+
+
+def sample():
+    return dict(seconds=7200, okOps=95472000, ackedTx=73440000, missingAckedTx=0, ackStateMismatches=0,
+                rejected=0, errors=0, invariantViolations=0, unresolvedAccounts=0, balanceMismatches=0,
+                latencyMs=dict(p99=19.999),
+                fixedRate=dict(rate=10200, maxInFlight=512, started=73440000, offered=73440000, capacityDrops=0,
+                               scheduleMisses=0, overloaded=0, businessCompleted=73440000, businessPerSec=10200,
+                               businessInWindow=73440000, businessLatencyMs=dict(p99=19.999),
+                               windows=[dict(offset=i * 300, seconds=300, samples=3060000, apiSamples=3978000,
+                                             completed=3060000, p99=19.999, apiP99=19.999) for i in range(24)]))
+
+
+class GradeTest(unittest.TestCase):
+    def test_full(self):
+        grade(sample(), "q1", 512, 10200, True, 7200, "full")
+        for change in (lambda w: w.pop(), lambda w: w[5].update(p99=20),
+                       lambda w: w[8].update(apiP99=21), lambda w: w[1].update(offset=0),
+                       lambda w: w[10].update(completed=2999999)):
+            r = sample()
+            change(r["fixedRate"]["windows"])
+            with self.assertRaises(ValueError):
+                grade(r, "q1", 512, 10200, True, 7200, "full")
+
+    def test_unserved(self):
+        for field in ("capacityDrops", "scheduleMisses", "overloaded"):
+            r = sample()
+            f = r["fixedRate"]
+            f[field] = 1
+            if field != "overloaded":
+                f["businessCompleted"] -= 1
+                f["started"] -= 1
+                f["businessInWindow"] -= 1
+                r["ackedTx"] -= 1
+                f["windows"][0]["completed"] -= 1
+                f["windows"][0]["samples"] -= 1
+            grade(r, "q1", 512, 10200, False, 7200, "short")
+            with self.assertRaisesRegex(ValueError, "Bỏ tải"):
+                grade(r, "q1", 512, 10200, True, 7200, "full")
