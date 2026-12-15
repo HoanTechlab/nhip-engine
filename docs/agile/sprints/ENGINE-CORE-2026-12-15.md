@@ -175,3 +175,7 @@ Bản cũ hết thời gian chờ khi gửi tin phòng trong lúc giữ khóa ch
 ## K4 · Mở ván thủ công sau khi trả phòng sạch
 
 Trước sửa, sau DRAIN, CLOSE, OPEN, chủ đã báo phục vụ nhưng vé ván 2 nhận `MOVED`. Sau sửa, thử trên PostgreSQL với ảnh chụp, gửi hai lần cùng mã, nhận đúng một lần mở ván, một ý định và một xác nhận giữ tiền. Thử lại không có ảnh chụp, thay thêm chủ trước khi mở, đối chứng bằng bàn giao thông thường. Chỉ phòng từng trả sạch mở đúng một lần. Đã kiểm phòng còn tiền không được đóng.
+
+## K5 · Chuyển dữ liệu từ V12 sang V13
+
+`WalletUpgradeTest` tạo kho PostgreSQL ở V12, nạp thử 1.000, giữ 300 và hủy trước một mã khác. Chạy nâng cấp hai lần bằng cùng đường khởi động ví. Hai chữ ký cũ không còn gọi được. Người khác cùng phân vùng không hủy được khoản giữ. Gửi lại hai mã cũ không trừ thêm tiền. Chốt trả 100, lặp lại vẫn chỉ còn 800 khả dụng, 0 giữ, đối soát sổ đạt. Khi triển khai vẫn cần dừng nhận, xả lệnh và dừng hết máy ví cũ trước V13 theo [quy trình nâng cấp](../architecture/decisions/0052-hold-owner.md).
