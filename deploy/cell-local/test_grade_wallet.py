@@ -55,6 +55,39 @@ class GradeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "số đã phát"):
             grade(r, "q1", 512, 10200, True, 1800, "screen")
 
+    def test_short_checks_receipts_and_deadline_even_when_not_grading_capacity(self):
+        for field, value in (("ackedTx", 73439999), ("okOps", 73439999), ("okOps", 146880001)):
+            r = sample()
+            r[field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                grade(r, "local", 512, 10200, False, 7200, "short")
+        for change in (dict(businessInWindow=73440001), dict(businessPerSec=20000),
+                       dict(capacityDrops=-1, scheduleMisses=1), dict(overloaded=False)):
+            r = sample()
+            r["fixedRate"].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                grade(r, "local", 512, 10200, False, 7200, "short")
+
+    def test_short_keeps_real_refusals_and_late_completions_separate(self):
+        r = sample()
+        f = r["fixedRate"]
+        r["rejected"] = 1
+        r["ackedTx"] -= 1
+        r["okOps"] -= 1
+        f["businessCompleted"] -= 1
+        f["businessInWindow"] -= 2
+        w = f["windows"][-1]
+        w["samples"] -= 1
+        w["spinVin"] -= 1
+        w["completed"] -= 2
+        # Một lệnh trả từ chối vẫn có mẫu độ trễ nhưng không có biên nhận thành công.
+        grade(r, "local", 512, 10200, False, 7200, "short")
+        for field in ("apiSamples", "samples", "completed", "holdVin"):
+            w[field] += 1
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                grade(r, "local", 512, 10200, False, 7200, "short")
+            w[field] -= 1
+
     def test_unserved(self):
         for field in ("capacityDrops", "scheduleMisses", "overloaded"):
             r = sample()
@@ -67,6 +100,9 @@ class GradeTest(unittest.TestCase):
                 r["ackedTx"] -= 1
                 f["windows"][0]["completed"] -= 1
                 f["windows"][0]["samples"] -= 1
+                f["windows"][0]["spinVin"] -= 1
+                f["windows"][0]["apiSamples"] -= 1
+                r["okOps"] -= 1
             grade(r, "q1", 512, 10200, False, 7200, "short")
             with self.assertRaisesRegex(ValueError, "Bỏ tải"):
                 grade(r, "q1", 512, 10200, True, 7200, "full")
