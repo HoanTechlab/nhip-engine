@@ -70,12 +70,12 @@ public final class CellDrill {
     private static final Uuid7Generator IDS = Uuid7Generator.system();
     private static final long FIRST = 1_000_000;
     private static final long INITIAL = 1_000_000_000;
-    private static final int MAX_SCHEDULED = 1_200_000;
 
     private final WalletDb db;
     private int players;
     private AtomicLongArray model;
-    private final Map<UUID, TxState> acked = new ConcurrentHashMap<>();
+    private DrillReceipts acked;
+    private final AtomicLong overloaded = new AtomicLong();
     private final Set<Integer> unresolved = ConcurrentHashMap.newKeySet();
     private final AtomicLong ok = new AtomicLong();
     private final AtomicLong okInWindow = new AtomicLong();
@@ -88,19 +88,7 @@ public final class CellDrill {
     private long startNanos;
     private long runEnd;
 
-    private record FixedRateResult(int rate, int maxInFlight, FixedRateLoad.Dispatches dispatches, long completedInWindow,
-                                   long[] completionMicros, long[] dispatchMicros) {
-        String json(int seconds, long walletInWindow) {
-            return String.format(Locale.ROOT,
-                    "{\"rate\":%d,\"maxInFlight\":%d,\"offered\":%d,\"started\":%d,\"capacityDrops\":%d,"
-                            + "\"scheduleMisses\":%d,\"businessCompleted\":%d,\"businessInWindow\":%d,"
-                            + "\"businessPerSec\":%.3f,\"walletInWindow\":%d,\"walletPerSec\":%.3f,"
-                            + "\"businessLatencyMs\":%s,\"dispatchLatencyMs\":%s}",
-                    rate, maxInFlight, dispatches.offered(), dispatches.started(), dispatches.capacityDrops(),
-                    dispatches.scheduleMisses(), completionMicros.length, completedInWindow,
-                    completedInWindow / (double) seconds, walletInWindow, walletInWindow / (double) seconds,
-                    latencyJson(completionMicros), latencyJson(dispatchMicros));
-        }
+    private record FixedRateResult(int rate, int maxInFlight, FixedRateLoad.Dispatches sent, DrillWindows samples) {
     }
 
     private CellDrill(WalletDb db) {
@@ -233,6 +221,7 @@ public final class CellDrill {
                 latency.accept(Math.max(1, (System.nanoTime() - t0) / 1_000));
                 return res;
             }
+            if (res.status() == WalletStatus.OVERLOADED) overloaded.incrementAndGet();
             retries.incrementAndGet();
             if (System.nanoTime() > deadlineNanos) {
                 return null;
@@ -277,7 +266,7 @@ public final class CellDrill {
                 return false;
             }
             model.addAndGet(i, win - bet);
-            acked.put(spin.txId(), TxState.COMMITTED);
+            acked.add(spin.txId(), TxState.COMMITTED);
             okNow();
             return true;
         }
@@ -288,17 +277,21 @@ public final class CellDrill {
             trackFailure(r, i);
             return false;
         }
-        acked.put(hold.txId(), TxState.PENDING);
         okNow();
         long payout = rnd.nextBoolean() ? bet * 2 : 0;
-        WalletResult settled = call(new WalletRequest.Settle(hold.txId(), user, payout), deadline, System.nanoTime(),
-                sample);
-        if (settled == null || !committed(settled)) {
-            trackFailure(settled, i);
-            return false;
+        TxState expected = TxState.PENDING;
+        try {
+            WalletResult settled = call(new WalletRequest.Settle(hold.txId(), user, payout), deadline,
+                    System.nanoTime(), sample);
+            if (settled == null || !committed(settled)) {
+                trackFailure(settled, i);
+                return false;
+            }
+            model.addAndGet(i, payout - bet);
+            expected = TxState.POSTED;
+        } finally {
+            acked.add(hold.txId(), expected);
         }
-        model.addAndGet(i, payout - bet);
-        acked.put(hold.txId(), TxState.POSTED);
         okNow();
         return true;
     }
@@ -340,9 +333,15 @@ public final class CellDrill {
         if (seconds <= 0 || clients <= 0 || lanes <= 0 || verifyTimeoutS <= 0 || rate < 0 || maxInFlight <= 0) {
             throw new IllegalArgumentException("tham số tải phải dương hoặc rate=0 cho vòng kín");
         }
-        if ((long) seconds * rate > MAX_SCHEDULED) {
-            throw new IllegalArgumentException("bộ đệm mẫu vòng mở tối đa " + MAX_SCHEDULED + " lượt đo");
+        var windows = rate > 0 ? new DrillWindows(seconds, rate) : null;
+        try (var receipts = new DrillReceipts((long) seconds * rate)) {
+            acked = receipts;
+            measure(seconds, clients, lanes, verifyTimeoutS, rate, maxInFlight, windows);
         }
+    }
+
+    private void measure(int seconds, int clients, int lanes, int verifyTimeoutS, int rate, int maxInFlight,
+                         DrillWindows windows) throws Exception {
         loadModel();
         service = newService(lanes);
         FixedRateResult fixed = null;
@@ -350,7 +349,7 @@ public final class CellDrill {
         double runSeconds;
         try {
             if (rate > 0) {
-                fixed = runFixed(seconds, rate, maxInFlight);
+                fixed = runFixed(seconds, rate, maxInFlight, windows);
             } else {
                 stall = runClosed(seconds, clients);
             }
@@ -369,55 +368,28 @@ public final class CellDrill {
         lastOkNanos.set(startNanos);
     }
 
-    private FixedRateResult runFixed(int seconds, int rate, int maxInFlight) {
-        int offered = seconds * rate;
-        long[] dispatch = new long[offered];
-        long[] completion = new long[offered];
-        long[] api = new long[offered * 2]; // một lượt có nhiều nhất hai lệnh ví dứt khoát
-        var within = new AtomicLong();
+    private FixedRateResult runFixed(int seconds, int rate, int maxInFlight, DrillWindows samples) {
         var failed = new AtomicReference<Exception>();
         FixedRateLoad.Dispatches sent;
-        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             startWindow(seconds);
             long deadline = runEnd + TimeUnit.SECONDS.toNanos(60);
             sent = FixedRateLoad.dispatch(startNanos, seconds, rate, maxInFlight, pool, System::nanoTime,
                     LockSupport::parkNanos, (seq, target) -> {
-                        int slot = (int) seq;
-                        dispatch[slot] = Math.max(1, (System.nanoTime() - target) / 1_000);
-                        if (failed.get() != null) {
-                            return;
-                        }
+                        long offset = target - startNanos;
+                        samples.dispatch((System.nanoTime() - target) / 1_000);
+                        if (failed.get() != null) return;
                         try {
-                            LongConsumer samples = new LongConsumer() {
-                                private int next = slot * 2;
-
-                                @Override
-                                public void accept(long micros) {
-                                    api[next++] = micros;
-                                }
-                            };
-                            if (action(new SplittableRandom(seq), deadline, target, samples)) {
-                                long now = System.nanoTime();
-                                completion[slot] = Math.max(1, (now - target) / 1_000);
-                                if (now - runEnd < 0) {
-                                    within.incrementAndGet();
-                                }
+                            if (action(new SplittableRandom(seq), deadline, target, micros -> samples.api(offset, micros))) {
+                                samples.finish(offset, System.nanoTime() - startNanos);
                             }
                         } catch (Exception e) {
                             failed.compareAndSet(null, e);
                         }
                     });
         }
-        if (failed.get() != null) {
-            throw new IllegalStateException("lượt đo vòng mở thất bại", failed.get());
-        }
-        latencyChunks.add(Arrays.stream(api).filter(value -> value != 0).toArray());
-        return new FixedRateResult(rate, maxInFlight, sent, within.get(), sortedMeasurements(completion),
-                sortedMeasurements(dispatch));
-    }
-
-    private static long[] sortedMeasurements(long[] samples) {
-        return Arrays.stream(samples).filter(value -> value != 0).sorted().toArray();
+        if (failed.get() != null) throw new IllegalStateException("Lượt đo thất bại", failed.get());
+        return new FixedRateResult(rate, maxInFlight, sent, samples);
     }
 
     private long[] runClosed(int seconds, int clients) throws Exception {
@@ -491,13 +463,12 @@ public final class CellDrill {
             // Chỉ làm trên cụm đo tải ổn định. Lượt diễn tập chuyển dự phòng giữ bước đối soát chỉ đọc.
             db.exec("ANALYZE account, tx_registry, ledger_entry, aggregate_pending");
         }
-        List<Map.Entry<UUID, TxState>> all = new ArrayList<>(acked.entrySet());
         long missing = 0;
         long wrongState = 0;
         List<String> missingExamples = new ArrayList<>();
         List<String> stateExamples = new ArrayList<>();
         try (Connection c = db.connect()) {
-            for (List<Map.Entry<UUID, TxState>> chunk : chunks(all)) {
+            for (var chunk = acked.next(); !chunk.isEmpty(); chunk = acked.next()) {
                 Array ids = c.createArrayOf("uuid", chunk.stream().map(Map.Entry::getKey).toArray(UUID[]::new));
                 Array states = c.createArrayOf("int2",
                         chunk.stream().map(e -> (short) e.getValue().code()).toArray(Short[]::new));
@@ -565,20 +536,14 @@ public final class CellDrill {
                         + "\"latencyMs\":%s,\"fixedRate\":%s}",
                 seconds, clients, lanes, players, runSeconds, ok.get(),
                 fixed == null ? ok.get() / runSeconds : okInWindow.get() / (double) seconds, retries.get(),
-                rejected.get(), errors.get(), all.size(), missing, json(missingExamples), wrongState,
+                rejected.get(), errors.get(), acked.count(), missing, json(missingExamples), wrongState,
                 json(stateExamples), mismatched,
                 json(mismatchExamples), unresolved.size(), violations.size(),
                 json(violations.subList(0, Math.min(5, violations.size()))), maxStallMs, stallStartMs,
-                latencyJson(lat), fixed == null ? "null" : fixed.json(seconds, okInWindow.get()));
+                fixed == null ? latencyJson(lat) : fixed.samples().walletJson(),
+                fixed == null ? "null" : fixed.samples().json(fixed.rate(), fixed.maxInFlight(), fixed.sent(),
+                        okInWindow.get(), overloaded.get()));
         out("DRILL_RESULT " + result);
-    }
-
-    private static <T> List<List<T>> chunks(List<T> entries) {
-        var chunks = new ArrayList<List<T>>();
-        for (int from = 0; from < entries.size(); from += 20_000) {
-            chunks.add(entries.subList(from, Math.min(entries.size(), from + 20_000)));
-        }
-        return chunks;
     }
 
     private long[] latencies() {
