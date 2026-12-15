@@ -3,6 +3,7 @@ package bzn.gateway.bus;
 /** Tên header NATS gateway gắn vào lệnh gửi tới phòng/ví. */
 public final class NatsHeaders {
 
+    public static final String ISSUED_MS = "bzn-issued-ms";
     public static final String USER = "bzn-user";
     public static final String SESSION = "bzn-session";
     public static final String GATEWAY = "bzn-gw";

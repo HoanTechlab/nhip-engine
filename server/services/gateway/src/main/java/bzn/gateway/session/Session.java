@@ -69,6 +69,10 @@ public final class Session {
     }
     private long detachedAtNanos;
     private volatile long tokenExpiryMs;
+    private volatile long issuedMs;
+
+    public long issuedMs() { return issuedMs; }
+    public void tokenIssued(long issued) { issuedMs = issued; }
     private boolean closed;
 
     public Session(String id, long userId, String resumeToken, String traceparent, long tokenExpiryMs,

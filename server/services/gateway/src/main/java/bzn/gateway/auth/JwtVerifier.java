@@ -23,7 +23,7 @@ import java.util.Map;
 public final class JwtVerifier {
 
     /** Kết quả kiểm: user và thời điểm hết hạn của token. */
-    public record Verified(long userId, long expiryMs) {
+    public record Verified(long userId, long expiryMs, long issuedMs) {
     }
 
     private volatile Map<String, JWSVerifier> verifiers;
@@ -107,7 +107,9 @@ public final class JwtVerifier {
             if (user == 0) {
                 throw new AuthException("sub bằng 0");
             }
-            return new Verified(user, exp.getTime());
+            Date issued = c.getIssueTime();
+            if (issued != null && issued.getTime() > now + skewMs) throw new AuthException("Thời điểm cấp chưa hợp lệ");
+            return new Verified(user, exp.getTime(), issued == null ? 0 : issued.getTime());
         } catch (com.nimbusds.jose.JOSEException | java.text.ParseException e) {
             throw new AuthException("JWT không kiểm được", e);
         }

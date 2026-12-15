@@ -102,19 +102,19 @@ public final class RoundRoomRoutes implements AutoCloseable {
                 case StateOp.STATE_OP_COMMAND_VALUE -> {
                     var cmd = StateCommand.parseFrom(request.getBody());
                     UUID action = actionId(cmd.getActionId());
-                    route(inbox, host -> host.command(action, user, cmd.getExpectedVersion(), cmd.getCommand(),
+                    route(inbox, message, user, op, host -> host.command(action, user, cmd.getExpectedVersion(), cmd.getCommand(),
                             cmd.getPayload().toByteArray(), (ReplyTo) r -> respondToCommand(inbox, (RoomHost.CommandReply) r)));
                 }
                 case RoundOp.ROUND_OP_BET_VALUE -> {
                     var bet = parseBet(request, user);
-                    route(inbox, host -> host.placeBet(bet, (ReplyTo) reply -> respondToBet(inbox, (RoomHost.BetReply) reply)));
+                    route(inbox, message, user, op, host -> host.placeBet(bet, (ReplyTo) reply -> respondToBet(inbox, (RoomHost.BetReply) reply)));
                 }
                 case InstantOp.INSTANT_OP_SPIN_VALUE, InstantOp.INSTANT_OP_SPIN_WITH_PARAMETERS_VALUE -> {
                     var spin = parseSpin(request, user);
-                    route(inbox, host -> host.playSpin(spin, (ReplyTo) reply -> respondToSpin(inbox, (RoomHost.SpinReply) reply)));
+                    route(inbox, message, user, op, host -> host.playSpin(spin, (ReplyTo) reply -> respondToSpin(inbox, (RoomHost.SpinReply) reply)));
                 }
-                case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> route(inbox, host -> respond(inbox, Envelope.getDefaultInstance()));
-                case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> route(inbox, host -> {
+                case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> route(inbox, message, user, op, host -> respond(inbox, Envelope.getDefaultInstance()));
+                case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> route(inbox, message, user, op, host -> {
                     if (host.hasPrivateView() && !Long.toUnsignedString(roomId)
                             .equals(message.getHeaders().getFirst(NatsHeaders.JOINED_ROOM))) {
                         error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
@@ -191,10 +191,19 @@ public final class RoundRoomRoutes implements AutoCloseable {
         }
     }
 
-    private void route(String inbox, java.util.function.Consumer<RoomHost> action) {
-        RoomHead head = journal.head(roomId).orElse(null);
+    private void route(String inbox, Message request, long user, int op, java.util.function.Consumer<RoomHost> action) {
+        var access = journal.access(roomId, user, RequestUser.issued(request));
+        RoomHead head = access.owner().orElse(null);
         if (head == null) {
             error(inbox, ErrorCode.ERROR_CODE_NOT_FOUND);
+            return;
+        }
+        if (!access.permitted()) {
+            error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+            return;
+        }
+        if (!access.accepting() && op == SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE) {
+            error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
             return;
         }
         RuntimeNode owner = head.ownerNode() == null ? null : nodes.get(head.ownerNode());

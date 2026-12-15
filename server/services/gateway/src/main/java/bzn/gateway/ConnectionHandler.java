@@ -315,6 +315,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                 conn.closeWith(1008, "auth failed");
                 return;
             }
+            session.tokenIssued(v.issuedMs());
             session.refreshTokenExpiry(v.expiryMs());
             send(Frames.response(env.getOp(), env.getRid(), 0, authResponse(session)));
             return;
@@ -322,6 +323,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         Session s = new Session(UUID.randomUUID().toString(), v.userId(), newResumeToken(), traceparent,
                 v.expiryMs(), cfg.resumeBufferEvents(),
                 new RateLimiter(cfg.rateBurst(), cfg.ratePerSecond(), clock.nanos()), clock);
+        s.tokenIssued(v.issuedMs());
         gw.registry().add(s);
         // Phản hồi AUTH đi trước; đăng ký sự kiện sau cùng nên không sự kiện nào tới trước phản hồi.
         s.attach(conn, Frames.response(env.getOp(), env.getRid(), 0, authResponse(s)).toByteArray());
@@ -432,6 +434,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
     private void forward(Envelope env, String subject, boolean retrySafe, long t0, Consumer<Boolean> done) {
         Headers h = new Headers();
         h.add(NatsHeaders.USER, Long.toUnsignedString(session.userId));
+        h.add(NatsHeaders.ISSUED_MS, Long.toString(session.issuedMs()));
         h.add(NatsHeaders.SESSION, session.id);
         h.add(NatsHeaders.GATEWAY, cfg.gatewayId());
         long room = env.getRoom();

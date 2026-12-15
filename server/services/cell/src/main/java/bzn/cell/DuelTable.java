@@ -70,6 +70,8 @@ public final class DuelTable implements AutoCloseable {
             throw new IllegalArgumentException();
         }
         try (var c = db.getConnection()) {
+            c.setAutoCommit(false);
+            if (!RequestUser.allowed(c, user, message)) return LobbyRoutes.error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
             if (action != TableAction.TABLE_ACTION_VIEW) {
                 if (frame.getBody().size() > 256) throw new IllegalArgumentException();
                 try (var send = c.prepareStatement("SELECT bzn_duel_act(?,?,?,?,?,?,?,?,?,?,?,?)")) {
@@ -92,7 +94,9 @@ public final class DuelTable implements AutoCloseable {
                     }
                 }
             }
-            return view(c, room, user);
+            var reply = view(c, room, user);
+            c.commit();
+            return reply;
         }
     }
 

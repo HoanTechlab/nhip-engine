@@ -36,7 +36,9 @@ public final class LobbyRoutes implements AutoCloseable {
               LEFT JOIN duel_table d USING(room_id)
               LEFT JOIN node_lease l ON l.node_id=h.owner_node
               LEFT JOIN room_faulted f ON f.room_id=m.room_id
-             WHERE m.room_id > ? ORDER BY m.room_id LIMIT ?
+             WHERE m.room_id > ?
+               AND NOT EXISTS(SELECT FROM room_module stop WHERE stop.room_id=m.room_id AND stop.closed_at IS NOT NULL)
+             ORDER BY m.room_id LIMIT ?
             """;
     private final Connection nats;
     private final DataSource db;
@@ -79,7 +81,7 @@ public final class LobbyRoutes implements AutoCloseable {
             response = switch (frame.getOp()) {
                 case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE -> list(frame);
                 case SystemOp.SYSTEM_OP_TABLE_VALUE -> DuelTable.handle(db, message, frame, user);
-                case SystemOp.SYSTEM_OP_QUICK_SEAT_VALUE -> QuickSeats.reserve(db, frame, user);
+                case SystemOp.SYSTEM_OP_QUICK_SEAT_VALUE -> QuickSeats.reserve(db, frame, user, RequestUser.issued(message));
                 case SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE -> RoomSeats.handle(db, message, frame, user);
                 case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE,
                      SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE, SystemOp.SYSTEM_OP_CHAT_MODERATE_VALUE ->

@@ -36,6 +36,10 @@ final class ManagedChat {
         try (var c = db.getConnection()) {
             c.setAutoCommit(false);
             try {
+                if (!RequestUser.allowed(c, user, message)) {
+                    c.rollback();
+                    return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                }
                 if (op != SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE) {
                     // Thứ tự cấp mã, kiểm mute và thu hồi phải như nhau trên mọi nút.
                     try (var lock = query(c, "SELECT pg_advisory_xact_lock(hashtextextended('chat:' || ?::text,0))", room)) {
