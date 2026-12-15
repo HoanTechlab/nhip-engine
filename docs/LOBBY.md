@@ -88,6 +88,8 @@ Kênh số 0 là sảnh, mã dương là từng phòng. Cấp quyền theo cặp
 
 Người kiểm duyệt có thể tắt tiếng từ 1 đến 86.400 giây, mở tiếng hoặc thu hồi một tin bằng mã. Ghi lý do từ 1 đến 160 ký tự. Kiểm tra `chat_audit` để tra ai thao tác và `chat_mute` để kiểm thời hạn. Danh sách cụm từ bị chặn nằm trong `chat_blocked_phrase`. Không dùng quyền vận hành ví cho kiểm duyệt.
 
+Khi nhiều yêu cầu cùng đến, sảnh tách hàng xem danh sách, chat và thao tác ghế. Trong cùng một máy, gửi tin, kiểm duyệt và đọc lịch sử cùng kênh giữ thứ tự. Hàng đầy trả `RATE_LIMITED` kèm thời gian chờ. Hết thời gian đợi trả `UNAVAILABLE`. Nếu mất phản hồi, đọc lại lịch sử trước khi gửi lại tin, hoặc dùng lại đúng mã đặt ghế. Xem [giới hạn và cách xử lý](agile/architecture/decisions/0054-lobby-queue-isolation.md).
+
 ## Kiểm tra sau thay đổi
 
 Sảnh hiển thị trạng thái khi đọc lại. Lệnh chơi mới bị chặn tại giao dịch ghi nhật ký. Khoản đã ghi

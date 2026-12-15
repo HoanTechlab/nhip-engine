@@ -47,6 +47,11 @@ public final class LobbyRoutes implements AutoCloseable {
     private final Dispatcher updates;
     private final Dispatcher commands;
     private final RoomReports reports;
+    // Dành tối đa 5 kết nối đồng thời trong nhóm 12 kết nối của RoomMain.
+    private final LobbyJobs catalog = new LobbyJobs("list", 1, 64, 64);
+    private final LobbyJobs chat = new LobbyJobs("chat", 2, 128, 64);
+    private final LobbyJobs seats = new LobbyJobs("seats", 2, 128, 64);
+    private static final long QUEUE_NANOS = 1_000_000_000L;
 
     public LobbyRoutes(Connection nats, DataSource db, Clock clock) {
         this.nats = nats;
@@ -71,29 +76,54 @@ public final class LobbyRoutes implements AutoCloseable {
         if (inbox == null) {
             return;
         }
-        Envelope response;
         try {
             long user = RequestUser.parse(message);
+            if (message.getData().length > 64 * 1024) throw new IllegalArgumentException();
             var frame = Envelope.parseFrom(message.getData());
-            if (frame.getFlags() != 0) {
-                throw new IllegalArgumentException();
-            }
-            response = switch (frame.getOp()) {
-                case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE -> list(frame);
-                case SystemOp.SYSTEM_OP_TABLE_VALUE -> DuelTable.handle(db, message, frame, user);
-                case SystemOp.SYSTEM_OP_QUICK_SEAT_VALUE -> QuickSeats.reserve(db, frame, user, RequestUser.issued(message));
-                case SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE -> RoomSeats.handle(db, message, frame, user);
+            if (frame.getFlags() != 0) throw new IllegalArgumentException();
+            boolean accepted = switch (frame.getOp()) {
+                case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE ->
+                        submit(inbox, catalog, 0, () -> list(frame));
+                case SystemOp.SYSTEM_OP_TABLE_VALUE ->
+                        submit(inbox, seats, frame.getRoom(), () -> DuelTable.handle(db, message, frame, user));
+                case SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE ->
+                        submit(inbox, seats, frame.getRoom(), () -> RoomSeats.handle(db, message, frame, user));
+                // Mã hợp lệ đều dương. Tách khóa người chơi khi tìm tự động khỏi khóa phòng khi chọn tay.
+                case SystemOp.SYSTEM_OP_QUICK_SEAT_VALUE ->
+                        submit(inbox, seats, -user, () -> QuickSeats.reserve(db, frame, user, RequestUser.issued(message)));
                 case SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE,
                      SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE, SystemOp.SYSTEM_OP_CHAT_MODERATE_VALUE ->
-                        ManagedChat.handle(db, nats, message, frame, user);
-                default -> error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
+                        submit(inbox, chat, frame.getRoom(), () -> ManagedChat.handle(db, nats, message, frame, user));
+                default -> throw new IllegalArgumentException();
             };
+            if (!accepted) nats.publish(inbox, error(ErrorCode.ERROR_CODE_RATE_LIMITED).toByteArray());
         } catch (InvalidProtocolBufferException | IllegalArgumentException e) {
-            response = error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
-        } catch (SQLException e) {
-            response = error(ErrorCode.ERROR_CODE_UNAVAILABLE);
+            nats.publish(inbox, error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT).toByteArray());
         }
-        nats.publish(inbox, response.toByteArray());
+    }
+
+    @FunctionalInterface
+    private interface Command {
+        Envelope run() throws InvalidProtocolBufferException, SQLException;
+    }
+
+    private boolean submit(String inbox, LobbyJobs jobs, long key, Command command) {
+        long received = clock.nanos();
+        return jobs.submit(key, () -> {
+            var response = clock.nanos() - received >= QUEUE_NANOS
+                    ? error(ErrorCode.ERROR_CODE_UNAVAILABLE) : execute(command);
+            nats.publish(inbox, response.toByteArray());
+        });
+    }
+
+    private static Envelope execute(Command command) {
+        try {
+            return command.run();
+        } catch (InvalidProtocolBufferException | IllegalArgumentException e) {
+            return error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
+        } catch (SQLException e) {
+            return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
+        }
     }
 
     private Envelope list(Envelope frame) throws SQLException, InvalidProtocolBufferException {
@@ -104,6 +134,7 @@ public final class LobbyRoutes implements AutoCloseable {
         var counts = presence.counts(clock.nanos());
         var result = LobbyListResponse.newBuilder().setOnlinePlayers(counts.online());
         try (var c = db.getConnection(); var query = c.prepareStatement(LIST)) {
+            query.setQueryTimeout(2);
             query.setLong(1, after);
             query.setInt(2, PAGE + 1);
             try (var r = query.executeQuery()) {
@@ -155,8 +186,14 @@ public final class LobbyRoutes implements AutoCloseable {
 
     @Override
     public void close() {
-        reports.close();
         nats.closeDispatcher(commands);
+        catalog.stopAccepting();
+        chat.stopAccepting();
+        seats.stopAccepting();
         nats.closeDispatcher(updates);
+        reports.close();
+        catalog.close();
+        chat.close();
+        seats.close();
     }
 }
