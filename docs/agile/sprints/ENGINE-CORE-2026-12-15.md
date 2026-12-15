@@ -2,11 +2,11 @@
 
 [Kế hoạch và điều kiện nghiệm thu](../architecture/ENGINE-CORE-2026-12-15.md). Các mốc bên dưới ghi kết quả cục bộ. Chưa cấp chứng nhận tải hoặc vận hành thật.
 
-## Trạng thái sau đợt bổ sung
+## Trạng thái mới nhất
 
-Đã kiểm sảnh, tìm và giữ ghế, chơi lại sau mất kết nối, trò chuyện có kiểm duyệt theo kênh, thu hồi quyền chơi, dừng và mở lại phòng, ký quỹ, quyết toán và tra lịch sử cá nhân. Bài 40 bàn đổi chủ ví giữa ván trả đủ tiền cho 80 ghế trên một máy. Cách vận hành trong [hướng dẫn sảnh](../../LOBBY.md).
+Trên bản `1b16674`, đã kiểm sảnh, tìm và giữ ghế, chơi lại sau mất kết nối, kiểm duyệt chat theo kênh, thu hồi quyền chơi, dừng và mở lại phòng, ký quỹ, quyết toán và tra lịch sử cá nhân. Kênh chat hoặc hàng ghế chờ khóa không làm kẹt yêu cầu độc lập đã thử. Phòng thủ công trả sạch nhận vé ván kế tiếp sau khi mở lại. Ví kiểm đúng người khi chốt, hủy và xử lý lại khoản giữ cũ. Xem [hướng dẫn vận hành](../../LOBBY.md) và [điều kiện nâng ví V13](../architecture/decisions/0052-hold-owner.md).
 
-**Chưa đạt mục tiêu tải.** Khi phát lịch 10.200 giao dịch mỗi giây trong 30 giây, một máy hoàn tất 7.470,13 giao dịch mỗi giây trong thời hạn. Bộ phát không gửi được 81.528 lượt. Ngay ở mức 2.000 không bỏ lượt, p99 giao dịch là 49,919 ms, cao hơn ngưỡng 20 ms. [Chi tiết tải và giới hạn phép đo](#tải-ví-qua-dịch-vụ-cơ-cấu-cố-định) nằm cuối biên bản.
+**Chưa đạt mục tiêu tải.** Với lịch 10.200 giao dịch mỗi giây, trung vị ba lượt ngắn trên một máy tăng từ 7.392 lên 8.586 giao dịch mỗi giây trong lịch. Bộ phát bỏ 140.628 trên 918.000 lượt do hết chỗ chờ. Ví hoàn tất đủ 777.372 giao dịch đã gửi, không từ chối và không lệch sổ. Trung vị p99 giao dịch 114,687 ms vẫn vượt ngưỡng 20 ms. [Số liệu sáu lượt so sánh](#so-sanh-v13) tách phần hoàn tất sau thời hạn.
 
 ## Điểm xuất phát
 
@@ -133,7 +133,7 @@ Cả bốn lượt không lỡ lịch vì hết giờ phát, không gặp phản
 
 **Chưa đạt L3.** Lượt 10.200 thiếu 26,64% số giao dịch ngay từ bộ phát. Nếu chỉ đếm lệnh đã tới ví sẽ bỏ sót vấn đề này. Ở mức 4.000, tăng giới hạn chờ lên 768 vẫn bỏ lượt, p99 quan sát được tăng. Mỗi điểm chỉ có một lượt, không thay cấu hình mặc định từ số liệu này. Cần đo chi phí từng lô ghi và thời gian chờ ghi bền trên máy riêng trước khi nghiệm thu. Lượt 10.200 tạo khoảng 260 MB dữ liệu và bộ đếm nhật ký ghi trước của kho tạm đạt khoảng 490 MB tính cả khởi tạo. Không dùng con số 30 giây để cấp dung lượng cho hai giờ.
 
-## Kiểm tra bản tích hợp cuối đợt
+## Kiểm tra mốc trước khi nâng ví V13
 
 | Phạm vi | Kết quả |
 | --- | --- |
@@ -150,6 +150,8 @@ Trong lượt kiểm cuối, 40 bàn đủ 80 ghế sau 1.587 ms. Đổi chủ v
 ## K5 · Ràng buộc khoản giữ với đúng người chơi
 
 Kiểm thử trước sửa tái hiện lệnh chốt với sai người vẫn ghi thành công. Sau sửa kiểm cả hai người cùng phân vùng và khác phân vùng, mã hủy tới trước và sau khoản giữ, thử lại chốt đã ghi, dấu hủy cũ và mã tiền vượt phạm vi. Nhóm ví đạt 76 bài trên PostgreSQL 18.7. Số dư của khoản đang giữ chỉ đổi khi đúng người chốt. Tiền đầu 1.000, giữ 300, trả 100, còn 800 và không giữ thêm. Không dùng dữ liệu thật.
+
+<a id="so-sanh-v13"></a>
 
 ## K5, K7 · Gửi chung lệnh ví khi đã có lô lớn
 
@@ -179,3 +181,41 @@ Trước sửa, sau DRAIN, CLOSE, OPEN, chủ đã báo phục vụ nhưng vé v
 ## K5 · Chuyển dữ liệu từ V12 sang V13
 
 `WalletUpgradeTest` tạo kho PostgreSQL ở V12, nạp thử 1.000, giữ 300 và hủy trước một mã khác. Chạy nâng cấp hai lần bằng cùng đường khởi động ví. Hai chữ ký cũ không còn gọi được. Người khác cùng phân vùng không hủy được khoản giữ. Gửi lại hai mã cũ không trừ thêm tiền. Chốt trả 100, lặp lại vẫn chỉ còn 800 khả dụng, 0 giữ, đối soát sổ đạt. Khi triển khai vẫn cần dừng nhận, xả lệnh và dừng hết máy ví cũ trước V13 theo [quy trình nâng cấp](../architecture/decisions/0052-hold-owner.md).
+
+## Kiểm tra tích hợp sau V13
+
+Bản máy chủ và ứng dụng `1b16674`, bộ chấm tải `896e5d5`. Chỉ dùng dữ liệu thử và các dịch vụ cục bộ tạm thời. Không triển khai Dot hoặc thay cụm đang chạy.
+
+- `./gradlew build :server:services:wallet:drillDist` đạt với JDK 25. Báo cáo kết quả có 252 bài Java, gồm 78 bài của mô-đun ví. Không lỗi hoặc bỏ qua. Dùng bộ nhớ đệm của Gradle. Trước khi thêm bài nâng từ V12, lượt đầy đủ có 251 bài, sau đó chạy lại mô-đun ví với bài mới.
+- `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm proto:lint` và `pnpm proto:breaking` đạt. Có 133 bài TypeScript và 6 bài Python kiểm bộ chấm tải.
+- Chạy `BZN_MEASURE_BALANCES=1 pnpm --filter @bzn/net test:integration`. Đạt 12 bài, có 56 phiên qua hai cổng, hai phòng, lịch sử 50 tin, rời phòng và cập nhật số dư cùng tài khoản. Bỏ qua 13 bài cần môi trường nhiều cụm, tải chuyên biệt hoặc diễn tập phục hồi.
+- Chạy `pnpm --filter @bzn/web-check test:browser`. Đạt 15 bài, mỗi trình duyệt Chromium, Firefox và WebKit đạt 5 bài, gồm mất kết nối, chat, giữ tiền và chốt một ván hai người.
+- Bài 40 bàn trên một máy có đủ 80 ghế sau 1.489 ms. Đổi chủ ví, chốt và trả đủ tiền ghế mất thêm 1.362 ms. Chưa diễn tập K6 trên hai cụm độc lập.
+
+### Chạy lại trường hợp 22.320 lệnh một tài khoản
+
+Dùng cấu hình mặc định của dịch vụ ví trong bài `WalletBoundTest.sameHotAccountWithDefaultBatching`. Mỗi mã gửi một lần ở mức 372 lệnh mỗi giây trong 60 giây, PostgreSQL bật ghi bền. Bài riêng này xử lý đủ 22.320 mã, không từ chối. Có 22.318 lệnh xong trong lịch và hai lệnh cuối xong trong 6 ms sau khi ngừng phát. Đỉnh hàng chờ quan sát được 25, p50 là 7,939 ms, p95 là 11,952 ms, p99 là 18,203 ms. Số dư và sổ khớp.
+
+[Bài quá tải ban đầu](E10-01.md) cố ý dùng một làn và mỗi lô một lệnh. Đối chứng trên dùng gom lệnh mặc định. Kết quả này không thay cho lịch 10.200 giao dịch mỗi giây nhiều tài khoản và hai loại tiền.
+
+### Tác động của số làn ví
+
+Mỗi mức một lần trong 30 giây với 5.000 người, trần 384 giao dịch dở, cơ cấu cân bằng và PostgreSQL 18.7 ghi bền. Thử bằng bộ đo cùng mã trên một máy. Tách số lượt bộ phát bỏ vì đầy và lỡ lịch vì hết giờ. Hai cột p99 dùng ms.
+
+| Lịch mỗi giây | Làn | Gửi và xong | Xong sau lịch | Chưa gửi vì đầy | Lỡ lịch | Xong mỗi giây trong lịch | p99 giao dịch | p99 lệnh |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10.200 | 4 | 225.092 | 374 | 80.908 | 0 | 7.490,60 | 123,903 | 89,087 |
+| 10.200 | 16 | 254.802 | 333 | 51.192 | 6 | 8.482,30 | 124,927 | 90,111 |
+| 4.000 | 8 | 119.881 | 91 | 119 | 0 | 3.993,00 | 74,751 | 58,879 |
+
+Cả ba lượt không có phản hồi quá tải của ví, từ chối nghiệp vụ, thử lại, mất biên nhận, sai trạng thái, lệch sổ hay tài khoản chưa rõ kết quả. Tăng lên 16 làn chưa cải thiện so với ba lượt 8 làn ở cùng lịch 10.200. Giữ nguyên cấu hình, chưa đủ mẫu để kết luận số làn tối ưu.
+
+### K1 · Kiểm chứng số liệu của cả lượt ngắn
+
+Trước sửa, bộ chấm có thể trả về thành công khi thiếu biên nhận hoặc thừa giao dịch đúng hạn ở chế độ đo ngắn. Đã bổ sung kiểm số đếm, từng cửa sổ, số lệnh theo loại giao dịch, số biên nhận và phần xả cuối. Chấm lại 15 báo cáo cục bộ của đợt này, kể cả các lượt thăm dò, đều khớp các số đếm. Việc khớp sổ không cấp chứng nhận năng lực.
+
+Thử đường xuất báo cáo với 128 người, 2 làn và cố ý giới hạn một lượt chờ, 400 giao dịch mỗi giây trong 3 giây. Trong 1.200 lượt có 790 chưa gửi, 410 đã gửi và có biên nhận, gồm 409 đúng hạn và 1 sau mốc. Không bị ví từ chối hay báo quá tải. Tổng 605 lệnh thành công. Dùng phép này để kiểm cách đọc kết quả, không đánh giá năng lực ví.
+
+### Việc còn mở
+
+Giữ K7 ở trạng thái chưa đạt. Tách máy phát và máy dữ liệu, đo chờ ghi bền, hàng chờ và thời gian lô. Chạy lại K6 trên hai cụm độc lập. L3 cần kiểm 30 phút rồi hai giờ trên ba máy dữ liệu với ít nhất một bản sao xác nhận đồng bộ. Chỉ nghiệm thu khi từng cửa sổ 5 phút đáp ứng đủ điều kiện, bao gồm ít nhất 10.000 giao dịch xong mỗi giây, cả hai p99 dưới 20 ms và không bỏ lượt. L1, L2 thật, L4 và các bài phục hồi F1–F3 vẫn cần môi trường đích.

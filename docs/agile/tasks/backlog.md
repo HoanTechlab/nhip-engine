@@ -5,14 +5,14 @@
 
 | Hạng mục lõi | Bản tích hợp | Kết quả và việc còn lại |
 | --- | --- | --- |
-| K1 · Đo tải | `d87389c` | Đã kiểm chấm theo cửa sổ, cơ cấu 70/30 cho hai loại tiền và đối soát từng phần. Chờ hai giờ trên Q1 |
-| K3a · Chat | `35342cb` | Có hai kênh, lịch sử, tắt tiếng, thu hồi, cấp quyền độc lập. Cần đo phát rộng trên cụm đích |
+| K1 · Đo tải | `d87389c`, `6f4ed76`, `896e5d5` | Kiểm từng cửa sổ, cơ cấu 70/30 cho hai loại tiền, biên nhận và cả phần hoàn tất sau thời hạn. Chờ hai giờ trên Q1 |
+| K3a · Chat | `35342cb`, `25e2177` | Có hai kênh, lịch sử, tắt tiếng, thu hồi, cấp quyền độc lập. Cách ly khi một kênh chờ khóa. Cần đo phát rộng trên cụm đích |
 | K2 · Phòng | `d747218` | Đã mô phỏng 100.000 vé, kiểm ghi lô có rào. Chờ L2 thật |
-| K3 · Sảnh | `08e7c22` | Đã thử giữ nhanh, hết chỗ, gọi lặp và vào lại qua cổng khác |
-| K4 · Vận hành | `d93070d`, `b99d2a8` | Tự trả chủ khi đã chốt hết, đóng và mở lại, thu hồi thử 1.000 tài khoản ở kho phòng theo 0049. Chờ đo trên nhiều cổng |
-| K5 · Ví | `65d2610`, `b85e9e4`, `afe5072` | Đã giảm độ trễ tra hũ, tra theo chỉ mục người chơi, kiểm lịch sử cá nhân và bàn ký quỹ, hoàn toàn phần một lần chuyển thử qua hai người duyệt. Chưa có số liệu tải khi đối soát diện rộng |
-| K6 · Cách ly | `94e2341`, `e28de8c` | Đã kiểm 40 bàn, 80 ghế đổi chủ ví và 64 khoản bị khóa. Cần diễn tập hai cụm tách máy theo 0048 |
-| K7 · Nghiệm thu | Chưa chốt | Một máy đạt 7.470 giao dịch/giây ở lịch 10.200, p99 140 ms, bỏ 81.528 lượt trong 30 giây. Cần giảm trễ và đo L3 trên Q1 trước L2. Chờ L1, L4, F1–F3 trên hạ tầng tách máy |
+| K3 · Sảnh | `08e7c22`, `25e2177` | Đã thử giữ nhanh, hết chỗ, gọi lặp, vào lại qua cổng khác và đặt phòng khi phòng khác chờ khóa |
+| K4 · Vận hành | `d93070d`, `b99d2a8`, `dde1dc5` | Tự trả chủ khi đã chốt hết, đóng và nhận vé ván mới khi mở lại, thu hồi thử 1.000 tài khoản ở kho phòng theo 0049. Chờ đo trên nhiều cổng |
+| K5 · Ví | `65d2610`, `b85e9e4`, `afe5072`, `2893796`, `ecb2e7f`, `1b16674` | Có chỉ mục tra hũ và sổ, ký quỹ, hoàn khoản chuyển thử qua hai người duyệt. V13 kiểm đúng người chốt và hủy. Đã thử nâng từ V12, ghép truy vấn và xử lý lỗi giữa lô. Chưa có số liệu tải khi đối soát diện rộng |
+| K6 · Cách ly | `94e2341`, `e28de8c`, `25e2177` | Đã kiểm 40 bàn, 80 ghế đổi chủ ví, 64 khoản bị khóa và tách sảnh, chat, ghế khi chờ PostgreSQL. Cần diễn tập hai cụm tách máy theo 0048 |
+| K7 · Nghiệm thu | Chưa chốt | Trung vị 3 lượt trên một máy sau `ecb2e7f` là 8.586 giao dịch/giây ở lịch 10.200. Trung vị p99 là 114,687 ms. Bộ phát bỏ 140.628 trên 918.000 lượt. Cần giảm trễ và đo L3 trên Q1 trước L2. Chờ L1, L4, F1–F3 trên hạ tầng tách máy |
 
 ## Phạm vi hiện tại
 
