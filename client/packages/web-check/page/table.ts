@@ -28,7 +28,7 @@ export function tablePanel(
   const duration = document.createElement("time");
   card.append(title, terms, status, duration, result, controls);
   parent.append(card);
-  const stopChat = chatPanel(shell, handle.id, card, tr, problem);
+  const stopChat = chatPanel(shell, handle.conversation, card, tr, problem);
   const current = signal<{ view: TableView; seats: SeatSnapshot } | undefined>(undefined);
   let disposed = false;
   let writing = false;

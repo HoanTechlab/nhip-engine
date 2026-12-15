@@ -242,7 +242,7 @@ async function start() {
       leave.textContent = tr("Rời phòng", "Leave");
       submit.textContent = client instanceof StateRoom ? tr("Tăng 1", "Add 1") : tr("Chơi 10 VIN", "Play 10 VIN");
     });
-    const chat = chatPanel(shell, id, view, tr, problem);
+    const chat = chatPanel(shell, handle.conversation, view, tr, problem);
     void update().catch(problem);
     return () => {
       labels();
@@ -330,7 +330,7 @@ async function start() {
         history.open = false;
       }
     }),
-    chatPanel(shell, BigInt(0), el("lobby-chat"), tr, problem),
+    chatPanel(shell, shell.lobbyChat, el("lobby-chat"), tr, problem),
     effect(() => {
       const rooms = shell.directory.get()?.rooms;
       el("jackpots").replaceChildren(

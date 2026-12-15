@@ -1,15 +1,16 @@
-import type { AppShell } from "@bzn/app-shell";
+import type { AppShell, ChatChannel } from "@bzn/app-shell";
 import { GatewayError } from "@bzn/net";
 import { ChatAction, ErrorCode, type RoomChatEvent } from "@bzn/protocol";
-import { effect, signal } from "@bzn/state";
+import { effect } from "@bzn/state";
 
 export function chatPanel(
   shell: AppShell,
-  room: bigint,
+  channel: ChatChannel,
   parent: HTMLElement,
   tr: (vi: string, en: string) => string,
   problem: (e: unknown) => void,
 ) {
+  const { room, messages: events, moderator: admin } = channel;
   const lobby = room === BigInt(0);
   const box = document.createElement("section");
   const title = document.createElement("h3");
@@ -38,53 +39,11 @@ export function chatPanel(
   box.append(title, messages, form, notice, tools);
   parent.append(box);
   let disposed = false;
-  let epoch = 0;
   let busy = false;
-  const events = signal<readonly RoomChatEvent[]>([]);
-  const admin = signal(false);
-  const seen = new Map<bigint, RoomChatEvent>();
-  function merge(batch: readonly RoomChatEvent[]) {
-    for (const e of batch) {
-      const id = BigInt(e.messageId);
-      if (BigInt(e.roomId) === room && !seen.get(id)?.removed) seen.set(id, e);
-    }
-    const ordered = [...seen.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    // Giữ dấu thu hồi đến trước lịch sử để không hiện lại tin cũ.
-    for (const id of ordered.slice(0, -100)) seen.delete(id);
-    events.set(
-      ordered
-        .slice(-100)
-        .flatMap((id) => {
-          const e = seen.get(id);
-          return e && !e.removed ? [e] : [];
-        })
-        .slice(-50),
-    );
-  }
-  const unwatch = shell.lobby.watchChat(room, (e) => {
-    if (!disposed) merge([e]);
-  });
-  let connected = false;
   const ready = effect(() => {
-    const open = shell.session.online.get() && (!lobby || !!shell.directory.get());
-    if (open === connected) return;
-    connected = open;
-    const revision = ++epoch;
-    admin.set(false);
-    seen.clear();
-    events.set([]);
-    if (!open) return;
-    void shell.lobby
-      .history(room)
-      .then((page) => {
-        if (disposed || revision !== epoch) return;
-        admin.set(page.moderator);
-        merge(page.messages);
-        if (page.muted) notice.textContent = tr("Bạn đang bị tắt tiếng trong kênh này.", "You are muted here.");
-      })
-      .catch((e) => {
-        if (!disposed && revision === epoch) problem(e);
-      });
+    const error = channel.historyError.get();
+    if (error) problem(error);
+    notice.textContent = channel.muted.get() ? tr("Bạn đang bị tắt tiếng trong kênh này.", "You are muted here.") : "";
   });
   async function manage(action: ChatAction, item?: RoomChatEvent) {
     if (busy || disposed || !admin.get()) return;
@@ -168,7 +127,6 @@ export function chatPanel(
   return () => {
     disposed = true;
     ready();
-    unwatch();
     draw();
     box.remove();
   };
