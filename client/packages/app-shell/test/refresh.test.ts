@@ -1,5 +1,5 @@
 import { Lobby } from "@bzn/net";
-import { Currency, ErrorCode, RoomAvailability, SystemOp } from "@bzn/protocol";
+import { Currency, ErrorCode, RoomAvailability, type RoomChatEvent, SystemOp } from "@bzn/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { GW_A, GW_B, makeRig, tick } from "../../net/test/support/rig.js";
 import { AppShell } from "../src/index.js";
@@ -53,6 +53,23 @@ it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng 
   vi.useFakeTimers();
   const rig = makeRig();
   const id = BigInt(7);
+  const watch = vi.spyOn(Lobby.prototype, "watchChat").mockReturnValue(() => {});
+  const history = vi.spyOn(Lobby.prototype, "history").mockImplementation(async (room) => ({
+    $typeName: "bzn.client.v1alpha1.ChatHistory",
+    moderator: false,
+    muted: false,
+    messages: room === id ? [message(1n)] : [],
+  }));
+  function message(messageId: bigint, removed = false): RoomChatEvent {
+    return {
+      $typeName: "bzn.client.v1alpha1.RoomChatEvent",
+      roomId: id,
+      userId: 42n,
+      messageId,
+      text: removed ? "" : String(messageId),
+      removed,
+    };
+  }
   vi.spyOn(Lobby.prototype, "list").mockResolvedValue({
     onlinePlayers: 1,
     rooms: [
@@ -91,6 +108,15 @@ it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng 
   await start;
   const [a, b] = await Promise.all([shell.enter(id), shell.enter(id)]);
   expect(a).toBe(b);
+  const receive = watch.mock.calls.find(([room]) => room === id)?.[1];
+  expect(receive).toBeDefined();
+  receive?.(message(4n, true));
+  receive?.(message(4n));
+  expect(a.messages.get().some((m) => m.messageId === 4n)).toBe(false);
+  receive?.(message(3n));
+  receive?.(message(2n));
+  receive?.(message(3n));
+  expect(a.messages.get().map((m) => m.messageId)).toEqual([1n, 2n, 3n]);
   expect(rig.a.received.filter((r) => r.op === SystemOp.ROOM_JOIN)).toHaveLength(1);
   const off = vi.fn();
   a.subscribe(() => off);
@@ -99,15 +125,20 @@ it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng 
   await tick(5000);
   expect(a.active).toBe(true);
   expect(off).not.toHaveBeenCalled();
+  expect(a.messages.get()).toEqual([]);
   rig.b.unavailableRooms.clear();
   await tick(8000);
   expect(shell.rooms.get()).toEqual([a]);
+  expect(a.messages.get()).toEqual([message(1n)]);
+  expect(history.mock.calls.filter(([room]) => room === id)).toHaveLength(2);
   rig.a.up = true;
   rig.a.failNext(SystemOp.ROOM_JOIN, { kind: "error", code: ErrorCode.PERMISSION_DENIED });
   rig.b.abort();
   await tick(5000);
   expect(off).toHaveBeenCalledOnce();
   expect(shell.rooms.get()).toHaveLength(0);
+  receive?.(message(5n));
+  expect(a.messages.get()).toEqual([]);
   await expect(a.chat("test")).rejects.toThrow();
   shell.close();
 });

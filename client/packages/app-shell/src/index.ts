@@ -18,6 +18,9 @@ import {
 import { bindForeground, type Lifecycle } from "@bzn/platform";
 import { type JackpotBalance, RoomAvailability, type RoomChatEvent } from "@bzn/protocol";
 import { BalanceStore, bindConnection, type ReadSignal, SessionStore, signal } from "@bzn/state";
+import { type ChatChannel, openChat } from "./chat.js";
+
+export type { ChatChannel } from "./chat.js";
 
 type Options = Omit<ConnectionOptions, "urls" | "storage"> & { storage: KeyValueStorage; lifecycle?: Lifecycle };
 type Client = RoundKit | StateRoom | InstantKit | TableKit;
@@ -26,6 +29,7 @@ export interface OpenRoom extends RoomScope {
   readonly id: bigint;
   readonly client: Client;
   readonly seats?: SeatClient;
+  readonly conversation: ChatChannel;
   readonly messages: ReadSignal<readonly RoomChatEvent[]>;
   chat(text: string): Promise<void>;
 }
@@ -60,6 +64,7 @@ export class AppShell {
   readonly rooms: ReadSignal<readonly OpenRoom[]> = this.membership;
   private readonly connection: Connection;
   readonly lobby: Lobby;
+  readonly lobbyChat: ChatChannel;
   private readonly timers: Timers;
   private readonly cleanup: (() => void)[];
   private readonly games = new GameSessions<OpenRoom>();
@@ -107,6 +112,9 @@ export class AppShell {
         }
       }),
     ];
+    const lobbyChat = openChat(this.lobby, BigInt(0), () => this.session.online.get() && !!this.directory.get());
+    this.lobbyChat = lobbyChat.channel;
+    this.cleanup.push(lobbyChat.close);
     if (options.lifecycle)
       this.cleanup.push(
         bindForeground(
@@ -230,18 +238,22 @@ export class AppShell {
     const client = game(this.connection, room);
     return this.games.enter<unknown>(client, (scope) => {
       if (this.closed) throw new Error("Phiên đã đóng");
-      const messages = signal<readonly RoomChatEvent[]>([]);
+      // Một phòng có thể tiếp tục phục hồi sau khi cổng đã sẵn sàng cho các phòng khác.
+      const joined = signal(this.connection.joinedRooms.includes(id));
+      scope.subscribe(() => this.connection.on("resynced", () => joined.set(this.connection.joinedRooms.includes(id))));
       scope.subscribe(() =>
-        this.lobby.watchChat(id, (event) => {
-          const kept = messages.get().filter((m) => !BigInt(event.messageId) || event.messageId !== m.messageId);
-          messages.set(event.removed ? kept : [...kept.slice(-49), event]);
+        this.connection.on("roomSnapshot", ({ snapshot }) => {
+          if (BigInt(snapshot.roomId) === id) joined.set(true);
         }),
       );
+      const conversation = openChat(this.lobby, id, () => scope.active && this.session.online.get() && joined.get());
+      scope.subscribe(() => conversation.close);
       const handle: OpenRoom = {
         id,
         client,
         ...(room.seatCapacity > 0 ? { seats: new SeatClient(this.connection, id) } : {}),
-        messages,
+        conversation: conversation.channel,
+        messages: conversation.channel.messages,
         get active() {
           return scope.active;
         },
@@ -253,7 +265,6 @@ export class AppShell {
         },
       };
       scope.subscribe(() => () => {
-        messages.set([]);
         this.membership.set(this.membership.get().filter((r) => r !== handle));
         this.refreshPresence();
       });

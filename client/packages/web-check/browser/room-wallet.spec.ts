@@ -39,6 +39,12 @@ test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chơi ba ph�
     await box.getByRole("button", { name: "Gửi" }).click();
     await expect(other.locator("#open .messages")).toContainText("#21 · <em>Xin chào</em>");
     await expect(other.locator(".messages em")).toHaveCount(0);
+    // Mở lại phòng từ đầu, chỉ lịch sử mới có thể mang tin này trở lại.
+    await other.getByRole("button", { name: "Rời phòng" }).click();
+    await expect(other.locator("#open article")).toHaveCount(0);
+    await other.locator("#catalog button").first().click();
+    await expect(other.locator("#open .messages p")).toHaveCount(1);
+    await expect(other.locator("#open .messages p")).toContainText("#21 · <em>Xin chào</em>");
     await expect(page.locator("#open article").last().locator(".messages")).toBeEmpty();
     await box.locator("details summary").click();
     await box.getByPlaceholder("Lý do xử lý").fill("Thử thu hồi");
@@ -51,6 +57,11 @@ test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chơi ba ph�
       await page.getByRole("button", { name: "Gửi ở sảnh" }).click();
       await expect(other.locator("#lobby-chat .messages")).toContainText("Chào sảnh", { timeout: 1000 });
     }).toPass({ timeout: 8000 });
+    await expect(other.locator("#open .messages")).toBeEmpty();
+    await other.reload();
+    await expect(other.locator("#lobby-chat .messages")).toContainText("Chào sảnh");
+    await other.locator("#catalog button").first().click();
+    await expect(other.locator("#open details summary")).toBeVisible();
     await expect(other.locator("#open .messages")).toBeEmpty();
     await other.locator("#lang").click();
     await expect(other.locator("h1")).toHaveText("Game lobby");

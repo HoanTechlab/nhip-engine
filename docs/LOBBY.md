@@ -86,6 +86,10 @@ Dùng `bzn_control_player` với mã người chơi, hành động và lý do. `
 
 Kênh số 0 là sảnh, mã dương là từng phòng. Cấp quyền theo cặp kênh và tài khoản trong `chat_moderator`. Quyền sảnh độc lập với quyền phòng. Chỉ thành viên đã vào phòng mới có thể dùng kênh của phòng đó. Thư viện cung cấp `chat`, `history`, `watchChat` và `moderate`. Hủy theo dõi khi rời kênh, đọc lại lịch sử khi nối lại. Mỗi kênh giữ 50 tin gần nhất, mỗi tài khoản gửi tối đa một tin mỗi giây tính chung các kênh.
 
+Khi dùng `AppShell`, lấy kênh sảnh ở `shell.lobbyChat` và kênh phòng ở `handle.conversation`, với `handle` là kết quả của `shell.enter(id)`. Dùng `messages.get()` trong hàm cập nhật giao diện. `handle.messages` vẫn trỏ tới cùng danh sách. Kênh đã đăng ký nhận tin trực tiếp và tự đọc lịch sử khi sẵn sàng. Nếu chỉ một phòng chưa kết nối lại, kênh của nó đợi phòng đó phục hồi. Rời phòng sẽ hủy đăng ký và xóa tin trong bộ nhớ. Không cần đăng ký nhận tin lần nữa cho mỗi thành phần giao diện.
+
+Danh sách sắp theo mã tin. Trùng mã thì chỉ hiện một lần. Dấu thu hồi có hiệu lực kể cả khi tin gốc hay lịch sử tới sau. Hai trường `moderator` và `muted` phản ánh kết quả đọc lịch sử gần nhất, máy chủ kiểm lại quyền khi có thao tác. Nếu `historyError.get()` có lỗi, các tin trực tiếp vẫn có thể tới nhưng nội dung trước đó có thể thiếu. Kết nối lại sẽ tải lịch sử mới.
+
 Người kiểm duyệt có thể tắt tiếng từ 1 đến 86.400 giây, mở tiếng hoặc thu hồi một tin bằng mã. Ghi lý do từ 1 đến 160 ký tự. Kiểm tra `chat_audit` để tra ai thao tác và `chat_mute` để kiểm thời hạn. Danh sách cụm từ bị chặn nằm trong `chat_blocked_phrase`. Không dùng quyền vận hành ví cho kiểm duyệt.
 
 Khi nhiều yêu cầu cùng đến, sảnh tách hàng xem danh sách, chat và thao tác ghế. Trong cùng một máy, gửi tin, kiểm duyệt và đọc lịch sử cùng kênh giữ thứ tự. Hàng đầy trả `RATE_LIMITED` kèm thời gian chờ. Hết thời gian đợi trả `UNAVAILABLE`. Nếu mất phản hồi, đọc lại lịch sử trước khi gửi lại tin, hoặc dùng lại đúng mã đặt ghế. Xem [giới hạn và cách xử lý](agile/architecture/decisions/0054-lobby-queue-isolation.md).
@@ -98,5 +102,5 @@ Xem `room_faulted` để phân biệt phòng bị cô lập với bảo trì. Kh
 
 Danh mục dùng phân trang 50 phòng. Số người là số tài khoản khác nhau trên các cổng cùng miền NATS.
 Ảnh hiện diện hết hiệu lực sau sáu giây. Con số có thể chậm cập nhật hoặc thấp tạm thời khi mất bản tin.
-Không dùng số người trực tuyến để tính tiền, phân quyền hay giữ ghế. Tin nhắn trong khung ứng dụng
-chỉ giữ 50 dòng gần nhất trong bộ nhớ cho từng phòng.
+Không dùng số người trực tuyến để tính tiền, phân quyền hay giữ ghế. Khung ứng dụng chỉ hiển thị tối đa 50 tin mới nhất mỗi kênh.
+Tính cả dấu thu hồi, mỗi kênh chỉ theo dõi tối đa 100 mã trong bộ nhớ.
