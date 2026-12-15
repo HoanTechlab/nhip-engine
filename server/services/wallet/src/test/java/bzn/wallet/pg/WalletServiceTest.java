@@ -332,6 +332,56 @@ class WalletServiceTest {
         }
     }
 
+    @Test
+    void onlyTheDebitedUserCanSettleOrCancelEvenOnTheSamePartition() throws Exception {
+        long owner = newPlayer(1_000);
+        long neighbor = newPlayer(800);
+        long samePart = owner + AccountIds.PARTITIONS * 100L;
+        db.openPlayers(samePart, samePart, VND, 900);
+        UUID tx = IDS.next();
+        assertResult(await(svc.submit(hold(tx, owner, 300))), WalletStatus.OK, TxState.PENDING);
+        var mismatch = WalletResult.of(WalletStatus.MISMATCH);
+        for (long other : new long[]{neighbor, samePart}) {
+            assertThat(await(svc.submit(new WalletRequest.Settle(tx, other, 100)))).isEqualTo(mismatch);
+            assertThat(await(svc.submit(new WalletRequest.Cancel(tx, other)))).isEqualTo(mismatch);
+        }
+        assertBalance(owner, 700, 300);
+        assertBalance(neighbor, 800, 0);
+        assertBalance(samePart, 900, 0);
+        assertResult(await(svc.submit(new WalletRequest.Settle(tx, owner, 100))), WalletStatus.OK, TxState.POSTED);
+        assertThat(await(svc.submit(new WalletRequest.Settle(tx, neighbor, 100)))).isEqualTo(mismatch);
+        assertThat(await(svc.submit(new WalletRequest.Cancel(tx, samePart)))).isEqualTo(mismatch);
+        assertBalance(owner, 800, 0);
+
+        var cancelled = IDS.next();
+        assertResult(await(svc.submit(new WalletRequest.Cancel(cancelled, owner))), WalletStatus.OK, TxState.CANCELLED);
+        assertThat(await(svc.submit(new WalletRequest.Cancel(cancelled, samePart)))).isEqualTo(mismatch);
+        assertThat(await(svc.submit(hold(cancelled, samePart, 100)))).isEqualTo(mismatch);
+        assertResult(await(svc.submit(hold(cancelled, owner, 100))), WalletStatus.DUPLICATE, TxState.CANCELLED);
+        assertThat(await(svc.submit(new WalletRequest.Settle(cancelled, neighbor, 100)))).isEqualTo(mismatch);
+
+        // Biên nhận trước V13 chỉ có thông tin phân vùng, phải tiếp tục chặn khoản giữ đến muộn.
+        var legacy = IDS.next();
+        db.exec("INSERT INTO tx_registry(tx_id,partition_id,kind,state,finished_at) VALUES('"
+                + legacy + "'," + AccountIds.partition(owner) + ",1,6,clock_timestamp())");
+        assertResult(await(svc.submit(hold(legacy, owner, 300))), WalletStatus.DUPLICATE, TxState.CANCELLED);
+        assertThat(await(svc.submit(new WalletRequest.Cancel(legacy, neighbor)))).isEqualTo(mismatch);
+        assertBalance(owner, 800, 0);
+        assertBalance(samePart, 900, 0);
+    }
+
+    @Test
+    void currencyOutsideAccountEncodingCannotAliasRealMoney() throws Exception {
+        long user = newPlayer(1_000);
+        for (int currency : new int[]{VND + 65_536, VND - 65_536, 0}) {
+            var hold = new WalletRequest.Hold(IDS.next(), user, currency, GAME, 20, Clock.system().millis() + 60_000);
+            var spin = new WalletRequest.Spin(null, IDS.next(), user, currency, GAME, POT, 20, 0, 0);
+            assertThat(await(svc.submit(hold)).status()).isEqualTo(WalletStatus.INVALID);
+            assertThat(await(svc.submit(spin)).status()).isEqualTo(WalletStatus.INVALID);
+        }
+        assertBalance(user, 1_000, 0);
+    }
+
     // T-S3-2: cancel có một nghĩa duy nhất ở mọi thứ tự.
 
     @Test

@@ -316,15 +316,16 @@ final class Lane implements Runnable {
                 p.setObject(6, OffsetDateTime.ofInstant(Instant.ofEpochMilli(h.expiresAtMillis()), ZoneOffset.UTC));
             }
             case WalletRequest.Settle s -> {
-                p = ps("SELECT * FROM bzn_wallet_settle(?, ?, ?)");
+                p = ps("SELECT * FROM bzn_wallet_settle(?, ?, ?, ?)");
                 p.setObject(1, s.txId());
                 p.setObject(2, Uuid7.derive(s.txId(), "win"));
                 p.setLong(3, s.payout());
+                p.setLong(4, s.userId());
             }
             case WalletRequest.Cancel c -> {
-                p = ps("SELECT * FROM bzn_wallet_cancel(?, ?)");
+                p = ps("SELECT * FROM bzn_wallet_cancel_for_player(?, ?)");
                 p.setObject(1, c.txId());
-                p.setInt(2, op.partition());
+                p.setLong(2, c.userId());
             }
             case WalletRequest.Credit c -> {
                 p = ps("SELECT * FROM bzn_wallet_credit(?, ?, ?, ?, ?)");

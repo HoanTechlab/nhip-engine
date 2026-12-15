@@ -67,7 +67,7 @@ qua `sendAction`. Không tạo mã mới cho cùng lần nhấn.
 
 ## Quản lý sảnh và phòng
 
-Nâng lược đồ phòng đến V20 và ví đến V12 trước khi dùng bản này. Khi vận hành trên nhiều nút, chờ tất cả máy chủ phòng hỗ trợ dấu xác nhận mới trước khi yêu cầu đóng. Dùng vai trò vận hành được cấp quyền thực thi hàm quản lý. Các câu dưới đây minh họa từng bước với phòng thử 17 trong psql. Chỉ thực hiện bước kế tiếp khi điều kiện đã đủ.
+Nâng lược đồ phòng đến V20 và ví đến V13 trước khi dùng bản này. V13 cần dừng tiến trình ví cũ sau khi xử lý các lô đã nhận và trước khi nâng cơ sở dữ liệu. Xem [quy trình nâng ví](agile/architecture/decisions/0052-hold-owner.md). Khi vận hành trên nhiều nút, chờ tất cả máy chủ phòng hỗ trợ dấu xác nhận mới trước khi yêu cầu đóng. Dùng vai trò vận hành được cấp quyền thực thi hàm quản lý. Các câu dưới đây minh họa từng bước với phòng thử 17 trong psql. Chỉ thực hiện bước kế tiếp khi điều kiện đã đủ.
 
 ```sql
 \set room 17
