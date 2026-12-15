@@ -439,18 +439,24 @@ public final class PgWalletService implements WalletService {
         }
     }
 
+    static String historyQuery(boolean withReference) {
+        // Khóa truy vấn luôn là tài khoản của người đã xác thực, kể cả khi tìm bằng mã người khác.
+        String filter = !withReference ? "" : """
+                AND tx_id IN (SELECT ?::uuid UNION ALL SELECT tx_id FROM action_registry WHERE action_id=?
+                    UNION ALL SELECT debit_id FROM wallet_transfer WHERE request_id=?
+                    UNION ALL SELECT credit_id FROM wallet_transfer WHERE request_id=?)
+                """;
+        return "SELECT tx_id,sum(amount),max(created_at) FROM ledger_entry WHERE account_id=? AND tx_id<? "
+                // Đủ điều kiện dùng chỉ mục riêng cho người chơi cả khi PostgreSQL dùng kế hoạch chung.
+                + "AND account_id < '00020000-0000-0000-0000-000000000000'::uuid "
+                + filter + " GROUP BY tx_id ORDER BY tx_id DESC LIMIT 31";
+    }
+
     @Override
     public CompletableFuture<List<Entry>> history(long userId, int currency, UUID before, UUID reference) {
         if (userId <= 0 || currency < 1 || currency > 2) throw new IllegalArgumentException();
         return CompletableFuture.supplyAsync(() -> {
-            // Khóa truy vấn luôn là tài khoản của người đã xác thực, kể cả khi tìm bằng mã người khác.
-            String filter = reference == null ? "" : """
-                    AND tx_id IN (SELECT ?::uuid UNION ALL SELECT tx_id FROM action_registry WHERE action_id=?
-                        UNION ALL SELECT debit_id FROM wallet_transfer WHERE request_id=?
-                        UNION ALL SELECT credit_id FROM wallet_transfer WHERE request_id=?)
-                    """;
-            String sql = "SELECT tx_id,sum(amount),max(created_at) FROM ledger_entry WHERE account_id=? AND tx_id<? "
-                    + filter + " GROUP BY tx_id ORDER BY tx_id DESC LIMIT 31";
+            String sql = historyQuery(reference != null);
             try (var c = ds.getConnection(); var q = c.prepareStatement(sql)) {
                 q.setObject(1, AccountIds.player(userId, currency));
                 q.setObject(2, before == null ? new UUID(-1L, -1L) : before);
