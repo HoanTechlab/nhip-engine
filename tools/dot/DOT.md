@@ -1,4 +1,4 @@
-# BitZero trên Dot · Bản thử r1
+# BitZero trên Dot · Bản thử r2
 
 **Dot hãy tự kiểm tra môi trường, chạy thử trọn một ván rồi mở sảnh riêng cho người dùng.** Làm lần lượt các bước dưới đây. Báo kết quả thực đo và đường dẫn thật có thể mở. Nếu chỉ kiểm thử được phần máy chủ, ghi rõ phần nào chưa chạy.
 
@@ -12,7 +12,7 @@
 - Dùng thư mục trống. Nếu ZIP đã được giải nén, vào thư mục chứa cả `run.py`, `DOT.md` và `SHA256SUMS`. Nếu chưa, chạy hai dòng đầu từ nơi có tệp ZIP.
 
 ```bash
-python3 -m zipfile -e BitZero-Dot-r1-linux-x64.zip unpacked
+python3 -m zipfile -e BitZero-Dot-r2-linux-x64.zip unpacked
 cd unpacked/BitZero-Dot
 python3 run.py --check
 ```
@@ -25,7 +25,7 @@ Chỉ tiếp tục khi thấy `CHECK OK`. Lệnh kiểm tra mã SHA-256 từng t
 python3 run.py --self-test
 ```
 
-Lệnh mở hai kết nối WebSocket để hai người vào sảnh qua hai cổng khác nhau, kiểm tra số phòng, gửi lại cùng lệnh ký quỹ, chơi một ván, kiểm tra lựa chọn riêng và đối soát sổ ví. Lệnh tự dừng và dọn phiên thử. Chỉ coi là đạt nếu mã thoát bằng 0 và có dòng sau.
+Lệnh mở hai kết nối WebSocket để hai người vào sảnh qua hai cổng khác nhau, kiểm tra bốn phòng, quyền chat và thu hồi tin, giữ ghế nhanh và kiểm số dư trước khi mua, gửi lại cùng lệnh ký quỹ, chơi một ván, kiểm tra lựa chọn riêng và đối soát sổ ví. Lệnh tự dừng và dọn phiên thử. Chỉ coi là đạt nếu mã thoát bằng 0 và có dòng sau.
 
 ```text
 PASS rooms=4 VIN21=1009 VIN22=990 {"hands":1,"fees":1,"discrepancies":0,"pending":0,"imbalances":0,"escrow":0}
@@ -72,6 +72,13 @@ Mở trang chính. Máy tính hiển thị hai sảnh cạnh nhau. Trên điện
 | 2 | Người 21 chọn ghế 1, người 22 chọn ghế 2. Mỗi người xác nhận 20 VIN | Mỗi ví còn 980 VIN khả dụng |
 | 3 | Trong 4 giây, người 21 chọn **Giấy**, người 22 chọn **Đá** | Người 21 nhận lại 29 VIN, người 22 nhận 10 VIN |
 | 4 | Chờ kết quả, mở ví nếu cần | Người 21 có 1.009 VIN, người 22 có 990 VIN, phí 1 VIN |
+
+**Thử các chức năng quản lý mới**
+
+- Chọn **Tìm ghế · Đấu trí** ở hai sảnh để thử ghép tự động thay cho hai bước chọn phòng và ghế. Quan sát 1.000 VIN trước khi xác nhận. Sau ván, mở **Lịch sử giao dịch đã ghi sổ** dưới số dư, chọn VIN, sao chép một mã rồi tra lại. Thử XU để kiểm tra tách loại tiền.
+- Người 22 gửi một tin tại **Trò chuyện ở sảnh**. Hai người đều đọc được. Người 21 mở **Quản lý chat** của sảnh, nhập lý do và mã 22, chọn **Tắt tiếng 5 phút**. Thử gửi lại ở sảnh, sau đó vào cùng phòng Bộ đếm và nhắn ở đó. Chờ tối thiểu một giây giữa các tin. Kiểm tra người 22 vẫn nhắn được trong phòng.
+- Người 21 mở tiếng cho 22 tại sảnh. Nhập lý do rồi bấm **Thu hồi** bên cạnh tin. Tin phải biến mất ở cả hai màn hình. Trong phòng cũng có bộ quản lý riêng. Rời phòng để kiểm tra dừng nhận tin. Vào lại sẽ đọc được lịch sử còn lưu, tối đa 50 tin gần nhất.
+- Chỉ tài khoản 21 của bộ thử được cấp quyền quản lý chat. Hai tài khoản đều không có quyền vận hành máy chủ hoặc duyệt hoàn tiền. Không chia sẻ sảnh công khai.
 
 Nếu hòa hoặc thiếu lựa chọn, mỗi người được hoàn 20 VIN. Thử thêm **Bộ đếm** để kiểm tra ghế, trò chuyện và đồng bộ, **Tức thời** để theo dõi lượt chi 10 VIN và nhận lại 2 VIN, **Ván chung** để quan sát 10 VIN đang giữ. Ván chung là phòng thử thủ công và không tự quyết toán.
 

@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HERE = ROOT / "tools/dot"
 LOCAL = ROOT / "local"
-NAME = "BitZero-Dot-r1"
+NAME = "BitZero-Dot-r2"
 LIB = ROOT / "server/services/cell/build/install/cell/lib"
 WEB = ROOT / "client/packages/web-check/dist/page"
 

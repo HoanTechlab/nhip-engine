@@ -18,7 +18,7 @@ python3 tools/dot/pack.py
 - `native.sh` kiểm mã SHA-256 của mã nguồn PostgreSQL và chương trình NATS. Lệnh chỉ lấy tệp NATS từ ảnh đã ghim, không chạy dịch vụ Docker. Có thể dùng lại `local/dot-native` cho các lần đóng gói kế tiếp khi phiên bản không đổi.
 - `build-java.sh` ghép bộ dữ liệu thử, luật hai ghế và hai kết nối thử với thư viện dịch vụ. `DotMain` chỉ cấp phiên cho 21 và 22 qua kênh riêng với tiến trình cha. Không đưa máy chủ quản trị của bộ kiểm thử vào bản chạy.
 - `build-web.sh` dựng giao diện sảnh. `pack.py` chỉ lấy tài nguyên cần dùng, tạo danh mục mã băm, đọc lại ZIP và in mã SHA-256 cho hai tệp bàn giao.
-- Hai tệp là `local/BitZero-Dot-r1-linux-x64.zip` và `local/BitZero-Dot-r1.md`. Tệp hướng dẫn bên ngoài trùng với `BitZero-Dot/DOT.md` trong ZIP.
+- Hai tệp là `local/BitZero-Dot-r2-linux-x64.zip` và `local/BitZero-Dot-r2.md`. Tệp hướng dẫn bên ngoài trùng với `BitZero-Dot/DOT.md` trong ZIP.
 
 ## Kiểm tra trước khi giao
 
