@@ -86,3 +86,10 @@ Chạy riêng 3 cặp V11 và V12 trên PostgreSQL 18.7 mới mỗi lượt, b�
 Trung vị của ba giá trị p99 giảm 38,1% với giao dịch và 35,2% với lệnh. Hai lượt đo riêng có bật thống kê hàm cho thấy tổng thời gian tra hũ giảm từ 29,615 xuống 3,213 giây cho 41.940 lần gọi. Số này cộng dồn trên các kết nối. Bản mới vượt qua phép so 864 tổ hợp gồm sai loại tiền, sai tài khoản, sai gợi ý và hũ riêng.
 
 **Chưa đạt L3.** Cả ba lượt V12 vẫn cao hơn 20 ms ở tải thấp hơn mức chuẩn. Cần giảm thời gian chờ ghi bền và đo lại trước khi sàng lọc trên cụm Q1. Không triển khai lên Dot trong đợt này.
+
+## K6 · Cách ly chờ ký quỹ và tiến trình chuyển tiền
+
+- `EscrowIsolationTest` giữ khóa hàng của bàn rồi giữ khóa tài khoản. Xác nhận qua PostgreSQL có bên đang chờ trong lúc bàn khác nhận ghế, đổi chủ ví, chặn chủ cũ, thử lại quyết toán và trả tiền. Bốn người còn lần lượt 100, 109, 90 và 100 đơn vị, phí 1. Không còn tiền ghế hay tiền trung chuyển.
+- `WalletTransfersTest` tạo 64 lệnh trừ bị giữ ở một phân vùng. Lệnh thứ 65 của phân vùng khác hoàn tất khi khóa vẫn còn. Thả khóa, 64 lệnh đầu hoàn thành, đối chiếu sổ thành công.
+- `ManyTablesTest` chạy 40 bàn qua dịch vụ phòng, định tuyến NATS và hai PostgreSQL tách riêng trên cùng máy. Tạo trước các ghế giữ, gọi hàm vào bàn, đổi chủ ví và khởi động lại bộ xử lý bàn giữa ván. Kết quả 80 người, 40 ván, 160 lượt chuyển, 40 đơn vị phí. Cả 80 ghế được trả, 40 người còn 109 và 40 người còn 90 đơn vị. Không lệch sổ hoặc tồn trung chuyển. Một lượt kiểm cục bộ mất 1.566 ms đến khi đủ ghế và 1.356 ms từ lúc đó tới khi trả xong. Thời gian bao gồm khởi động dịch vụ trong bài thử, không đại diện cho độ trễ một lệnh.
+- Chưa kiểm trên hai cụm tách máy, chưa phải nghiệm thu tải L2 hoặc L3. Bài này không phát sinh 80 kết nối trình duyệt.

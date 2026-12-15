@@ -81,7 +81,9 @@ public final class WalletMain {
         poolConfig.setDataSource(database);
         poolConfig.setPoolName("wallet");
         poolConfig.setMinimumIdle(0);
-        poolConfig.setMaximumPoolSize(lanes + Math.max(1, lanes / 4) + 6);
+        // Giữ chỗ cho quét, duyệt và điều khiển khi cả bàn lẫn chuyển tiền cùng chờ khoá.
+        poolConfig.setMaximumPoolSize(lanes + Math.max(1, lanes / 4) + 6
+                + EscrowRoutes.MAX_IN_FLIGHT + WalletTransfers.RECOVERY_WORKERS);
         poolConfig.setConnectionTimeout(3_000);
         var nats = Nats.connect(natsOptions(nodeId));
         try (var placement = database.getConnection();

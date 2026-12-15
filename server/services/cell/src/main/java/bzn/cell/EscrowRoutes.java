@@ -12,6 +12,8 @@ import io.nats.client.Message;
 import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /** Tách khỏi đường nhận lệnh của người chơi. Chủ ví kiểm lại đời phân vùng tại lúc ghi. */
 public final class EscrowRoutes implements AutoCloseable {
@@ -19,6 +21,10 @@ public final class EscrowRoutes implements AutoCloseable {
     private final Connection nats;
     private final Dispatcher dispatcher;
     private final TableEscrow escrow;
+    static final int MAX_IN_FLIGHT = 3;
+    private final TableJobs jobs = new TableJobs(32);
+    private final Semaphore connections = new Semaphore(MAX_IN_FLIGHT, true);
+    private static final EscrowReply PENDING = EscrowReply.newBuilder().setStage(Stage.STAGE_PENDING).build();
 
     public EscrowRoutes(Connection nats, String region, String node, PgWalletService wallet) {
         this.nats = nats;
@@ -33,13 +39,44 @@ public final class EscrowRoutes implements AutoCloseable {
 
     private void receive(Message message) {
         if (message.getReplyTo() == null) return;
+        var inbox = message.getReplyTo();
+        try {
+            if (message.getData().length <= 65536) {
+                var cmd = EscrowCommand.parseFrom(message.getData());
+                if (cmd.getTableId() > 0 && cmd.getOperationCase() != EscrowCommand.OperationCase.OPERATION_NOT_SET) {
+                    // Phòng vẫn giữ lệnh bền. Chỉ xác nhận đã xong sau khi ghi thành công.
+                    if (!jobs.start(cmd.getTableId(), () -> process(inbox, cmd))) {
+                        nats.publish(inbox, PENDING.toByteArray());
+                    }
+                    return;
+                }
+            }
+        } catch (InvalidProtocolBufferException failure) {
+            LOG.log(System.Logger.Level.WARNING, "Không đọc được lệnh ký quỹ", failure);
+        }
+        nats.publish(inbox, EscrowReply.getDefaultInstance().toByteArray());
+    }
+
+    private void process(String inbox, EscrowCommand cmd) {
         var reply = EscrowReply.getDefaultInstance();
         try {
-            if (message.getData().length <= 65536) reply = execute(EscrowCommand.parseFrom(message.getData()));
-        } catch (SQLException | InvalidProtocolBufferException | RuntimeException failure) {
+            // Chờ tối đa một nhịp quét của bàn khi nhiều ghế gửi cùng lúc.
+            if (connections.tryAcquire(250, TimeUnit.MILLISECONDS)) {
+                try {
+                    reply = execute(cmd);
+                } finally {
+                    connections.release();
+                }
+            } else {
+                reply = PENDING;
+            }
+        } catch (InterruptedException stop) {
+            Thread.currentThread().interrupt();
+            return;
+        } catch (SQLException | RuntimeException failure) {
             LOG.log(System.Logger.Level.WARNING, "Chưa xác nhận được ký quỹ", failure);
         }
-        nats.publish(message.getReplyTo(), reply.toByteArray());
+        nats.publish(inbox, reply.toByteArray());
     }
 
     private EscrowReply execute(EscrowCommand cmd) throws SQLException {
@@ -80,6 +117,10 @@ public final class EscrowRoutes implements AutoCloseable {
 
     @Override
     public void close() {
-        nats.closeDispatcher(dispatcher);
+        try {
+            nats.closeDispatcher(dispatcher);
+        } finally {
+            jobs.close();
+        }
     }
 }
