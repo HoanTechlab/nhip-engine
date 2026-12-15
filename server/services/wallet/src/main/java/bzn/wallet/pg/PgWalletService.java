@@ -15,6 +15,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -99,6 +100,9 @@ public final class PgWalletService implements WalletService {
     private final OutboxPublisher publisher;
     private final boolean retainEvents;
     private final WalletMetrics metrics = new WalletMetrics();
+    private final WalletReadQueue<Long, List<Balance>> balanceReads;
+    private final WalletReadQueue<History, List<Entry>> historyReads;
+    private record History(long user, int currency, UUID before, UUID reference) {}
     private final AtomicLongArray epochs = new AtomicLongArray(AccountIds.PARTITIONS);
     private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
     private Lane[] lanes = new Lane[0];
@@ -160,6 +164,9 @@ public final class PgWalletService implements WalletService {
         this.config = config;
         this.clock = clock;
         this.publisher = publisher;
+        balanceReads = new WalletReadQueue<>(threads, clock, 2, 256, 64, metrics.balanceBusy, this::readBalances);
+        historyReads = new WalletReadQueue<>(threads, clock, 1, 64, 1, metrics.historyBusy,
+                batch -> List.of(readHistory(batch.getFirst())));
     }
 
     /** Rào các phân vùng được giao và bắt đầu nhận lệnh. */
@@ -457,41 +464,54 @@ public final class PgWalletService implements WalletService {
     @Override
     public CompletableFuture<List<Entry>> history(long userId, int currency, UUID before, UUID reference) {
         if (userId <= 0 || currency < 1 || currency > 2) throw new IllegalArgumentException();
-        return CompletableFuture.supplyAsync(() -> {
-            String sql = historyQuery(reference != null);
-            try (var c = ds.getConnection(); var q = c.prepareStatement(sql)) {
-                q.setObject(1, AccountIds.player(userId, currency));
-                q.setObject(2, before == null ? new UUID(-1L, -1L) : before);
-                if (reference != null) for (int i = 3; i <= 6; i++) q.setObject(i, reference);
-                List<Entry> result = new ArrayList<>();
-                try (var r = q.executeQuery()) {
-                    while (r.next()) result.add(new Entry(r.getObject(1, UUID.class), r.getLong(2), r.getTimestamp(3).getTime()));
-                }
-                return List.copyOf(result);
-            } catch (SQLException e) {
-                throw new IllegalStateException(e);
+        return historyReads.submit(new History(userId, currency, before, reference));
+    }
+
+    private List<Entry> readHistory(History h) throws SQLException {
+        String sql = historyQuery(h.reference() != null);
+        try (var c = ds.getConnection(); var q = c.prepareStatement(sql)) {
+            q.setQueryTimeout(2);
+            q.setObject(1, AccountIds.player(h.user(), h.currency()));
+            q.setObject(2, h.before() == null ? new UUID(-1L, -1L) : h.before());
+            if (h.reference() != null) for (int i = 3; i <= 6; i++) q.setObject(i, h.reference());
+            List<Entry> result = new ArrayList<>();
+            try (var r = q.executeQuery()) {
+                while (r.next()) result.add(new Entry(r.getObject(1, UUID.class), r.getLong(2), r.getTimestamp(3).getTime()));
             }
-        }, threads);
+            return List.copyOf(result);
+        }
     }
 
     @Override
     public CompletableFuture<List<Balance>> balances(long userId) {
-        return CompletableFuture.supplyAsync(() -> {
-            try (Connection c = ds.getConnection();
-                 PreparedStatement ps = c.prepareStatement("SELECT currency, available, held, epoch, version "
-                         + "FROM account WHERE kind = 1 AND owner_ref = ? ORDER BY currency")) {
-                ps.setString(1, Long.toString(userId));
-                List<Balance> out = new ArrayList<>();
-                try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) {
-                        out.add(new Balance(rs.getInt(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5)));
+        return balanceReads.submit(userId);
+    }
+
+    private List<List<Balance>> readBalances(List<Long> users) throws SQLException {
+        // owner_ref là text. Tra đúng chuỗi mã đã xác thực, không ép kiểu cột hay ghép theo thứ tự bản ghi.
+        var keys = users.stream().map(String::valueOf).toList();
+        var byUser = new HashMap<String, List<Balance>>();
+        try (var c = ds.getConnection(); var q = c.prepareStatement("""
+                SELECT owner_ref, currency, available, held, epoch, version
+                FROM account WHERE kind = 1 AND owner_ref = ANY(?) ORDER BY owner_ref, currency
+                """)) {
+            q.setQueryTimeout(2);
+            var owners = c.createArrayOf("text", keys.stream().distinct().toArray(String[]::new));
+            try {
+                q.setArray(1, owners);
+                metrics.balanceQueries.increment();
+                metrics.balanceRequests.add(users.size());
+                try (var r = q.executeQuery()) {
+                    while (r.next()) {
+                        byUser.computeIfAbsent(r.getString(1), ignored -> new ArrayList<>()).add(
+                                new Balance(r.getInt(2), r.getLong(3), r.getLong(4), r.getLong(5), r.getLong(6)));
                     }
                 }
-                return out;
-            } catch (SQLException e) {
-                throw new IllegalStateException(e);
+            } finally {
+                owners.free();
             }
-        }, threads);
+        }
+        return keys.stream().map(key -> List.copyOf(byUser.getOrDefault(key, List.of()))).toList();
     }
 
     /**
@@ -737,6 +757,8 @@ public final class PgWalletService implements WalletService {
     @Override
     public void close() {
         running = false;
+        balanceReads.close();
+        historyReads.close();
         for (Lane l : lanes) {
             l.stop();
         }
@@ -762,6 +784,8 @@ public final class PgWalletService implements WalletService {
     /** Giả lập node chết: ngắt mọi kết nối của các làn ngay, không commit lô đang chạy. */
     public void crash() {
         running = false;
+        balanceReads.close();
+        historyReads.close();
         for (Lane l : lanes) {
             l.abort();
         }
