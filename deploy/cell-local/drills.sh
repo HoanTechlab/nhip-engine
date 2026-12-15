@@ -444,6 +444,7 @@ t_s5_5() (
     for c in ${BZN_T55_CLIENTS:-32 64 128}; do
       if [ "$rate" -gt 0 ]; then
         load=(--rate "$rate" --max-inflight "$c")
+        if [ "$target" != short ]; then load+=(--mix balanced); fi
       else
         load=(--clients "$c")
       fi

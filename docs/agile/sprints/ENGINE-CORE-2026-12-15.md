@@ -2,6 +2,12 @@
 
 [Kế hoạch và điều kiện nghiệm thu](../architecture/ENGINE-CORE-2026-12-15.md). Các mốc bên dưới ghi kết quả cục bộ. Chưa cấp chứng nhận tải hoặc vận hành thật.
 
+## Trạng thái sau đợt bổ sung
+
+Đã kiểm sảnh, tìm và giữ ghế, chơi lại sau mất kết nối, trò chuyện có kiểm duyệt theo kênh, thu hồi quyền chơi, dừng và mở lại phòng, ký quỹ, quyết toán và tra lịch sử cá nhân. Bài 40 bàn đổi chủ ví giữa ván trả đủ tiền cho 80 ghế trên một máy. Cách vận hành trong [hướng dẫn sảnh](../../LOBBY.md).
+
+**Chưa đạt mục tiêu tải.** Khi phát lịch 10.200 giao dịch mỗi giây trong 30 giây, một máy hoàn tất 7.470,13 giao dịch mỗi giây trong thời hạn. Bộ phát không gửi được 81.528 lượt. Ngay ở mức 2.000 không bỏ lượt, p99 giao dịch là 49,919 ms, cao hơn ngưỡng 20 ms. [Chi tiết tải và giới hạn phép đo](#tải-ví-qua-dịch-vụ-cơ-cấu-cố-định) nằm cuối biên bản.
+
 ## Điểm xuất phát
 
 Ở `1715681`, mô phỏng xác nhận giữ tiền ngay sau từng yêu cầu cho thấy vé 10.001 bị giới hạn dù không còn lệnh chờ. Bộ đo `CellDrill` chỉ lập lịch tối đa 1.200.000 lượt. Với 612.000 lượt giả lập và 6.000 lượt bỏ, bộ chấm cũ vẫn cho qua ở 10.100 giao dịch mỗi giây. Đây là ba trường hợp cần kiểm lại sau sửa.
@@ -65,7 +71,7 @@ Mỗi lượt hoàn tất đủ 60.000 giao dịch, 78.060 lệnh ví. Không b�
 
 Lượt chẩn đoán 16 làn lấy mẫu khoảng một phần mười lệnh. Trong 7.841 mẫu, p99 ở hàng chờ là 40,894 ms, xử lý trong giao dịch 50,331 ms, chờ ghi bền 11,010 ms và kiểm khóa 2,818 ms. Các phân vị rời không cộng được thành phân vị toàn tuyến. Lượt này có chi phí đo riêng. Cần đo lại nhiều lượt, tách giai đoạn khởi động, số lần trao đổi với cơ sở dữ liệu trong mỗi lô, độ trễ ghi bền và thời gian chờ trên mỗi làn.
 
-## Đánh giá và bàn giao
+## Đánh giá ở mốc r2
 
 Chấp nhận bản thử chức năng r2, giữ trạng thái chưa nghiệm thu K6 trên hai cụm và K7. Chưa xác nhận 200.000 phiên mỗi cụm, 50.000 người cùng chơi một phòng, 10.000 giao dịch mỗi giây trong hai giờ có bản sao ghi bền hay thời gian phục hồi khi mất vùng. Chưa mở cổng công cộng, đổi quyền ghi, cấp máy mới hoặc dùng tiền thật.
 
@@ -107,3 +113,36 @@ Thao tác vận hành và quyền kiểm duyệt được mô tả trong [hướ
 ## K5 · Dùng chỉ mục người chơi khi phân trang sổ ví
 
 Trong kho thử với 20.000 người có số dư đầu và thêm một tài khoản loại tiền thứ hai, kế hoạch truy vấn chung trước khi sửa lọc bỏ 40.001 bút toán để trả một giao dịch. Truy vấn mới dùng chỉ mục theo tài khoản và lọc bỏ 0 dòng. Sau 62 lượt chơi, đọc ba trang được đủ 63 giao dịch gồm khoản đầu, không trùng. Mã của người chơi khác, loại tiền khác hoặc đúng cận trên đều không trả giao dịch đó. Đối chiếu số dư và sổ đạt.
+
+## K1, K7 · Đối chiếu cơ cấu tải ví trong từng cửa sổ
+
+Báo cáo mô phỏng chỉ có một lệnh mỗi giao dịch từng lọt qua bộ chấm, nay bị loại. Đã kiểm sáu cửa sổ cho 30 phút và 24 cửa sổ cho hai giờ trên dữ liệu mô phỏng, gồm trường hợp sai cơ cấu, thiếu số đếm và ghi nhận quá số giao dịch tới hạn. Chưa chạy hai lượt nghiệm thu trên hạ tầng Q1.
+
+### Tải ví qua dịch vụ, cơ cấu cố định
+
+Chạy [bộ đo một máy](../../../tools/bench/wallet-local/README.md) tuần tự trên PostgreSQL 18.7 riêng từng lượt. Mỗi lịch kéo dài 30 giây, 5.000 người, 8 làn. Ghi bền được bật. Không có bản sao đồng bộ. Cột giới hạn là số giao dịch đồng thời tối đa ở bộ phát. Hai cột p99 tính bằng ms trên mẫu đã xử lý, bao gồm phần xử lý sau mốc kết thúc.
+
+| Lịch mỗi giây | Giới hạn | Đến lịch | Chưa gửi vì đầy | Xong trong 30 giây | Xong sau mốc | Giao dịch xong mỗi giây | Lệnh ví thành công | p99 giao dịch | p99 lệnh |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.000 | 384 | 60.000 | 0 | 59.977 | 23 | 1.999,23 | 78.000 | 49,919 | 38,399 |
+| 4.000 | 384 | 120.000 | 310 | 119.645 | 45 | 3.988,17 | 155.598 | 84,479 | 67,583 |
+| 10.200 | 384 | 306.000 | 81.528 | 224.104 | 368 | 7.470,13 | 291.834 | 140,287 | 97,279 |
+| 4.000 | 768 | 120.000 | 113 | 119.842 | 45 | 3.994,73 | 155.854 | 127,999 | 103,935 |
+
+Cả bốn lượt không lỡ lịch vì hết giờ phát, không gặp phản hồi quá tải từ ví, từ chối sau khi gửi, thử lại, lỗi, mất xác nhận, lệch số dư hoặc vi phạm sổ. Ở mức 2.000, nhóm tức thời gồm 33.600 VIN và 8.400 XU, nhóm giữ rồi chốt gồm 14.400 VIN và 3.600 XU. Các số này đếm giao dịch theo loại tiền. Tổng đúng 60.000 giao dịch và 78.000 lệnh. Tải mới khác lịch ngẫu nhiên của ba cặp so sánh V11 và V12.
+
+**Chưa đạt L3.** Lượt 10.200 thiếu 26,64% số giao dịch ngay từ bộ phát. Nếu chỉ đếm lệnh đã tới ví sẽ bỏ sót vấn đề này. Ở mức 4.000, tăng giới hạn chờ lên 768 vẫn bỏ lượt, p99 quan sát được tăng. Mỗi điểm chỉ có một lượt, không thay cấu hình mặc định từ số liệu này. Cần đo chi phí từng lô ghi và thời gian chờ ghi bền trên máy riêng trước khi nghiệm thu. Lượt 10.200 tạo khoảng 260 MB dữ liệu và bộ đếm nhật ký ghi trước của kho tạm đạt khoảng 490 MB tính cả khởi tạo. Không dùng con số 30 giây để cấp dung lượng cho hai giờ.
+
+## Kiểm tra bản tích hợp cuối đợt
+
+| Phạm vi | Kết quả |
+| --- | --- |
+| Máy chủ | `./gradlew build` và dựng bộ đo ví đạt. Tổng cộng 245 bài Java đạt, có dùng bộ nhớ đệm của Gradle |
+| Ứng dụng | `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm proto:lint`, `pnpm proto:breaking` đạt. 133 bài TypeScript đạt |
+| Nghiệm thu số liệu | 4 bài Python đạt. Kiểm cú pháp hai tập lệnh đo tải và chạy lại 4 lượt ngắn trên dữ liệu thử |
+| Kết nối | 12 bài tích hợp đạt, gồm kiểm tra 56 phiên qua hai cổng, tin sảnh và phòng, cập nhật số dư tới hai ứng dụng. 13 bài chưa chạy do cần môi trường nhiều cụm, kích hoạt tải riêng hoặc diễn tập sự cố |
+| Trình duyệt | 15 bài đạt trên Chromium, Firefox và WebKit. Mỗi trình duyệt qua cả 5 bài |
+
+Trong lượt kiểm cuối, 40 bàn đủ 80 ghế sau 1.587 ms. Đổi chủ ví, chốt ván và trả ghế mất thêm 1.369 ms. Bản này chỉ dùng dữ liệu thử. Không triển khai lên Dot hay thay đổi cụm dịch vụ đang dùng.
+
+Ưu tiên tiếp theo là đo tách chi phí lô và ghi bền, cải thiện p99 rồi sàng lọc L3 trên hạ tầng được phép. Giữ K6 ở mức đã kiểm một máy và K7 chưa đạt. Chưa nghiệm thu 200.000 phiên mỗi cụm, 50.000 người cùng một phòng, lịch ví chuẩn 30 phút và hai giờ, tải trộn đủ sáu kiểu, hoặc phục hồi sự cố trên các máy độc lập.

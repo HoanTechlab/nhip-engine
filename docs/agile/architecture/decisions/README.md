@@ -55,3 +55,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0048 | Cách ly chờ ký quỹ và tiến trình chuyển tiền | K6 | [0048-escrow-recovery.md](0048-escrow-recovery.md) |
 | 0049 | Dừng, trả quyền và mở lại phòng an toàn | K4 | [0049-room-drain-proof.md](0049-room-drain-proof.md) |
 | 0050 | Dùng chỉ mục người chơi khi phân trang sổ ví | K5 | [0050-player-history-index.md](0050-player-history-index.md) |
+| 0051 | Đối chiếu cơ cấu tải ví trong từng cửa sổ | K1, K7 | [0051-wallet-mix-evidence.md](0051-wallet-mix-evidence.md) |
