@@ -253,7 +253,83 @@ async function start() {
   const active = new Map<bigint, () => void>();
   const quickIds = new Map<string, string>();
   const finding = new Set<string>();
+  const history = el("history") as HTMLDetailsElement;
+  const filter = history.querySelector("form") as HTMLFormElement;
+  const selector = filter.querySelector("select") as HTMLSelectElement;
+  const reference = filter.querySelector("input") as HTMLInputElement;
+  const find = filter.querySelector("button") as HTMLButtonElement;
+  const more = history.lastElementChild as HTMLButtonElement;
+  const lines = history.querySelector("ol") as HTMLOListElement;
+  let cursor = "";
+  let request = 0;
+  function resetHistory() {
+    ++request;
+    lines.replaceChildren();
+    cursor = "";
+    more.hidden = true;
+    find.disabled = false;
+  }
+  async function ledger(next = false) {
+    if (!next) resetHistory();
+    const page = ++request;
+    find.disabled = true;
+    more.hidden = true;
+    const currency = selector.value === "XU" ? Currency.XU : Currency.VIN;
+    try {
+      const result = await shell.lobby.walletHistory(currency, reference.value.trim(), cursor);
+      if (page !== request || !shell.session.online.get()) return;
+      for (const item of result.entries) {
+        const when = new Date(Number(item.bookedAtMs)).toLocaleString(locale.get() === "vi" ? "vi-VN" : "en-GB");
+        const amount = BigInt(item.amount);
+        const line = node("li");
+        line.append(
+          node("strong", `${(amount > BigInt(0) ? "+" : "") + units(amount, locale.get())} ${Currency[currency]}`),
+          node("span", when),
+          node("code", item.transactionId),
+        );
+        lines.append(line);
+      }
+      if (!lines.childElementCount) lines.append(node("li", tr("Chưa có bút toán phù hợp.", "No matching entries.")));
+      cursor = result.nextBeforeTxId;
+      more.hidden = !cursor;
+    } catch (e) {
+      if (request === page) {
+        lines.append(
+          node(
+            "li",
+            tr("Chưa tra được. Kiểm tra mã giao dịch và kết nối.", "Check the transaction ID and connection."),
+          ),
+        );
+        problem(e);
+      }
+    } finally {
+      if (request === page) find.disabled = false;
+    }
+  }
+  filter.onsubmit = (e) => {
+    e.preventDefault();
+    void ledger();
+  };
+  reference.oninput = resetHistory;
+  selector.onchange = () => void ledger();
+  more.onclick = () => void ledger(true);
+  history.ontoggle = () => {
+    if (history.open) void ledger();
+    else resetHistory();
+  };
   const cleanup = [
+    effect(() => {
+      const header = history.querySelector("summary") as HTMLElement;
+      header.textContent = tr("Lịch sử giao dịch đã ghi sổ", "Posted transactions");
+      reference.placeholder = tr("Mã giao dịch hoặc mã lệnh", "Transaction or action ID");
+      reference.setAttribute("aria-label", reference.placeholder);
+      find.textContent = tr("Tra cứu", "Search");
+      more.textContent = tr("Xem thêm", "More");
+      if (!shell.session.online.get()) {
+        resetHistory();
+        history.open = false;
+      }
+    }),
     chatPanel(shell, BigInt(0), el("lobby-chat"), tr, problem),
     effect(() => {
       const rooms = shell.directory.get()?.rooms;

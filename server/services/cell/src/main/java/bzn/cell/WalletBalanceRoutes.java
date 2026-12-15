@@ -4,6 +4,9 @@ import bzn.gateway.bus.Subjects;
 import bzn.protocol.client.v1alpha1.BalanceEvent;
 import bzn.protocol.client.v1alpha1.BalancesGetResponse;
 import bzn.protocol.client.v1alpha1.Envelope;
+import bzn.protocol.client.v1alpha1.LedgerLine;
+import bzn.protocol.client.v1alpha1.WalletHistory;
+import bzn.protocol.client.v1alpha1.WalletHistoryRequest;
 import bzn.protocol.client.v1alpha1.WalletOp;
 import bzn.protocol.common.v1alpha1.Balance;
 import bzn.protocol.common.v1alpha1.Error;
@@ -55,6 +58,29 @@ public final class WalletBalanceRoutes implements AutoCloseable {
         }
         try {
             Envelope envelope = Envelope.parseFrom(request.getData());
+            if (envelope.getOp() == WalletOp.WALLET_OP_HISTORY_VALUE && envelope.getFlags() == 0 && envelope.getRoom() == 0) {
+                var filter = WalletHistoryRequest.parseFrom(envelope.getBody());
+                int currency = filter.getCurrencyValue();
+                if (currency != 1 && currency != 2) throw new IllegalArgumentException();
+                wallet.history(RequestUser.parse(request), currency, key(filter.getBeforeTxId()), key(filter.getReferenceId()))
+                        .whenComplete((rows, failure) -> {
+                            if (failure != null) {
+                                error(inbox, ErrorCode.ERROR_CODE_UNAVAILABLE);
+                                return;
+                            }
+                            var history = WalletHistory.newBuilder();
+                            for (var row : rows) {
+                                if (history.getEntriesCount() == 30) {
+                                    history.setNextBeforeTxId(history.getEntries(29).getTransactionId());
+                                    break;
+                                }
+                                history.addEntries(LedgerLine.newBuilder().setTransactionId(row.transaction().toString())
+                                        .setAmount(row.amount()).setBookedAtMs(row.bookedAtMs()));
+                            }
+                            nats.publish(inbox, Envelope.newBuilder().setBody(history.build().toByteString()).build().toByteArray());
+                        });
+                return;
+            }
             if (envelope.getOp() != WalletOp.WALLET_OP_BALANCES_GET_VALUE || envelope.getFlags() != 0) {
                 error(inbox, ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
                 return;
@@ -72,6 +98,13 @@ public final class WalletBalanceRoutes implements AutoCloseable {
         } catch (InvalidProtocolBufferException | IllegalArgumentException e) {
             error(inbox, ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
         }
+    }
+
+    private static java.util.UUID key(String text) {
+        if (text.isEmpty()) return null;
+        var id = java.util.UUID.fromString(text);
+        if (!id.toString().equalsIgnoreCase(text)) throw new IllegalArgumentException();
+        return id;
     }
 
     private static Balance toWire(bzn.wallet.api.Balance balance) {

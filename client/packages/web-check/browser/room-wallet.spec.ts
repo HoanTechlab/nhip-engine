@@ -61,6 +61,14 @@ test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chơi ba ph�
     await expect(page.locator("#open article")).toHaveCount(2);
     await page.getByRole("button", { name: "Chơi 10 VIN" }).click();
     await expect(page.locator("#open article").last().locator(".action p")).toHaveText("+2 VIN");
+    await page.locator("#history summary").click();
+    await expect(page.locator("#history code").first()).toHaveText(/^[0-9a-f-]{36}$/);
+    const posted = await page.locator("#history code").first().textContent();
+    if (!posted) throw new Error("Thiếu mã giao dịch");
+    await page.locator("#history input").fill(posted);
+    await page.locator("#history form button").click();
+    await expect(page.locator("#history code")).toHaveCount(1);
+    await page.locator("#history summary").click();
     for (const tab of [page, other]) {
       await expect(tab.locator("#VIN strong")).toHaveText("982");
       await expect(tab.locator("#XU strong")).toHaveText("80");

@@ -219,6 +219,10 @@ p,
   font-size: 0.84rem;
   overflow-wrap: anywhere;
 }
+details :is(input, button) {
+  margin: 8px 6px 0 0;
+  max-width: 100%;
+}
 .room button {
   margin-left: auto;
   flex: none;
@@ -282,6 +286,11 @@ input {
   .room {
     gap: 10px;
   }
+  details input,
+  details button {
+    margin: 8px 6px 0 0;
+    max-width: 100%;
+  }
   .room button {
     padding: 10px;
   }
@@ -304,10 +313,51 @@ input {
 .duel strong {
   color: var(--mint);
 }
-#lobby-chat {margin-top:20px}
-.messages button {padding:3px 8px;margin-inline-start:8px;font-size:.8rem}
-details {margin-top:12px}
-details input, details button {margin:8px 6px 0 0;max-width:100%}
-summary {cursor:pointer;color:var(--quiet)}
-.chat input {width:0}
-#quick { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 }
+#lobby-chat {
+  margin-top: 20px;
+}
+.messages button {
+  padding: 3px 8px;
+  margin-inline-start: 8px;
+  font-size: 0.8rem;
+}
+details {
+  margin-top: 12px;
+}
+summary {
+  cursor: pointer;
+  color: var(--quiet);
+}
+.chat input {
+  width: 0;
+}
+#quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+#history {
+  padding: 12px 0;
+}
+#history select {
+  background: var(--panel);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+}
+#history li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-block: 12px;
+  font-size: 0.9rem;
+}
+#history ol {
+  padding: 0;
+}
+#history code {
+  overflow-wrap: anywhere;
+  color: var(--quiet);
+}

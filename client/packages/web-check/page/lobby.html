@@ -20,6 +20,16 @@
       <div class="heading"><div><small id="greeting"></small><h1 id="title">Sảnh trò chơi</h1></div>
         <button type="button" id="reload" class="quiet">Làm mới</button></div>
       <section id="wallets" class="wallets"></section>
+      <details id="history">
+        <summary></summary>
+        <form class="chat">
+          <select aria-label="Loại tiền"><option>VIN</option><option>XU</option></select>
+          <input maxlength="36" />
+          <button type="submit"></button>
+        </form>
+        <ol aria-live="polite"></ol>
+        <button type="button" hidden></button>
+      </details>
       <div id="jackpots"></div>
       <div class="heading"><h2 id="rooms-title">Danh sách phòng</h2><span id="online"></span></div>
       <section id="quick"></section>
