@@ -32,6 +32,13 @@ public interface JournalStore {
 
     Optional<RoomHead> head(long roomId);
 
+    record Access(Optional<RoomHead> owner, boolean permitted, boolean accepting) {}
+
+    /** Kho mô phỏng không có bảng quyền. Kho thật kiểm cùng lần tra chủ. */
+    default Access access(long roomId, long user, long issuedMs) {
+        return new Access(head(roomId), true, true);
+    }
+
     /**
      * Ghi một sự kiện. Rỗng nghĩa là đã mất quyền ghi hoặc lệch seq.
      * @throws JournalAdmissionException cổng dự phòng từ chối ý định giữ tiền mới

@@ -25,3 +25,7 @@ Nền `35342cb`. Đạt kiểm thử cụm, lưu nhật ký và môi trường c
 ## K3 · Tìm và giữ ghế đúng điều kiện
 
 Nền `d747218`. Đạt LobbyRoutesTest, RoomCatalogTest, kiểm kiểu, lobby.it.ts với hai cổng và ca hai người của room-wallet.spec.ts trên Chromium. Hai người cùng tranh chỗ cuối được xếp sang hai phòng. Kiểm hết ghế, thay điều kiện, hết hạn, lấy lại chỗ sau mở danh mục trên thiết bị khác, thử đọc ghế trước khi vào và số dư chưa giảm trước khi xác nhận.
+
+## K4 · Kiểm quyền chơi và ngừng nhận tại phòng
+
+Nền `08e7c22`. Đạt LobbyRoutesTest và GatewayIntegrationTest. Có kiểm chặn, mở, thu hồi, mã cũ, người khác, ghế và chat, không đóng khi còn chủ, đóng và mở khi đã dừng, số thao tác lưu vết. Chưa kiểm tải khi thu hồi hàng loạt. Các hàm vận hành dành cho công cụ nội bộ, không có giao diện quản trị công khai.

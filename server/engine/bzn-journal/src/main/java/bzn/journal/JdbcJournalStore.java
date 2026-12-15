@@ -66,6 +66,25 @@ public final class JdbcJournalStore implements JournalStore {
     }
 
     @Override
+    public Access access(long roomId, long user, long issuedMs) {
+        try (var c = ds.getConnection(); var q = c.prepareStatement("""
+                SELECT h.owner_node,h.owner_epoch,h.last_seq,bzn_player_allowed(?,?),coalesce(m.accepting,true)
+                FROM room_head h LEFT JOIN room_module m USING(room_id) WHERE h.room_id=?
+                """)) {
+            q.setLong(1, user);
+            q.setLong(2, issuedMs);
+            q.setLong(3, roomId);
+            try (var r = q.executeQuery()) {
+                if (!r.next()) return new Access(Optional.empty(), false, false);
+                var owner = new RoomHead(roomId, r.getString(1), r.getLong(2), r.getLong(3));
+                return new Access(Optional.of(owner), r.getBoolean(4), r.getBoolean(5));
+            }
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    @Override
     public int appendLimit() { return 64; }
 
     @Override

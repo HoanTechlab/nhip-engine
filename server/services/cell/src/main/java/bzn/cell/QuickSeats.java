@@ -20,7 +20,7 @@ import javax.sql.DataSource;
 final class QuickSeats {
     private QuickSeats() {}
 
-    static Envelope reserve(DataSource db, Envelope frame, long user) throws SQLException, InvalidProtocolBufferException {
+    static Envelope reserve(DataSource db, Envelope frame, long user, long issued) throws SQLException, InvalidProtocolBufferException {
         var req = QuickSeatRequest.parseFrom(frame.getBody());
         var group = req.getGroup();
         var id = UUID.fromString(req.getReservationId());
@@ -33,6 +33,10 @@ final class QuickSeats {
         try (var c = db.getConnection()) {
             c.setAutoCommit(false);
             try {
+                if (!RequestUser.allowed(c, user, issued)) {
+                    c.rollback();
+                    return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                }
                 var reply = choose(c, user, id, group);
                 if (reply.hasError()) c.rollback();
                 else c.commit();

@@ -166,8 +166,8 @@ class LobbyRoutesTest {
                 var fast2 = fast.toBuilder().setBody(quick.clone().setReservationId(
                         bzn.core.id.Uuid7Generator.system().next().toString()).build().toByteString()).build();
                 try (var threads = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
-                    var a = threads.submit(() -> QuickSeats.reserve(ds, fast, 15));
-                    var b = threads.submit(() -> QuickSeats.reserve(ds, fast2, 16));
+                    var a = threads.submit(() -> QuickSeats.reserve(ds, fast, 15, 0));
+                    var b = threads.submit(() -> QuickSeats.reserve(ds, fast2, 16, 0));
                     var one = a.get(5, TimeUnit.SECONDS);
                     var two = b.get(5, TimeUnit.SECONDS);
                     assertThat(java.util.List.of(QuickSeatResponse.parseFrom(one.getBody()).getRoomId(),
@@ -181,6 +181,33 @@ class LobbyRoutesTest {
                             .setReservationId(bzn.core.id.Uuid7Generator.system().next().toString()).build().toByteString()).build();
                     assertThat(request(nats, admin, full).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_UNAVAILABLE);
                 }
+                var store = new bzn.journal.JdbcJournalStore(ds);
+                assertThat(store.access(5, 15, 0).permitted()).isTrue();
+                sql.execute("SELECT bzn_control_player(15,'SUSPEND','Thử chặn')");
+                assertThat(store.access(5, 15, 0).permitted()).isFalse();
+                assertThat(request(nats, headers, global).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                assertThat(request(nats, headers, fast).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                assertThat(request(nats, headers, seats(SeatAction.SEAT_ACTION_LIST, "", 0)).getError().getCode())
+                        .isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                sql.execute("SELECT bzn_control_player(15,'RESTORE','Mở lại')");
+                assertThat(store.access(5, 15, 0).permitted()).isFalse();
+                assertThat(store.access(5, 15, System.currentTimeMillis()+2000).permitted()).isTrue();
+                assertThat(store.access(5, 16, 0).permitted()).isTrue();
+                sql.execute("SELECT bzn_control_player(16,'REVOKE','Thu hồi')");
+                assertThat(store.access(5, 16, 0).permitted()).isFalse();
+                sql.execute("SELECT bzn_control_room(5,'DRAIN','Đang nghỉ','Thử ngừng')");
+                assertThat(store.access(5, 17, 0).accepting()).isFalse();
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> sql.execute(
+                        "SELECT bzn_control_room(5,'CLOSE','','Còn chủ')")).isInstanceOf(java.sql.SQLException.class);
+                sql.execute("UPDATE room_head SET owner_node=NULL WHERE room_id=5");
+                sql.execute("SELECT bzn_control_room(5,'CLOSE','','Đã dừng')");
+                sql.execute("SELECT bzn_control_room(5,'OPEN','','Khôi phục')");
+                sql.execute("UPDATE room_head SET owner_node='live' WHERE room_id=5");
+                try (var ops = sql.executeQuery("SELECT count(*) FROM engine_control_audit")) {
+                    assertThat(ops.next()).isTrue();
+                    assertThat(ops.getInt(1)).isEqualTo(6);
+                }
+
                 sql.execute("INSERT INTO dr_admission(reduced_bets_per_second) VALUES(1)");
                 var blocked = list(nats, 0);
                 assertThat(blocked.getRooms(0).getAvailability()).isEqualTo(RoomAvailability.ROOM_AVAILABILITY_MAINTENANCE);
