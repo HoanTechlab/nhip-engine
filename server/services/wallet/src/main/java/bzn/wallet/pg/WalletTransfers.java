@@ -6,10 +6,17 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLTransientException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 
 /** Dùng nội bộ sau khi xác minh nghiệp vụ. Chỉ COMPLETED xác nhận bên nhận đã có tiền. */
@@ -22,6 +29,9 @@ public final class WalletTransfers {
         }
     }
 
+    public static final int RECOVERY_WORKERS = 3;
+    private static final int RECOVERY_LIMIT = 64;
+    private static final int PER_PARTITION = 16;
     private static final System.Logger LOG = System.getLogger(WalletTransfers.class.getName());
     private final PgWalletService wallet;
 
@@ -92,6 +102,10 @@ public final class WalletTransfers {
 
     /** Thực hiện tối đa một chặng. Nếu mất phản hồi, tiếp tục theo cùng mã từ trạng thái đã ghi. */
     public Stage advance(UUID id) throws SQLException {
+        return advance(id, null);
+    }
+
+    private Stage advance(UUID id, Integer expectedPart) throws SQLException {
         try (var c = wallet.dataSource().getConnection()) {
             c.setAutoCommit(false);
             try (var bounds = c.createStatement()) {
@@ -107,7 +121,8 @@ public final class WalletTransfers {
                     part = r.getObject(2, Integer.class);
                 }
             }
-            if (part != null) {
+            // Có thể lệnh đã đổi chặng sau lúc quét. Để đúng phân vùng nhận chặng sau.
+            if (part != null && (expectedPart == null || expectedPart.equals(part))) {
                 long epoch = fence(c, part);
                 try (var update = c.prepareStatement("SELECT bzn_wallet_transfer_step(?,?,?,?)")) {
                     update.setObject(1, id);
@@ -131,6 +146,9 @@ public final class WalletTransfers {
         if (parts.length == 0) return false;
         try (var c = wallet.dataSource().getConnection()) {
             c.setAutoCommit(false);
+            try (var bounds = c.createStatement()) {
+                bounds.execute("SET LOCAL lock_timeout='2s'");
+            }
             UUID id;
             int part;
             try (var q = c.prepareStatement("""
@@ -169,57 +187,118 @@ public final class WalletTransfers {
         }
     }
 
-    private List<UUID> pending(UUID after) throws SQLException {
-        int[] parts = wallet.ownedPartitions();
+    private record Pending(UUID id, int part) {}
+
+    private List<Pending> pending(UUID after, Set<Integer> busy, int limit) throws SQLException {
+        int[] parts = Arrays.stream(wallet.ownedPartitions()).filter(part -> !busy.contains(part)).toArray();
         if (parts.length == 0) return List.of();
         try (var c = wallet.dataSource().getConnection();
              var load = c.prepareStatement("""
-                     SELECT request_id FROM wallet_transfer WHERE next_part = ANY(?) AND request_id>?
-                     ORDER BY request_id LIMIT 64
+                     SELECT request_id,next_part FROM wallet_transfer WHERE next_part = ANY(?) AND request_id>?
+                     ORDER BY request_id LIMIT ?
                      """)) {
-            var ids = new ArrayList<UUID>();
+            var ids = new ArrayList<Pending>();
             load.setArray(1, c.createArrayOf("int4", PgWalletService.box(parts)));
             load.setObject(2, after);
+            load.setInt(3, limit);
             try (var rs = load.executeQuery()) {
-                while (rs.next()) ids.add(rs.getObject(1, UUID.class));
+                while (rs.next()) ids.add(new Pending(rs.getObject(1, UUID.class), rs.getInt(2)));
             }
             return ids;
         }
     }
 
     public AutoCloseable startRecovery() {
-        var worker = Executors.newSingleThreadScheduledExecutor(
-                Thread.ofPlatform().daemon().name("wallet-transfer").factory());
-        // Đi hết một vòng trước khi thử lại các lệnh lỗi, tránh bỏ đói phân vùng khác.
-        UUID first = new UUID(0, 0);
-        var cursor = new java.util.concurrent.atomic.AtomicReference<>(first);
-        worker.scheduleWithFixedDelay(() -> {
-            if (!wallet.running()) return;
+        var recovery = new Recovery();
+        recovery.timer.scheduleWithFixedDelay(recovery::scan, 0, 200, TimeUnit.MILLISECONDS);
+        recovery.timer.scheduleWithFixedDelay(recovery::refund, 0, 1, TimeUnit.SECONDS);
+        return recovery;
+    }
+
+    /** Mỗi phân vùng có tối đa một nhóm. Giới hạn bao gồm cả lệnh đang chạy và đang đợi. */
+    private final class Recovery implements AutoCloseable {
+        private static final UUID FIRST = new UUID(0, 0);
+        private final Set<Integer> busy = ConcurrentHashMap.newKeySet();
+        private final AtomicInteger slots = new AtomicInteger(RECOVERY_LIMIT);
+        private final ScheduledExecutorService timer = Executors.newScheduledThreadPool(2,
+                Thread.ofPlatform().daemon().name("wallet-transfer-scan-", 0).factory());
+        private final ExecutorService workers = Executors.newFixedThreadPool(RECOVERY_WORKERS,
+                Thread.ofVirtual().name("wallet-transfer-", 0).factory());
+        private UUID cursor = FIRST;
+
+        private void scan() {
+            int limit = slots.get();
+            if (!wallet.running() || limit == 0) return;
             try {
-                var batch = pending(cursor.get());
-                cursor.set(batch.size() < 64 ? first : batch.getLast());
-                for (UUID id : batch) {
-                    if (worker.isShutdown()) break;
+                var batch = pending(cursor, busy, limit);
+                // Một phân vùng đang chờ không thể chiếm hết chỗ. Tiếp tục từ mã đã nhận cuối cùng.
+                var groups = new LinkedHashMap<Integer, List<UUID>>();
+                int taken = 0;
+                for (Pending item : batch) {
+                    var ids = groups.computeIfAbsent(item.part(), ignored -> new ArrayList<>());
+                    if (ids.size() == PER_PARTITION) break;
+                    ids.add(item.id());
+                    cursor = item.id();
+                    taken++;
+                }
+                if (taken == batch.size() && taken < limit) cursor = FIRST;
+                for (var group : groups.entrySet()) {
+                    int part = group.getKey();
+                    var ids = group.getValue();
+                    if (!busy.add(part)) continue;
+                    // Chỉ lịch quét này lấy chỗ. Các luồng xử lý chỉ trả chỗ.
+                    slots.addAndGet(-ids.size());
                     try {
-                        advance(id);
-                    } catch (SQLTransientException moved) {
-                        // Đổi chủ giữa đọc danh sách và khoá. Chủ hiện tại tiếp tục bằng cùng mã.
-                    } catch (SQLException failure) {
-                        LOG.log(System.Logger.Level.WARNING, "Lỗi chặng chuyển " + id, failure);
+                        workers.execute(() -> recover(part, ids));
+                    } catch (RuntimeException failure) {
+                        busy.remove(part);
+                        slots.addAndGet(ids.size());
+                        throw failure;
                     }
                 }
             } catch (SQLException | RuntimeException failure) {
-                if (!worker.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Không quét được chuyển khoản", failure);
+                if (!timer.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Không quét được chuyển khoản", failure);
             }
-        }, 0, 200, TimeUnit.MILLISECONDS);
-        worker.scheduleWithFixedDelay(() -> {
+        }
+
+        private void recover(int part, List<UUID> ids) {
+            try {
+                for (UUID id : ids) {
+                    if (workers.isShutdown() || !wallet.running()) break;
+                    try {
+                        advance(id, part);
+                    } catch (SQLTransientException moved) {
+                        // Chủ hiện tại tiếp tục bằng cùng mã.
+                    } catch (SQLException | RuntimeException failure) {
+                        if (!workers.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Lỗi chặng chuyển " + id, failure);
+                    }
+                }
+            } finally {
+                busy.remove(part);
+                slots.addAndGet(ids.size());
+            }
+        }
+
+        private void refund() {
             if (!wallet.running()) return;
             try {
                 queueApproved();
             } catch (SQLException | RuntimeException failure) {
-                if (!worker.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Chưa xếp được lệnh hoàn", failure);
+                if (!timer.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Chưa xếp được lệnh hoàn", failure);
             }
-        }, 0, 1, TimeUnit.SECONDS);
-        return worker::shutdownNow;
+        }
+
+        @Override
+        public void close() {
+            timer.shutdownNow();
+            workers.shutdownNow();
+            try {
+                if (!timer.awaitTermination(3, TimeUnit.SECONDS) || !workers.awaitTermination(3, TimeUnit.SECONDS)) {
+                    LOG.log(System.Logger.Level.WARNING, "Còn chặng chuyển khi dừng");
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 }

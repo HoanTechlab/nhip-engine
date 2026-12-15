@@ -10,8 +10,8 @@
 | K2 · Phòng | `d747218` | Đã mô phỏng 100.000 vé, kiểm ghi lô có rào. Chờ L2 thật |
 | K3 · Sảnh | `08e7c22` | Đã thử giữ nhanh, hết chỗ, gọi lặp và vào lại qua cổng khác |
 | K4 · Vận hành | `d93070d` | Có lệnh nội bộ ngừng nhận và chặn quyền chơi. Chưa đo thu hồi đồng loạt |
-| K5 · Ví | `65d2610` | Tra lịch sử cá nhân và bàn ký quỹ, hoàn toàn phần một lần chuyển thử qua hai người duyệt. Chưa có số liệu tải khi đối soát diện rộng |
-| K6 · Cách ly | `94e2341` | Đã kiểm tách tác vụ chờ ví, cần diễn tập hai cụm và đo nhiều bàn đồng thời |
+| K5 · Ví | `65d2610`, `b85e9e4` | Đã giảm độ trễ tra hũ. Tra lịch sử cá nhân và bàn ký quỹ, hoàn toàn phần một lần chuyển thử qua hai người duyệt. Chưa có số liệu tải khi đối soát diện rộng |
+| K6 · Cách ly | `94e2341` | Đã kiểm 40 bàn, 80 ghế đổi chủ ví và 64 khoản bị khóa. Cần diễn tập hai cụm tách máy theo 0048 |
 | K7 · Nghiệm thu | Chưa chốt | Cần hạ tầng ghi bền độc lập, sàng lọc L3 trước L2, chạy L1 riêng và đo phục hồi F1–F3. L4 cần đủ sáu kiểu |
 
 ## Phạm vi hiện tại

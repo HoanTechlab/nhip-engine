@@ -35,6 +35,9 @@ public final class TableEscrow {
         }
         try (var c = wallet.dataSource().getConnection()) {
             c.setAutoCommit(false);
+            try (var bounds = c.createStatement()) {
+                bounds.execute("SET LOCAL lock_timeout='2s'");
+            }
             transfers.fence(c, AccountIds.partition(table));
             try (var reserve = c.prepareStatement("""
                     INSERT INTO wallet_escrow_command(request_id,table_id,operation) VALUES(?,?,?)

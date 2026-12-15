@@ -52,6 +52,46 @@ class WalletTransfersTest {
     }
 
     @Test
+    @SuppressWarnings("try")
+    void sixtyFourLockedDebitsLeaveRecoveryCapacityForAnUnrelatedPartition() throws Exception {
+        db.openPlayers(40, 43, 1, 100);
+        db.exec("""
+                INSERT INTO wallet_transfer(request_id,source_id,destination_id,source_part,destination_part,currency,amount)
+                SELECT uuidv7(),bzn_wallet_account_id(1,40,1),bzn_wallet_account_id(1,41,1),40,41,1,1
+                  FROM generate_series(1,64)
+                """);
+        try (var node = owner("backlog",40,41,42,43); var lock = db.connect(); var sql = lock.createStatement()) {
+            lock.setAutoCommit(false);
+            sql.execute("SELECT 1 FROM account WHERE account_id=bzn_wallet_account_id(1,40,1) FOR UPDATE");
+            var transfers = new WalletTransfers(node);
+            var independent = new Order(IDS.next(),42,43,1,5);
+            assertThat(transfers.submit(independent)).isEqualTo(REQUESTED);
+            try (var recovery = transfers.startRecovery()) {
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (db.count("SELECT count(*) FROM wallet_transfer WHERE source_part=42 AND stage='COMPLETED'") == 0
+                        && System.nanoTime() < end) Thread.sleep(30);
+                assertThat(db.balance(43, 1)).containsExactly(105,0);
+                assertThat(db.count("SELECT count(*) FROM wallet_transfer WHERE source_part=40 AND stage='REQUESTED'"))
+                        .isEqualTo(64);
+                try (var blocked = sql.executeQuery("""
+                        SELECT count(*) FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))
+                        """)) {
+                    assertThat(blocked.next()).isTrue();
+                    assertThat(blocked.getInt(1)).isOne();
+                }
+                lock.rollback();
+                end = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+                while (db.count("SELECT count(*) FROM wallet_transfer WHERE source_part=40 AND stage='COMPLETED'") != 64
+                        && System.nanoTime() < end) Thread.sleep(50);
+                assertThat(db.balance(40, 1)).containsExactly(36,0);
+                assertThat(db.balance(41, 1)).containsExactly(164,0);
+                assertThat(db.balance(42, 1)).containsExactly(95,0);
+                audit();
+            }
+        }
+    }
+
+    @Test
     void reversalUsesDifferentApproverLimitsStableIdsAndLedgerScope() throws Exception {
         db.exec("""
                 CREATE ROLE review_writer;
