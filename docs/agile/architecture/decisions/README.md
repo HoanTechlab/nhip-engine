@@ -51,3 +51,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0044 | Kiểm quyền chơi và ngừng nhận tại phòng | K4 | [0044-operations.md](0044-operations.md) |
 | 0045 | Tra sổ cá nhân và phê duyệt hoàn giao dịch thử | K5 | [0045-ledger-review.md](0045-ledger-review.md) |
 | 0046 | Tách xử lý bàn khi chờ ví | K6 | [0046-table-isolation.md](0046-table-isolation.md) |
+| 0047 | Tra hũ theo tài khoản và mức chơi | K5, K7 | [0047-indexed-pot-lookup.md](0047-indexed-pot-lookup.md) |
