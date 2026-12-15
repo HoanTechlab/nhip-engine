@@ -42,6 +42,7 @@ public final class DuelTable implements AutoCloseable {
     private final Map<Long, Binding> tables;
     private final DataSource db;
     private final WalletCommandClient wallet;
+    private final TableJobs jobs = new TableJobs(32);
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("duel-rooms").factory());
 
@@ -128,20 +129,28 @@ public final class DuelTable implements AutoCloseable {
     }
 
     private void run() {
+        if (jobs.full()) return;
         try {
             for (long room : ready()) {
-                if (worker.isShutdown()) return;
-                try {
-                    for (var command : decide(room)) {
-                        var reply = wallet.escrow(command).get(5, TimeUnit.SECONDS);
-                        record(command, reply);
-                    }
-                } catch (Exception failure) {
-                    if (!worker.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Bàn sẽ thử lại " + room, failure);
-                }
+                if (worker.isShutdown() || jobs.full()) return;
+                jobs.start(room, () -> runTable(room));
             }
         } catch (SQLException | RuntimeException failure) {
             if (!worker.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Chưa quét được bàn", failure);
+        }
+    }
+
+    private void runTable(long room) {
+        try {
+            for (var command : decide(room)) {
+                if (worker.isShutdown()) return;
+                var reply = wallet.escrow(command).get(5, TimeUnit.SECONDS);
+                record(command, reply);
+            }
+        } catch (InterruptedException stop) {
+            Thread.currentThread().interrupt();
+        } catch (Exception failure) {
+            if (!worker.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Bàn sẽ thử lại " + room, failure);
         }
     }
 
@@ -152,7 +161,7 @@ public final class DuelTable implements AutoCloseable {
                   AND EXISTS (SELECT FROM duel_entry e WHERE e.room_id=t.room_id AND phase NOT IN ('CLOSED','DECLINED'))
                 ORDER BY poll_at,room_id LIMIT 32
                 """)) {
-            var ids = c.createArrayOf("bigint", tables.keySet().toArray(Long[]::new));
+            var ids = c.createArrayOf("bigint", tables.keySet().stream().filter(room -> !jobs.busy(room)).toArray(Long[]::new));
             try {
                 query.setArray(1, ids);
                 try (var rs = query.executeQuery()) {
@@ -284,5 +293,6 @@ public final class DuelTable implements AutoCloseable {
     @Override
     public void close() {
         worker.shutdownNow();
+        jobs.close();
     }
 }
