@@ -125,6 +125,50 @@ public final class WalletTransfers {
         }
     }
 
+    /** Chuyển một phê duyệt thành lệnh có chủ và mã cố định. Không tự sửa số dư. */
+    boolean queueApproved() throws SQLException {
+        int[] parts = wallet.ownedPartitions();
+        if (parts.length == 0) return false;
+        try (var c = wallet.dataSource().getConnection()) {
+            c.setAutoCommit(false);
+            UUID id;
+            int part;
+            try (var q = c.prepareStatement("""
+                    SELECT r.review_id,t.destination_part FROM wallet_review r JOIN wallet_transfer t
+                      ON t.request_id=r.original
+                    WHERE r.refund_id IS NOT NULL AND r.queued_at IS NULL AND t.destination_part=ANY(?)
+                    ORDER BY r.review_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+                    """)) {
+                q.setArray(1, c.createArrayOf("int4", PgWalletService.box(parts)));
+                try (var row = q.executeQuery()) {
+                    if (!row.next()) {
+                        c.rollback();
+                        return false;
+                    }
+                    id = row.getObject(1, UUID.class);
+                    part = row.getInt(2);
+                }
+            }
+            fence(c, part);
+            try (var insert = c.prepareStatement("""
+                    INSERT INTO wallet_transfer(request_id,source_id,destination_id,source_part,destination_part,currency,amount)
+                    SELECT r.refund_id,t.destination_id,t.source_id,t.destination_part,t.source_part,t.currency,t.amount
+                    FROM wallet_review r JOIN wallet_transfer t ON t.request_id=r.original
+                    WHERE r.review_id=? AND t.destination_part=? AND r.amount=t.amount AND r.currency=t.currency
+                      AND r.decision='APPROVE' AND r.maker<>r.reviewer AND t.stage='COMPLETED'
+                      AND r.refund_id>=bzn_wallet_oldest_online()
+                    """); var finish = c.prepareStatement("UPDATE wallet_review SET queued_at=clock_timestamp() WHERE review_id=?")) {
+                insert.setObject(1, id);
+                insert.setInt(2, part);
+                if (insert.executeUpdate()!=1) throw new SQLException("Yêu cầu hoàn chưa đủ điều kiện");
+                finish.setObject(1, id);
+                finish.executeUpdate();
+            }
+            c.commit();
+            return true;
+        }
+    }
+
     private List<UUID> pending(UUID after) throws SQLException {
         int[] parts = wallet.ownedPartitions();
         if (parts.length == 0) return List.of();
@@ -168,6 +212,14 @@ public final class WalletTransfers {
                 if (!worker.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Không quét được chuyển khoản", failure);
             }
         }, 0, 200, TimeUnit.MILLISECONDS);
+        worker.scheduleWithFixedDelay(() -> {
+            if (!wallet.running()) return;
+            try {
+                queueApproved();
+            } catch (SQLException | RuntimeException failure) {
+                if (!worker.isShutdown()) LOG.log(System.Logger.Level.WARNING, "Chưa xếp được lệnh hoàn", failure);
+            }
+        }, 0, 1, TimeUnit.SECONDS);
         return worker::shutdownNow;
     }
 }

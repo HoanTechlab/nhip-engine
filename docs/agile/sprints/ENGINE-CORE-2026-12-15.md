@@ -29,3 +29,7 @@ Nền `d747218`. Đạt LobbyRoutesTest, RoomCatalogTest, kiểm kiểu, lobby.i
 ## K4 · Kiểm quyền chơi và ngừng nhận tại phòng
 
 Nền `08e7c22`. Đạt LobbyRoutesTest và GatewayIntegrationTest. Có kiểm chặn, mở, thu hồi, mã cũ, người khác, ghế và chat, không đóng khi còn chủ, đóng và mở khi đã dừng, số thao tác lưu vết. Chưa kiểm tải khi thu hồi hàng loạt. Các hàm vận hành dành cho công cụ nội bộ, không có giao diện quản trị công khai.
+
+## K5 · Tra sổ cá nhân và phê duyệt hoàn giao dịch thử
+
+Nền `d93070d`. WalletTransfersTest và TableEscrowTest đạt với PostgreSQL. Kiểm hai danh tính riêng, không tự duyệt, sai quyền, hạn mức ngày, không hoàn hai lần, hai lệnh tranh số dư, chủ cũ, khôi phục, kiểm sổ và tài khoản trung chuyển. Người ngoài tra mã gốc không thấy bút toán. Kiểm tra hai cổng, Chromium hiển thị và tìm bút toán đã ghi. Chưa có quyền phát hành tiền hay cấu hình hạn mức thật.

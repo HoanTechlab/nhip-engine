@@ -52,6 +52,67 @@ class WalletTransfersTest {
     }
 
     @Test
+    void reversalUsesDifferentApproverLimitsStableIdsAndLedgerScope() throws Exception {
+        db.exec("""
+                CREATE ROLE review_writer;
+                CREATE ROLE review_checker;
+                GRANT EXECUTE ON FUNCTION bzn_request_reversal(uuid,uuid,text) TO review_writer;
+                GRANT EXECUTE ON FUNCTION bzn_decide_reversal(uuid,text,text) TO review_writer,review_checker;
+                INSERT INTO wallet_review_limit VALUES(1,50,50);
+                """);
+        var original = new Order(IDS.next(), 17, 18, 1, 30);
+        var other = new Order(IDS.next(), 17, 18, 1, 30);
+        try (var node = owner("correction",17,18); var c = db.ds.getConnection(); var sql = c.createStatement()) {
+            var service = new WalletTransfers(node);
+            for (var transfer : java.util.List.of(original, other)) {
+                service.submit(transfer);
+                assertThat(service.advance(transfer.id())).isEqualTo(IN_TRANSIT);
+                assertThat(service.advance(transfer.id())).isEqualTo(COMPLETED);
+            }
+            assertThat(node.history(17,1,null,original.id()).get()).extracting(bzn.wallet.api.WalletService.Entry::amount)
+                    .containsExactly(-30L);
+            assertThat(node.history(18,1,null,original.id()).get()).extracting(bzn.wallet.api.WalletService.Entry::amount)
+                    .containsExactly(30L);
+            assertThat(node.history(15,1,null,original.id()).get()).isEmpty();
+            var review = IDS.next();
+            var second = IDS.next();
+            String make = "SELECT bzn_request_reversal('" + review + "','" + original.id() + "','Hoàn nhầm')";
+            String approve = "SELECT bzn_decide_reversal('" + review + "','APPROVE','Đã kiểm')";
+            sql.execute("SET SESSION AUTHORIZATION review_writer");
+            sql.execute(make);
+            sql.execute(make);
+            sql.execute("SELECT bzn_request_reversal('" + second + "','" + other.id() + "','Đối soát')");
+            assertThatThrownBy(() -> sql.execute(approve)).isInstanceOf(SQLException.class);
+            assertThat(service.queueApproved()).isFalse();
+            sql.execute("RESET SESSION AUTHORIZATION");
+            sql.execute("SET SESSION AUTHORIZATION review_checker");
+            assertThatThrownBy(() -> sql.execute(make)).isInstanceOf(SQLException.class);
+            java.util.UUID refund;
+            try (var r = sql.executeQuery(approve)) {
+                assertThat(r.next()).isTrue();
+                refund = r.getObject(1, java.util.UUID.class);
+            }
+            try (var r = sql.executeQuery(approve)) {
+                assertThat(r.next()).isTrue();
+                assertThat(r.getObject(1, java.util.UUID.class)).isEqualTo(refund);
+            }
+            assertThatThrownBy(() -> sql.execute("SELECT bzn_decide_reversal('" + second + "','APPROVE','Vượt hạn mức')"))
+                    .isInstanceOf(SQLException.class);
+            sql.execute("SELECT bzn_decide_reversal('" + second + "','DECLINE','Vượt hạn mức')");
+            assertThat(db.balance(17,1)).containsExactly(40,0);
+            assertThat(service.queueApproved()).isTrue();
+            assertThat(service.queueApproved()).isFalse();
+            assertThat(service.advance(refund)).isEqualTo(IN_TRANSIT);
+            audit();
+            assertThat(service.advance(refund)).isEqualTo(COMPLETED);
+            assertThat(service.advance(refund)).isEqualTo(COMPLETED);
+            assertThat(db.balance(17,1)).containsExactly(70,0);
+            assertThat(db.balance(18,1)).containsExactly(130,0);
+            audit();
+        }
+    }
+
+    @Test
     void persistBeforeWriteFenceOldOwnersAndReplayAfterDestinationCommit() throws Exception {
         Order order = new Order(IDS.next(), 10, 11, 1, 80);
         try (var a = owner("a",10); var b = owner("b",11)) {

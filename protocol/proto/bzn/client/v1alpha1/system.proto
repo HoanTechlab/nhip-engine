@@ -209,3 +209,20 @@ message SeatSnapshot {
   uint32 capacity = 1;
   repeated RoomSeat occupied = 2;
 }
+
+message WalletHistoryRequest {
+  bzn.common.v1alpha1.Currency currency = 1;
+  string before_tx_id = 2;
+  string reference_id = 3;
+}
+
+message LedgerLine {
+  string transaction_id = 1;
+  int64 amount = 2;
+  uint64 booked_at_ms = 3;
+}
+
+message WalletHistory {
+  repeated LedgerLine entries = 1;
+  string next_before_tx_id = 2;
+}

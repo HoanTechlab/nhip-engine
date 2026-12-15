@@ -154,6 +154,12 @@ it("đếm theo tài khoản trên hai cổng, chơi ở hai phòng và chỉ ch
     await expect(second.spin(id, 10n, Currency.VIN, Uint8Array.of(3))).rejects.toMatchObject({
       code: ErrorCode.DUPLICATE_ACTION_MISMATCH,
     });
+    const lines = (await other.walletHistory(Currency.VIN, id)).entries;
+    expect(lines.length).toBeGreaterThan(0);
+    expect((await lobby.walletHistory(Currency.XU, id)).entries).toEqual([]);
+    await expect(lobby.walletHistory(Currency.VIN, "không hợp lệ")).rejects.toMatchObject({
+      code: ErrorCode.INVALID_ARGUMENT,
+    });
     const balances = await b.refreshBalances();
     expect(balances.find((x) => x.currency === Currency.VIN)?.amount).toBe(992n);
     expect(balances.find((x) => x.currency === Currency.XU)?.amount).toBe(80n);

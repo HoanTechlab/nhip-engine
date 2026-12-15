@@ -440,6 +440,33 @@ public final class PgWalletService implements WalletService {
     }
 
     @Override
+    public CompletableFuture<List<Entry>> history(long userId, int currency, UUID before, UUID reference) {
+        if (userId <= 0 || currency < 1 || currency > 2) throw new IllegalArgumentException();
+        return CompletableFuture.supplyAsync(() -> {
+            // Khóa truy vấn luôn là tài khoản của người đã xác thực, kể cả khi tìm bằng mã người khác.
+            String filter = reference == null ? "" : """
+                    AND tx_id IN (SELECT ?::uuid UNION ALL SELECT tx_id FROM action_registry WHERE action_id=?
+                        UNION ALL SELECT debit_id FROM wallet_transfer WHERE request_id=?
+                        UNION ALL SELECT credit_id FROM wallet_transfer WHERE request_id=?)
+                    """;
+            String sql = "SELECT tx_id,sum(amount),max(created_at) FROM ledger_entry WHERE account_id=? AND tx_id<? "
+                    + filter + " GROUP BY tx_id ORDER BY tx_id DESC LIMIT 31";
+            try (var c = ds.getConnection(); var q = c.prepareStatement(sql)) {
+                q.setObject(1, AccountIds.player(userId, currency));
+                q.setObject(2, before == null ? new UUID(-1L, -1L) : before);
+                if (reference != null) for (int i = 3; i <= 6; i++) q.setObject(i, reference);
+                List<Entry> result = new ArrayList<>();
+                try (var r = q.executeQuery()) {
+                    while (r.next()) result.add(new Entry(r.getObject(1, UUID.class), r.getLong(2), r.getTimestamp(3).getTime()));
+                }
+                return List.copyOf(result);
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        }, threads);
+    }
+
+    @Override
     public CompletableFuture<List<Balance>> balances(long userId) {
         return CompletableFuture.supplyAsync(() -> {
             try (Connection c = ds.getConnection();

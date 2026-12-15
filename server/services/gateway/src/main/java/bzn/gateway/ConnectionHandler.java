@@ -403,7 +403,8 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
     }
 
     private void handleWallet(Envelope env, long t0) {
-        if (env.getOp() != WalletOp.WALLET_OP_BALANCES_GET_VALUE) {
+        if (env.getOp() != WalletOp.WALLET_OP_BALANCES_GET_VALUE
+                && env.getOp() != WalletOp.WALLET_OP_HISTORY_VALUE) {
             send(Frames.error(env.getOp(), env.getRid(), env.getRoom(), ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
                     "op not accepted from client", 0));
             return;

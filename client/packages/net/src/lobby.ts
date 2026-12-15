@@ -4,6 +4,7 @@ import {
   ChatHistoryRequestSchema,
   ChatHistorySchema,
   ChatModerationSchema,
+  type Currency,
   type JackpotSnapshot,
   JackpotSnapshotSchema,
   LobbyListRequestSchema,
@@ -20,6 +21,8 @@ import {
   SeatRequestSchema,
   SeatSnapshotSchema,
   SystemOp,
+  WalletHistoryRequestSchema,
+  WalletHistorySchema,
   WalletOp,
 } from "@bzn/protocol";
 import type { Connection } from "./connection.js";
@@ -96,6 +99,20 @@ export class Lobby {
       last = at;
       listener(snapshot);
     });
+  }
+
+  async walletHistory(currency: Currency, referenceId = "", beforeTxId = "") {
+    this.ensureValid();
+    const user = this.connection.pendingOwner?.userId;
+    if (!user) throw new Error("Chưa đăng nhập");
+    const page = await this.connection.requestMessage(
+      WalletOp.HISTORY,
+      WalletHistoryRequestSchema,
+      { currency, referenceId, beforeTxId },
+      WalletHistorySchema,
+    );
+    if (user !== this.connection.pendingOwner?.userId) throw new Error("Đã đổi người chơi");
+    return page;
   }
 
   async quickSeat(group: SeatGroup, reservationId: string) {
