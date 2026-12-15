@@ -146,3 +146,7 @@ Cả bốn lượt không lỡ lịch vì hết giờ phát, không gặp phản
 Trong lượt kiểm cuối, 40 bàn đủ 80 ghế sau 1.587 ms. Đổi chủ ví, chốt ván và trả ghế mất thêm 1.369 ms. Bản này chỉ dùng dữ liệu thử. Không triển khai lên Dot hay thay đổi cụm dịch vụ đang dùng.
 
 Ưu tiên tiếp theo là đo tách chi phí lô và ghi bền, cải thiện p99 rồi sàng lọc L3 trên hạ tầng được phép. Giữ K6 ở mức đã kiểm một máy và K7 chưa đạt. Chưa nghiệm thu 200.000 phiên mỗi cụm, 50.000 người cùng một phòng, lịch ví chuẩn 30 phút và hai giờ, tải trộn đủ sáu kiểu, hoặc phục hồi sự cố trên các máy độc lập.
+
+## K5 · Ràng buộc khoản giữ với đúng người chơi
+
+Kiểm thử trước sửa tái hiện lệnh chốt với sai người vẫn ghi thành công. Sau sửa kiểm cả hai người cùng phân vùng và khác phân vùng, mã hủy tới trước và sau khoản giữ, thử lại chốt đã ghi, dấu hủy cũ và mã tiền vượt phạm vi. Nhóm ví đạt 76 bài trên PostgreSQL 18.7. Số dư của khoản đang giữ chỉ đổi khi đúng người chốt. Tiền đầu 1.000, giữ 300, trả 100, còn 800 và không giữ thêm. Không dùng dữ liệu thật.

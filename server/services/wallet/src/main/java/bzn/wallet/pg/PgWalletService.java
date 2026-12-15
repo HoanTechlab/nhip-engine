@@ -347,14 +347,15 @@ public final class PgWalletService implements WalletService {
     }
 
     private WalletStatus validate(WalletRequest r) {
-        if (!Uuid7.isV7(r.txId())) {
+        if (r.userId() <= 0 || r.txId() == null || !Uuid7.isV7(r.txId())) {
             return WalletStatus.INVALID;
         }
         if (r.txId().compareTo(oldestOnline) < 0) {
             return WalletStatus.TX_EXPIRED; // không bao giờ thực hiện như giao dịch mới (ADR-0009)
         }
         return switch (r) {
-            case WalletRequest.Hold h -> h.amount() > 0 ? null : WalletStatus.INVALID;
+            case WalletRequest.Hold h -> h.amount() > 0 && h.currency() > 0 && h.currency() <= Short.MAX_VALUE
+                    ? null : WalletStatus.INVALID;
             case WalletRequest.Settle s -> s.payout() >= 0 ? null : WalletStatus.INVALID;
             case WalletRequest.Cancel c -> null;
             case WalletRequest.Credit c -> {
@@ -368,7 +369,8 @@ public final class PgWalletService implements WalletService {
                 yield allowed ? null : WalletStatus.INVALID;
             }
             case WalletRequest.Spin s -> {
-                if (s.bet() <= 0 || s.win() < 0 || s.contribution() < 0 || s.contribution() > s.bet()) {
+                if (s.currency() <= 0 || s.currency() > Short.MAX_VALUE || s.bet() <= 0 || s.win() < 0
+                        || s.contribution() < 0 || s.contribution() > s.bet()) {
                     yield WalletStatus.INVALID;
                 }
                 if (s.actionId() != null && !Uuid7.isV7(s.actionId())) {
