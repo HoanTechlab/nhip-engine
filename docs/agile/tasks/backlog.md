@@ -1,5 +1,7 @@
 # Backlog engine và thư viện client
 
+
+Ưu tiên hiện tại theo [kế hoạch hoàn thiện lõi](../architecture/ENGINE-CORE-2026-12-15.md) và [kết quả từng phần](../sprints/ENGINE-CORE-2026-12-15.md). Hoãn mở rộng trò mẫu.
 ## Phạm vi hiện tại
 
 Đích là engine 1.0 theo [kế hoạch 1.0](../architecture/ENGINE-1.0-PLAN.md) và
