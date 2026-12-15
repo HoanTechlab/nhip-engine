@@ -133,6 +133,78 @@ class WalletServiceTest {
     }
 
     @Test
+    void mixedGroupsReturnInOrderAndAnErrorInTheMiddleRollsBackBeforeRetry() throws Exception {
+        long u = newPlayer(1000);
+        int part = AccountIds.partition(u);
+        svc.close();
+        svc = service("mixed-groups", 1, part).start();
+        UUID held = IDS.next();
+        var initial = spin(IDS.next(), u, 10, 0, 0);
+        var action = new WalletRequest.Spin(IDS.next(), IDS.next(), u, VND, GAME, POT, 20, 0, 1);
+        var list = new ArrayList<CompletableFuture<WalletResult>>();
+        var mixed = List.of(hold(held, u, 200), action, new WalletRequest.Settle(held, u, 100),
+                action, spin(IDS.next(), u, 1100, 0, 0), spin(IDS.next(), u, 20, 0, 0),
+                new WalletRequest.Settle(held, u, 10), spin(IDS.next(), u, 15, 0, 0));
+        try (var locker = db.connect(); var lock = locker.createStatement()) {
+            locker.setAutoCommit(false);
+            lock.execute("SELECT 1 FROM partition_head WHERE partition_id=" + part + " FOR UPDATE");
+            var gate = svc.submit(initial);
+            waitUntil(() -> svc.queueDepth(0) == 0, 5_000);
+            mixed.forEach(op -> list.add(svc.submit(op)));
+            assertThat(svc.queueDepth(0)).isEqualTo(mixed.size());
+            locker.rollback();
+            assertThat(await(gate).status()).isEqualTo(WalletStatus.OK);
+        }
+        for (var f : list) await(f);
+        assertThat(list).extracting(f -> f.join().status()).containsExactly(WalletStatus.OK, WalletStatus.OK,
+                WalletStatus.OK, WalletStatus.DUPLICATE, WalletStatus.INSUFFICIENT_FUNDS, WalletStatus.OK,
+                WalletStatus.MISMATCH, WalletStatus.OK);
+        assertThat(list).extracting(f -> f.join().available()).containsExactly(790L, 770L, 870L, 870L, 870L, 850L, 850L, 835L);
+        assertThat(svc.metrics().grouped.sum()).isEqualTo(8);
+        assertThat(svc.metrics().batchFallbacks()).isZero();
+        assertBalance(u, 835, 0);
+
+        // Một yêu cầu ở giữa nhóm bị lỗi SQL. Các lệnh xung quanh vẫn chỉ có một hiệu lực.
+        UUID fail = IDS.next();
+        db.exec("""
+                CREATE FUNCTION fail_one_op() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.tx_id='%s'::uuid THEN RAISE EXCEPTION 'injected batch failure'; END IF;
+                    RETURN NEW;
+                END
+                $$;
+                CREATE TRIGGER fail_one_op BEFORE INSERT ON tx_registry FOR EACH ROW EXECUTE FUNCTION fail_one_op()
+                """.formatted(fail));
+        list.clear();
+        try {
+            try (var locker = db.connect(); var lock = locker.createStatement()) {
+                locker.setAutoCommit(false);
+                lock.execute("SELECT 1 FROM partition_head WHERE partition_id=" + part + " FOR UPDATE");
+                var gate = svc.submit(initial);
+                waitUntil(() -> svc.queueDepth(0) == 0, 5_000);
+                for (int i = 0; i < 9; i++) list.add(svc.submit(spin(i == 4 ? fail : IDS.next(), u, 10, 0, 0)));
+                locker.rollback();
+                assertThat(await(gate).status()).isEqualTo(WalletStatus.DUPLICATE);
+            }
+            for (int i = 0; i < 9; i++) {
+                assertThat(await(list.get(i)).status()).isEqualTo(i == 4 ? WalletStatus.OUTCOME_UNKNOWN : WalletStatus.OK);
+            }
+            assertThat(svc.metrics().batchFallbacks()).isOne();
+            assertBalance(u, 755, 0);
+            assertThat(db.state(fail)).isNull();
+        } finally {
+            db.exec("DROP TRIGGER fail_one_op ON tx_registry; DROP FUNCTION fail_one_op()");
+        }
+        var retry = spin(fail, u, 10, 0, 0);
+        assertThat(await(svc.submit(retry)).status()).isEqualTo(WalletStatus.OK);
+        assertThat(await(svc.submit(retry)).status()).isEqualTo(WalletStatus.DUPLICATE);
+        assertBalance(u, 745, 0);
+        waitUntil(() -> publisher.topic("balance:" + u).size() == 15, 5_000);
+        assertThat(publisher.topic("balance:" + u)).extracting(e -> e.available()).containsExactly(
+                990L, 790L, 770L, 870L, 850L, 835L, 825L, 815L, 805L, 795L, 785L, 775L, 765L, 755L, 745L);
+    }
+
+    @Test
     void admissionReservesCompletionCapacityWithoutReordering() throws Exception {
         long user = newPlayer(1000);
         int partition = AccountIds.partition(user);

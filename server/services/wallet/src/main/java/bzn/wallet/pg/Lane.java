@@ -120,7 +120,11 @@ final class Lane implements Runnable {
                 break;
             } catch (RuntimeException e) {
                 LOG.log(Level.WARNING, "lane " + index, e);
-                batch.forEach(o -> service.finish(o, WalletResult.of(WalletStatus.OUTCOME_UNKNOWN)));
+                rollbackQuietly();
+                closeQuietly();
+                for (Op op : batch) {
+                    if (!op.future().isDone()) service.finish(op, WalletResult.of(WalletStatus.OUTCOME_UNKNOWN));
+                }
                 batch.clear();
             }
         }
@@ -241,17 +245,23 @@ final class Lane implements Runnable {
         long locked = service.clock().nanos();
         List<WalletResult> out = new ArrayList<>(batch.size());
         BalanceEvents events = new BalanceEvents(batch.size());
-        for (Op op : batch) {
-            Long e = epochs.get(op.partition());
-            if (e == null || e != op.epoch() || e != service.epoch(op.partition())) {
-                if (e == null || e != op.epoch()) {
-                    service.lost(op.partition(), op.epoch());
-                }
+        for (int i = 0; i < batch.size();) {
+            Op op = batch.get(i);
+            if (!owned(op, epochs)) {
+                Long lockedEpoch = epochs.get(op.partition());
+                if (lockedEpoch == null || lockedEpoch != op.epoch()) service.lost(op.partition(), op.epoch());
                 service.metrics().notOwner.increment();
                 out.add(WalletResult.of(WalletStatus.NOT_OWNER));
+                i++;
                 continue;
             }
-            out.add(run(op, events));
+            int end = i + 1;
+            if (batch.size() >= GROUP_THRESHOLD && grouped(op.request())) {
+                while (end < batch.size() && end - i < GROUP && grouped(batch.get(end).request())
+                        && owned(batch.get(end), epochs)) end++;
+            }
+            executeRange(batch, i, end, events, out);
+            i = end;
         }
         if (events.count() > 0) {
             // MỘT dòng outbox cho cả lô, cùng transaction: bộ chuyển tách thành từng sự kiện số dư.
@@ -302,67 +312,115 @@ final class Lane implements Runnable {
         return out;
     }
 
-    private WalletResult run(Op op, BalanceEvents events) throws SQLException {
-        PreparedStatement p;
-        boolean jackpot = false;
+    // Ba kiểu phổ biến, tối đa 3 + 9 + 27 mẫu SQL trên mỗi làn, không ghép tùy ý theo cỡ lô.
+    private static final int GROUP = 3;
+    private static final int GROUP_THRESHOLD = 8;
+
+    private boolean owned(Op op, Map<Integer, Long> epochs) {
+        Long locked = epochs.get(op.partition());
+        return locked != null && locked == op.epoch() && locked == service.epoch(op.partition());
+    }
+
+    private static String select(WalletRequest request) {
+        return switch (request) {
+            case WalletRequest.Hold h -> "SELECT * FROM bzn_wallet_hold(?, ?, ?, ?, ?, ?)";
+            case WalletRequest.Settle s -> "SELECT * FROM bzn_wallet_settle(?, ?, ?, ?)";
+            case WalletRequest.Cancel c -> "SELECT * FROM bzn_wallet_cancel_for_player(?, ?)";
+            case WalletRequest.Credit c -> "SELECT * FROM bzn_wallet_credit(?, ?, ?, ?, ?)";
+            case WalletRequest.Spin s -> s.jackpot() ? "SELECT * FROM bzn_wallet_spin_jackpot(?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    : "SELECT * FROM bzn_wallet_spin(?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        };
+    }
+
+    private static boolean grouped(WalletRequest request) {
+        return request instanceof WalletRequest.Hold || request instanceof WalletRequest.Settle
+                || request instanceof WalletRequest.Spin spin && !spin.jackpot();
+    }
+
+    /** Chỉ ghép câu lệnh tĩnh, mọi giá trị vẫn truyền qua tham số. Không chờ để đầy nhóm. */
+    private void executeRange(List<Op> batch, int first, int end, BalanceEvents events, List<WalletResult> out)
+            throws SQLException {
+        String sql = select(batch.get(first).request());
+        for (int i = first + 1; i < end; i++) sql += ";" + select(batch.get(i).request());
+        var statement = ps(sql);
+        int index = 0;
+        for (int i = first; i < end; i++) index = bind(statement, index, batch.get(i));
+        if (end == first + 1) {
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) throw new SQLException("Thiếu dòng kết quả ví");
+                out.add(read(rows, batch.get(first), events));
+            }
+            return;
+        }
+        boolean available = statement.execute();
+        for (int i = first; i < end; i++) {
+            if (!available) throw new SQLException("Thiếu phản hồi ví trong nhóm");
+            try (var rows = statement.getResultSet()) {
+                if (!rows.next()) throw new SQLException("Thiếu dòng kết quả ví");
+                out.add(read(rows, batch.get(i), events));
+                if (rows.next()) throw new SQLException("Thừa dòng kết quả ví");
+            }
+            if (i + 1 < end) available = statement.getMoreResults();
+        }
+        if (statement.getMoreResults() || statement.getUpdateCount() != -1) {
+            throw new SQLException("Thừa phản hồi ví trong nhóm");
+        }
+        service.metrics().grouped.add(end - first);
+    }
+
+    private static int bind(PreparedStatement p, int index, Op op) throws SQLException {
         switch (op.request()) {
             case WalletRequest.Hold h -> {
-                p = ps("SELECT * FROM bzn_wallet_hold(?, ?, ?, ?, ?, ?)");
-                p.setObject(1, h.txId());
-                p.setObject(2, AccountIds.player(h.userId(), h.currency()));
-                p.setObject(3, AccountIds.house(h.game(), h.currency()));
-                p.setLong(4, h.amount());
-                p.setBytes(5, op.hash());
-                p.setObject(6, OffsetDateTime.ofInstant(Instant.ofEpochMilli(h.expiresAtMillis()), ZoneOffset.UTC));
+                p.setObject(++index, h.txId());
+                p.setObject(++index, AccountIds.player(h.userId(), h.currency()));
+                p.setObject(++index, AccountIds.house(h.game(), h.currency()));
+                p.setLong(++index, h.amount());
+                p.setBytes(++index, op.hash());
+                p.setObject(++index, OffsetDateTime.ofInstant(Instant.ofEpochMilli(h.expiresAtMillis()), ZoneOffset.UTC));
             }
             case WalletRequest.Settle s -> {
-                p = ps("SELECT * FROM bzn_wallet_settle(?, ?, ?, ?)");
-                p.setObject(1, s.txId());
-                p.setObject(2, Uuid7.derive(s.txId(), "win"));
-                p.setLong(3, s.payout());
-                p.setLong(4, s.userId());
+                p.setObject(++index, s.txId());
+                p.setObject(++index, Uuid7.derive(s.txId(), "win"));
+                p.setLong(++index, s.payout());
+                p.setLong(++index, s.userId());
             }
             case WalletRequest.Cancel c -> {
-                p = ps("SELECT * FROM bzn_wallet_cancel_for_player(?, ?)");
-                p.setObject(1, c.txId());
-                p.setLong(2, c.userId());
+                p.setObject(++index, c.txId());
+                p.setLong(++index, c.userId());
             }
             case WalletRequest.Credit c -> {
-                p = ps("SELECT * FROM bzn_wallet_credit(?, ?, ?, ?, ?)");
-                p.setObject(1, c.txId());
-                p.setObject(2, c.fromAccount());
-                p.setObject(3, AccountIds.player(c.userId(), c.currency()));
-                p.setLong(4, c.amount());
-                p.setBytes(5, op.hash());
+                p.setObject(++index, c.txId());
+                p.setObject(++index, c.fromAccount());
+                p.setObject(++index, AccountIds.player(c.userId(), c.currency()));
+                p.setLong(++index, c.amount());
+                p.setBytes(++index, op.hash());
             }
             case WalletRequest.Spin s -> {
-                jackpot = s.jackpot();
-                p = ps(jackpot ? "SELECT * FROM bzn_wallet_spin_jackpot(?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                        : "SELECT * FROM bzn_wallet_spin(?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                p.setObject(1, s.actionId());
-                p.setObject(2, s.txId());
-                p.setObject(3, AccountIds.player(s.userId(), s.currency()));
-                p.setObject(4, AccountIds.house(s.game(), s.currency()));
-                p.setObject(5, AccountIds.jackpot(s.pot(), s.currency()));
-                p.setLong(6, s.bet());
-                p.setLong(7, s.win());
-                p.setLong(8, s.contribution());
-                p.setBytes(9, op.hash());
+                p.setObject(++index, s.actionId());
+                p.setObject(++index, s.txId());
+                p.setObject(++index, AccountIds.player(s.userId(), s.currency()));
+                p.setObject(++index, AccountIds.house(s.game(), s.currency()));
+                p.setObject(++index, AccountIds.jackpot(s.pot(), s.currency()));
+                p.setLong(++index, s.bet());
+                p.setLong(++index, s.win());
+                p.setLong(++index, s.contribution());
+                p.setBytes(++index, op.hash());
             }
         }
-        try (ResultSet rs = p.executeQuery()) {
-            rs.next();
-            int code = rs.getInt(1);
-            int state = rs.getInt(2);
-            TxState st = rs.wasNull() ? null : TxState.ofCode(state);
-            WalletResult r = new WalletResult(status(code, op.request(), st), st, rs.getLong(3), rs.getLong(4),
-                    rs.getLong(5), jackpot ? rs.getLong(8) : 0);
-            if (code == 0 && st != TxState.CANCELLED) { // số dư người chơi đã đổi (bia mộ không đổi gì)
-                events.add(op.partition(), op.request().userId(), rs.getInt(7), r.available(), r.held(),
-                        rs.getLong(6), r.version());
-            }
-            return r;
+        return index;
+    }
+
+    private static WalletResult read(ResultSet rs, Op op, BalanceEvents events) throws SQLException {
+        int code = rs.getInt(1);
+        int state = rs.getInt(2);
+        TxState st = rs.wasNull() ? null : TxState.ofCode(state);
+        WalletResult r = new WalletResult(status(code, op.request(), st), st, rs.getLong(3), rs.getLong(4),
+                rs.getLong(5), op.request() instanceof WalletRequest.Spin spin && spin.jackpot() ? rs.getLong(8) : 0);
+        if (code == 0 && st != TxState.CANCELLED) { // số dư người chơi đã đổi (bia mộ không đổi gì)
+            events.add(op.partition(), op.request().userId(), rs.getInt(7), r.available(), r.held(),
+                    rs.getLong(6), r.version());
         }
+        return r;
     }
 
     private static WalletStatus status(int code, WalletRequest r, TxState st) {

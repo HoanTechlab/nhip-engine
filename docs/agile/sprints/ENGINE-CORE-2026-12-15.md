@@ -150,3 +150,20 @@ Trong lượt kiểm cuối, 40 bàn đủ 80 ghế sau 1.587 ms. Đổi chủ v
 ## K5 · Ràng buộc khoản giữ với đúng người chơi
 
 Kiểm thử trước sửa tái hiện lệnh chốt với sai người vẫn ghi thành công. Sau sửa kiểm cả hai người cùng phân vùng và khác phân vùng, mã hủy tới trước và sau khoản giữ, thử lại chốt đã ghi, dấu hủy cũ và mã tiền vượt phạm vi. Nhóm ví đạt 76 bài trên PostgreSQL 18.7. Số dư của khoản đang giữ chỉ đổi khi đúng người chốt. Tiền đầu 1.000, giữ 300, trả 100, còn 800 và không giữ thêm. Không dùng dữ liệu thật.
+
+## K5, K7 · Gửi chung lệnh ví khi đã có lô lớn
+
+So sánh A (`2893796`, đã kiểm người chơi với V13) và B (V13, ghép tối đa ba truy vấn khi lô có ít nhất tám lệnh). Chạy [bộ đo cục bộ](../../../tools/bench/wallet-local/README.md) theo thứ tự A1, B1, B2, A2, A3, B3. Mỗi lượt một PostgreSQL 18.7 mới, bật ghi bền, 5.000 người, 8 làn, tối đa 384 giao dịch chờ, lịch cân bằng 10.200 giao dịch mỗi giây trong 30 giây. Mỗi lượt đến lịch 306.000 giao dịch. p99 tính bằng ms trên phần đã gửi.
+
+| Lượt | Chưa gửi do đầy | Đã gửi và xong | Xong trong lịch | Xong mỗi giây trong lịch | p99 giao dịch | p99 lệnh |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A1 | 78.164 | 227.836 | 227.477 | 7.582,57 | 136,191 | 95,743 |
+| B1 | 44.138 | 261.862 | 261.522 | 8.717,40 | 112,639 | 79,871 |
+| B2 | 48.124 | 257.876 | 257.569 | 8.585,63 | 121,343 | 88,063 |
+| A2 | 83.889 | 222.111 | 221.747 | 7.391,57 | 136,191 | 95,231 |
+| A3 | 89.345 | 216.655 | 216.350 | 7.211,67 | 138,239 | 95,231 |
+| B3 | 48.366 | 257.634 | 257.315 | 8.577,17 | 114,687 | 81,919 |
+
+Trung vị tăng 16,2%. Số lượt bộ phát bỏ giảm từ 251.398 xuống 140.628 trên 918.000 lượt mỗi bản. B hoàn tất 776.406 giao dịch trong lịch và 966 sau mốc, tổng 1.010.620 lệnh. Không có lượt lỡ lịch vì hết giờ phát, phản hồi quá tải, từ chối sau khi gửi, thử lại, lỗi, mất xác nhận, sai trạng thái, lệch số dư hoặc vi phạm sổ. Bài lỗi riêng ép hỏng SQL ở giữa nhóm và kiểm 15 biến động đúng thứ tự sau hoàn tác, thử lại và gửi trùng.
+
+Một cặp đối chứng tải nhẹ B, A ở mức 2.000 mỗi giây, cùng điều kiện, đều xử lý đủ 60.000 giao dịch và 78.000 lệnh, không bỏ lượt hoặc sai sổ. p99 giao dịch lần lượt 46,847 và 56,831 ms. p99 lệnh 34,559 và 45,055 ms. Chỉ có một cặp ở tải nhẹ. **Chưa đạt L3** vì còn bỏ lượt ở tải cao và p99 vượt 20 ms. Chưa đo dài trên cụm Q1.
