@@ -13,15 +13,30 @@ class DrillWindowsTest {
         long end = TimeUnit.SECONDS.toNanos(7200);
         long cut = TimeUnit.SECONDS.toNanos(300);
         samples.api(0, 19999);
-        samples.finish(cut - 20_000_000, cut);
+        samples.finish(cut - 20_000_000, cut, DrillMix.SPIN_XU);
         samples.api(end - 1, 20_000);
-        samples.finish(end - 1, end);
+        samples.finish(end - 1, end, DrillMix.HOLD_VIN);
         String report = samples.json(10200, 512, new FixedRateLoad.Dispatches(73_440_000, 2, 0, 73_439_998), 1, 0);
         assertThat(report).contains("\"businessInWindow\":1", "\"businessCompleted\":2",
                 "\"offset\":0,\"seconds\":300,\"completed\":0,\"samples\":1,\"apiSamples\":1,\"p99\":20.000,\"apiP99\":19.999",
                 "\"offset\":300,\"seconds\":300,\"completed\":1,\"samples\":0",
                 "\"offset\":6900,\"seconds\":300,\"completed\":0,\"samples\":1");
         assertThat(report.split("\"offset\"")).hasSize(25);
+    }
+
+    @Test void balancedScheduleHasBothCurrenciesInEveryGroupAndTracksCompletedActions() {
+        for (long first : new long[]{0, 50, 3_059_950, 3_060_000, 73_439_950}) {
+            var samples = new DrillWindows(1, 50);
+            for (long seq = first; seq < first + 50; seq++) {
+                var type = DrillMix.balanced(seq);
+                long target = (seq - first) * 20_000_000;
+                samples.api(target, 100);
+                if (!type.spin) samples.api(target, 100);
+                samples.finish(target, target + 200_000, type);
+            }
+            assertThat(samples.json(50, 512, new FixedRateLoad.Dispatches(50, 50, 0, 0), 65, 0))
+                    .contains("\"apiSamples\":65", "\"spinVin\":28,\"spinXu\":7,\"holdVin\":12,\"holdXu\":3");
+        }
     }
 
     @Test void neverRoundsDownAcrossThreshold() {

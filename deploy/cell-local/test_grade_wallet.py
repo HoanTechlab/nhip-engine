@@ -10,6 +10,7 @@ def sample():
                                scheduleMisses=0, overloaded=0, businessCompleted=73440000, businessPerSec=10200,
                                businessInWindow=73440000, businessLatencyMs=dict(p99=19.999),
                                windows=[dict(offset=i * 300, seconds=300, samples=3060000, apiSamples=3978000,
+                                             spinVin=1713600, spinXu=428400, holdVin=734400, holdXu=183600,
                                              completed=3060000, p99=19.999, apiP99=19.999) for i in range(24)]))
 
 
@@ -23,6 +24,36 @@ class GradeTest(unittest.TestCase):
             change(r["fixedRate"]["windows"])
             with self.assertRaises(ValueError):
                 grade(r, "q1", 512, 10200, True, 7200, "full")
+
+    def test_mix_requires_actual_hold_and_settle_in_both_currencies(self):
+        for change in (lambda w: w.update(spinVin=3060000, spinXu=0, holdVin=0, holdXu=0),
+                       lambda w: w.update(spinVin=1713601, spinXu=428399),
+                       lambda w: w.pop("holdXu")):
+            r = sample()
+            change(r["fixedRate"]["windows"][3])
+            with self.assertRaisesRegex(ValueError, "cơ cấu"):
+                grade(r, "q1", 512, 10200, True, 7200, "full")
+        r = sample()
+        for w in r["fixedRate"]["windows"]:
+            w["apiSamples"] = w["samples"]
+        r["okOps"] = r["ackedTx"]
+        with self.assertRaisesRegex(ValueError, "giữ và chốt"):
+            grade(r, "q1", 512, 10200, True, 7200, "full")
+
+    def test_screen_has_six_complete_windows_and_cannot_borrow_future_completions(self):
+        r = sample()
+        f = r["fixedRate"]
+        r["seconds"] = 1800
+        r["okOps"] //= 4
+        r["ackedTx"] //= 4
+        f["windows"] = f["windows"][:6]
+        for key in ("started", "offered", "businessCompleted", "businessInWindow"):
+            f[key] //= 4
+        grade(r, "q1", 512, 10200, True, 1800, "screen")
+        f["windows"][0]["completed"] += 1
+        f["windows"][1]["completed"] -= 1
+        with self.assertRaisesRegex(ValueError, "số đã phát"):
+            grade(r, "q1", 512, 10200, True, 1800, "screen")
 
     def test_unserved(self):
         for field in ("capacityDrops", "scheduleMisses", "overloaded"):

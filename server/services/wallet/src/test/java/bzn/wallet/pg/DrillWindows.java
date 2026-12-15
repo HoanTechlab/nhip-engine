@@ -49,6 +49,7 @@ final class DrillWindows {
     private static final class Window {
         final Latency business = new Latency();
         final Latency wallet = new Latency();
+        final int[] counts = new int[DrillMix.values().length];
         int completed;
     }
 
@@ -76,10 +77,12 @@ final class DrillWindows {
     }
 
     // Độ trễ đi theo lịch phát, thông lượng đi theo thời điểm hoàn tất. Không bỏ mẫu xả muộn.
-    synchronized void finish(long targetOffset, long endOffset) {
+    synchronized void finish(long targetOffset, long endOffset, DrillMix kind) {
         long micros = (endOffset - targetOffset) / 1_000;
         business.add(micros);
-        windows[(int) (targetOffset / WIDTH)].business.add(micros);
+        var scheduled = windows[(int) (targetOffset / WIDTH)];
+        scheduled.business.add(micros);
+        scheduled.counts[kind.ordinal()]++;
         if (endOffset < TimeUnit.SECONDS.toNanos(seconds)) {
             within++;
             windows[(int) (endOffset / WIDTH)].completed++;
@@ -94,10 +97,13 @@ final class DrillWindows {
             var w = windows[i];
             rows.add(String.format(Locale.ROOT,
                     "{\"offset\":%d,\"seconds\":%d,\"completed\":%d,\"samples\":%d,\"apiSamples\":%d,"
-                            + "\"p99\":%.3f,\"apiP99\":%.3f}",
+                            + "\"p99\":%.3f,\"apiP99\":%.3f,\"spinVin\":%d,\"spinXu\":%d,"
+                            + "\"holdVin\":%d,\"holdXu\":%d}",
                     i * SECONDS, Math.min(SECONDS, seconds - i * SECONDS), w.completed,
                     w.business.count, w.wallet.count, w.business.percentile(990) / 1000.,
-                    w.wallet.percentile(990) / 1000.));
+                    w.wallet.percentile(990) / 1000.,
+                    w.counts[DrillMix.SPIN_VIN.ordinal()], w.counts[DrillMix.SPIN_XU.ordinal()],
+                    w.counts[DrillMix.HOLD_VIN.ordinal()], w.counts[DrillMix.HOLD_XU.ordinal()]));
         }
         return String.format(Locale.ROOT,
                 "{\"rate\":%d,\"maxInFlight\":%d,\"offered\":%d,\"started\":%d,\"capacityDrops\":%d,"

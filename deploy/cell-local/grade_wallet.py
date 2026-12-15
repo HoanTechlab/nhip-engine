@@ -39,11 +39,21 @@ def grade(r, mode, clients, rate, strict, seconds, target):
     latency(r["latencyMs"]["p99"])
     rows = f["windows"]
     require(len(rows) == (seconds + 299) // 300, "Thiếu cửa sổ")
+    completed = 0
     for offset, w in zip(range(0, seconds, 300), rows):
         duration = min(300, seconds - offset)
         require(w["offset"] == offset and w["seconds"] == duration
                 and w["samples"] == rate * duration and w["samples"] <= w["apiSamples"] <= 2 * w["samples"]
                 and w["completed"] >= 10000 * duration, f"Sai cửa sổ bắt đầu từ giây {offset}")
+        completed += w["completed"]
+        require(completed <= rate * (offset + duration), "Hoàn tất nhiều hơn số đã phát")
+        if target in ("screen", "full"):
+            # Cơ cấu tính theo lịch, bao gồm cả giao dịch hoàn tất sau mốc kết thúc.
+            packets = rate * duration // 50
+            counts = tuple(w.get(k) for k in ("spinVin", "spinXu", "holdVin", "holdXu"))
+            require(counts == (28 * packets, 7 * packets, 12 * packets, 3 * packets),
+                    f"Sai cơ cấu giao dịch hoặc loại tiền ở giây {offset}")
+            require(w["apiSamples"] == 65 * packets, f"Sai số lệnh giữ và chốt ở giây {offset}")
         latency(w["p99"])
         latency(w["apiP99"])
     require(sum(w["completed"] for w in rows) == f["businessInWindow"]

@@ -49,7 +49,7 @@ import java.util.function.LongConsumer;
  * <pre>
  *   setup --players N                    migration, tài khoản cộng dồn, N người chơi × 2 loại tiền (bỏ qua nếu đã có)
  *   run --seconds S --clients C [--lanes L] [--verify-timeout-s T]
- *   run --seconds S --rate R --max-inflight N [--lanes L] [--verify-timeout-s T]
+ *   run --seconds S --rate R --max-inflight N [--mix random|balanced] [--lanes L] [--verify-timeout-s T]
  * </pre>
  *
  * Kết nối: biến môi trường {@code BZN_JDBC_URL} (khoá {@code jdbc-uri} của secret {@code wallet-db-app} do
@@ -72,6 +72,7 @@ public final class CellDrill {
     private static final long INITIAL = 1_000_000_000;
 
     private final WalletDb db;
+    private final boolean balanced;
     private int players;
     private AtomicLongArray model;
     private DrillReceipts acked;
@@ -91,8 +92,13 @@ public final class CellDrill {
     private record FixedRateResult(int rate, int maxInFlight, FixedRateLoad.Dispatches sent, DrillWindows samples) {
     }
 
-    private CellDrill(WalletDb db) {
+    private CellDrill(WalletDb db, String mix) {
         this.db = db;
+        balanced = switch (mix) {
+            case "balanced" -> true;
+            case "random" -> false;
+            default -> throw new IllegalArgumentException("mix phải là random hoặc balanced");
+        };
     }
 
     public static void main(String[] args) throws Exception {
@@ -113,7 +119,7 @@ public final class CellDrill {
         db.ds.setConnectTimeout(5);
         db.ds.setSocketTimeout(15);
         db.ds.setTcpKeepAlive(true);
-        CellDrill drill = new CellDrill(db);
+        CellDrill drill = new CellDrill(db, opt.getOrDefault("mix", "random"));
         switch (args.length == 0 ? "" : args[0]) {
             case "setup" -> drill.setup(Integer.parseInt(opt.getOrDefault("players", "20000")));
             case "run" -> drill.run(Integer.parseInt(opt.getOrDefault("seconds", "60")),
@@ -242,7 +248,7 @@ public final class CellDrill {
         };
         try {
             while (!stop.get()) {
-                action(rnd, hardDeadline, System.nanoTime(), sample);
+                action(rnd, hardDeadline, System.nanoTime(), sample, null);
                 if (System.nanoTime() >= hardDeadline) {
                     return;
                 }
@@ -252,30 +258,31 @@ public final class CellDrill {
         }
     }
 
-    private boolean action(SplittableRandom rnd, long deadline, long scheduled, LongConsumer sample) throws Exception {
+    private DrillMix action(SplittableRandom rnd, long deadline, long scheduled, LongConsumer sample,
+                            DrillMix planned) throws Exception {
         long user = FIRST + rnd.nextInt(players);
-        int cur = rnd.nextInt(5) == 0 ? CHIP : VND;
+        int cur = planned == null ? (rnd.nextInt(5) == 0 ? CHIP : VND) : planned.currency;
         int i = idx(user, cur);
         long bet = 100 + rnd.nextInt(901);
-        if (rnd.nextInt(100) < 70) {
+        if (planned == null ? rnd.nextInt(100) < 70 : planned.spin) {
             long win = rnd.nextInt(4) == 0 ? bet * rnd.nextInt(5) : 0;
             var spin = new WalletRequest.Spin(IDS.next(), IDS.next(), user, cur, GAME, POT, bet, win, bet / 100);
             WalletResult r = call(spin, deadline, scheduled, sample);
             if (r == null || !committed(r)) {
                 trackFailure(r, i);
-                return false;
+                return null;
             }
             model.addAndGet(i, win - bet);
             acked.add(spin.txId(), TxState.COMMITTED);
             okNow();
-            return true;
+            return DrillMix.of(true, cur);
         }
         var hold = new WalletRequest.Hold(IDS.next(), user, cur, GAME, bet, Clock.system().millis() + 600_000);
         WalletResult r = call(hold, deadline, scheduled, sample);
         if (r == null || r.state() != TxState.PENDING
                 || r.status() != WalletStatus.OK && r.status() != WalletStatus.DUPLICATE) {
             trackFailure(r, i);
-            return false;
+            return null;
         }
         okNow();
         long payout = rnd.nextBoolean() ? bet * 2 : 0;
@@ -285,7 +292,7 @@ public final class CellDrill {
                     System.nanoTime(), sample);
             if (settled == null || !committed(settled)) {
                 trackFailure(settled, i);
-                return false;
+                return null;
             }
             model.addAndGet(i, payout - bet);
             expected = TxState.POSTED;
@@ -293,7 +300,7 @@ public final class CellDrill {
             acked.add(hold.txId(), expected);
         }
         okNow();
-        return true;
+        return DrillMix.of(false, cur);
     }
 
     private void trackFailure(WalletResult result, int account) {
@@ -332,6 +339,9 @@ public final class CellDrill {
             throws Exception {
         if (seconds <= 0 || clients <= 0 || lanes <= 0 || verifyTimeoutS <= 0 || rate < 0 || maxInFlight <= 0) {
             throw new IllegalArgumentException("tham số tải phải dương hoặc rate=0 cho vòng kín");
+        }
+        if (balanced && (rate == 0 || (long) seconds * rate % 50 != 0)) {
+            throw new IllegalArgumentException("balanced cần lịch cố định theo bội số của 50 lượt");
         }
         var windows = rate > 0 ? new DrillWindows(seconds, rate) : null;
         try (var receipts = new DrillReceipts((long) seconds * rate)) {
@@ -380,9 +390,9 @@ public final class CellDrill {
                         samples.dispatch((System.nanoTime() - target) / 1_000);
                         if (failed.get() != null) return;
                         try {
-                            if (action(new SplittableRandom(seq), deadline, target, micros -> samples.api(offset, micros))) {
-                                samples.finish(offset, System.nanoTime() - startNanos);
-                            }
+                            var kind = action(new SplittableRandom(seq), deadline, target,
+                                    micros -> samples.api(offset, micros), balanced ? DrillMix.balanced(seq) : null);
+                            if (kind != null) samples.finish(offset, System.nanoTime() - startNanos, kind);
                         } catch (Exception e) {
                             failed.compareAndSet(null, e);
                         }
