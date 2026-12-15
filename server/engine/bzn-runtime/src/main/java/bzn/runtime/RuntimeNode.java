@@ -174,10 +174,11 @@ public final class RuntimeNode implements AutoCloseable {
             blocking.execute(() -> {
                 try {
                     List<String> live = store.liveNodes(cell);
-                    List<RoomHead> candidates = store.roomsToClaim(node);
+                    var plan = store.claimPlan(node);
+                    List<RoomHead> candidates = plan.candidates();
                     List<RoomHead> toClaim = acceptedRooms == null ? candidates
                             : candidates.stream().filter(head -> acceptedRooms.contains(head.roomId())).toList();
-                    toAgent(() -> agent.onScanned(live, toClaim));
+                    toAgent(() -> agent.onScanned(live, toClaim, plan.draining()));
                 } catch (JournalUnavailableException e) {
                     // lần quét sau
                 }

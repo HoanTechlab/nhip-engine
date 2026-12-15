@@ -83,6 +83,11 @@ public final class BetRoomCodec {
         return new JournalRecord(recordId, HANDOFF_READY, write(out -> { }));
     }
 
+    /** 01 01 phân biệt phòng đã xử lý hết tiền với phòng chỉ sẵn sàng trao chủ. */
+    static JournalRecord drained(UUID recordId) {
+        return new JournalRecord(recordId, HANDOFF_READY, write(out -> out.writeByte(1)));
+    }
+
     static JournalRecord settlement(UUID recordId, UUID transferId, long payout) {
         return new JournalRecord(recordId, SETTLEMENT, write(out -> {
             uuid(out, transferId);

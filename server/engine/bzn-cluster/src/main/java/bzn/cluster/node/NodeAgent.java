@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -112,6 +113,10 @@ public final class NodeAgent {
     }
 
     public void onScanned(List<String> liveNodes, List<RoomHead> toClaim) {
+        onScanned(liveNodes, toClaim, Set.of());
+    }
+
+    public void onScanned(List<String> liveNodes, List<RoomHead> toClaim, Set<Long> draining) {
         if (!running || !leaseFresh()) {
             return;
         }
@@ -122,7 +127,7 @@ public final class NodeAgent {
             long room = head.roomId();
             HostHandle local = hosted.get(room);
             if (local != null) {
-                local.observeEpoch(head.ownerEpoch());
+                local.observeOwner(head.ownerEpoch(), draining.contains(room));
                 continue;
             }
             String winner = Rendezvous.winner(room, members);

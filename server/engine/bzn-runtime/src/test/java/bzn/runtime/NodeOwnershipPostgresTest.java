@@ -262,6 +262,71 @@ class NodeOwnershipPostgresTest {
     }
 
     @Test
+    void drainParksOnlyCleanRoomsAndFencesStaleClaimsUntilReopened() throws SQLException {
+        store.createRoom(71);
+        store.createRoom(72);
+        try (var c = ds.getConnection(); var sql = c.createStatement()) {
+            sql.execute("""
+                    INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms)
+                    VALUES(71,'manual',1,'manual',1,0),(72,'manual',1,'manual',1,0)
+                    """);
+            var engine = node("drain");
+            await("chủ nhận cả hai phòng", () -> serving(engine, 71) && serving(engine, 72));
+            var held = place(engine, 72, HostRig.bet(1, 1, 100));
+            assertThat(held.status()).isEqualTo(BetStatus.HELD);
+            sql.execute("SELECT bzn_control_room(72,'DRAIN','','Dừng phòng còn tiền')");
+            sql.execute("SELECT bzn_control_room(71,'DRAIN','','Dừng phòng sạch')");
+            await("trả phòng sạch", () -> store.head(71).orElseThrow().ownerNode() == null);
+            var parked = store.head(71).orElseThrow();
+            assertThat(store.readAfter(71, 0).getLast().payload()).containsExactly(1, 1);
+            assertThat(store.roomsToClaim("drain")).extracting(RoomHead::roomId).doesNotContain(71L);
+            assertThat(store.fence(71, "late", parked.ownerEpoch())).isEmpty();
+            try (var result = sql.executeQuery("SELECT bzn_room_fence(71,'late',owner_epoch) IS NULL FROM room_head WHERE room_id=71")) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.getBoolean(1)).isTrue();
+            }
+            assertThat(store.append(71, parked.ownerEpoch(), parked.lastSeq(),
+                    UUID.randomUUID(), BetRoomCodec.HANDOFF_READY, new byte[]{1})).isEmpty();
+            sql.execute("SELECT bzn_control_room(71,'CLOSE','','Đã trả phòng')");
+            assertThat(store.fence(71, "late", parked.ownerEpoch())).isEmpty();
+            assertThat(store.roomsToClaim("drain")).extracting(RoomHead::roomId).doesNotContain(71L);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    sql.execute("SELECT bzn_control_room(71,'DRAIN','','Lặp lại')"))
+                    .isInstanceOf(SQLException.class).hasMessageContaining("already closed");
+            assertThat(store.head(72).orElseThrow().ownerNode()).isEqualTo("drain");
+            assertThat(statuses(engine, 72)).containsEntry(held.transferId(), BetLedger.Status.HELD);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    sql.execute("SELECT bzn_control_room(72,'CLOSE','','Còn tiền')"))
+                    .isInstanceOf(SQLException.class).hasMessageContaining("not drained");
+            sql.execute("SELECT bzn_control_room(71,'OPEN','','Nhận lại')");
+            await("nhận lại với thế hệ mới", () -> serving(engine, 71)
+                    && store.head(71).orElseThrow().ownerEpoch() > parked.ownerEpoch());
+            assertThat(errors).isEmpty();
+        }
+    }
+
+    @Test
+    void oldHandoffWithoutConfirmationIsInsufficientForClosure() throws SQLException {
+        store.createRoom(73);
+        try (var c = ds.getConnection(); var sql = c.createStatement()) {
+            sql.execute("""
+                    INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms)
+                    VALUES(73,'manual',1,'manual',1,0)
+                    """);
+            var epoch = store.fence(73, "before", 0).orElseThrow();
+            var record = BetRoomCodec.handoffReady(UUID.randomUUID());
+            assertThat(store.append(73, epoch, 0, record.recordId(), record.kind(), record.payload())).hasValue(1);
+            assertThat(store.release(73, "before", epoch)).isTrue();
+            sql.execute("SELECT bzn_control_room(73,'DRAIN','','Thử bàn giao cũ')");
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    sql.execute("SELECT bzn_control_room(73,'CLOSE','','Thiếu xác nhận')"))
+                    .isInstanceOf(SQLException.class).hasMessageContaining("not drained");
+            assertThat(store.roomsToClaim("next")).extracting(RoomHead::roomId).contains(73L);
+            assertThat(store.fence(73, "next", epoch)).hasValue(epoch + 1);
+        }
+    }
+
+    @Test
     void ts1_7_plannedHandoffBetweenRoundsKeepsEveryBet() throws SQLException {
         List<Long> rooms = List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L);
         rooms.forEach(store::createRoom);

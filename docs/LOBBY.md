@@ -65,24 +65,30 @@ nằm ở ví. Lệnh tiền dùng UUIDv7 ổn định cho cả lần thử lạ
 hướng dẫn của máy chủ. Khi mất phản hồi, giữ nguyên cả mã và nội dung. Gói mạng thực hiện điều này
 qua `sendAction`. Không tạo mã mới cho cùng lần nhấn.
 
-## Tạm dừng một phòng
+## Quản lý sảnh và phòng
 
-Với bản có bàn hai người, áp dụng đủ lược đồ phòng đến V15 và ví đến V10 trước khi nâng dịch vụ. Dùng kết nối quản trị được phép vào đúng
-cơ sở dữ liệu journal. Ví dụ trong psql dưới đây dùng phòng thử 17. Kiểm tra mã phòng, tên module
-và phiên bản bằng câu đọc đầu tiên trước khi chọn thay đổi. Mỗi lần cập nhật cần trả về đúng một dòng.
+Nâng lược đồ phòng đến V20 và ví đến V12 trước khi dùng bản này. Khi vận hành trên nhiều nút, chờ tất cả máy chủ phòng hỗ trợ dấu xác nhận mới trước khi yêu cầu đóng. Dùng vai trò vận hành được cấp quyền thực thi hàm quản lý. Các câu dưới đây minh họa từng bước với phòng thử 17 trong psql. Chỉ thực hiện bước kế tiếp khi điều kiện đã đủ.
 
 ```sql
 \set room 17
-SELECT room_id, module_id, rules_version, accepting, notice
-FROM room_module WHERE room_id = :room;
-
-UPDATE room_module SET accepting = false, notice = 'Đang bảo trì'
-WHERE room_id = :room AND accepting RETURNING room_id, accepting, notice;
-
--- Chỉ mở lại sau khi kiểm tra chủ phòng, nhật ký và các khoản dở.
-UPDATE room_module SET accepting = true, notice = ''
-WHERE room_id = :room AND NOT accepting RETURNING room_id, accepting, notice;
+SELECT s.*,m.draining,m.notice FROM engine_room_status s JOIN room_module m USING(room_id)
+WHERE room_id=:room;
 ```
+
+1. Kiểm tra đúng phòng và phiên bản luật. Dừng cấp chỗ và nhận lệnh chơi mới bằng `SELECT bzn_control_room(:room,'DRAIN','Đang bảo trì','Bảo trì theo lịch');`. Phòng đang chơi vẫn xử lý kết quả và hoàn trả. Chạy lại câu đọc trạng thái ở trên để theo dõi.
+2. Chờ `seats`, `active_entries` và `pending_hands` về 0, `owner_node` trống. Kiểm tra thêm bằng `SELECT bzn_room_drained(room_id,owner_epoch,last_seq) FROM engine_room_status WHERE room_id=:room;`. Ván thủ công còn giữ tiền cần được chốt qua luật của trò. Chỉ dấu trao chủ thông thường chưa đủ cho phép đóng.
+3. Khi điều kiện đã đủ, dùng `SELECT bzn_control_room(:room,'CLOSE','','Đã xử lý xong');`. Phòng đóng không hiện ở sảnh và không được cấp chủ. Nếu còn khoản dở, để tiến trình xử lý tiếp và kiểm tra lại. Không sửa tay quyền chủ.
+4. Khi cho chơi trở lại, dùng `SELECT bzn_control_room(:room,'OPEN','','Kết thúc bảo trì');`. Đợi chủ mới có hiệu lực trước khi công bố sẵn sàng. Có thể dùng OPEN để hủy yêu cầu dừng đang chờ.
+
+## Quản lý người chơi và trò chuyện
+
+Dùng `bzn_control_player` với mã người chơi, hành động và lý do. `REVOKE` chặn quyền chơi của phiên cũ. `SUSPEND` ngăn chơi cả khi đăng nhập mới. `RESTORE` cho phép đăng nhập lại sau mốc khôi phục. Lệnh đã nhận trước khi thu hồi có thể hoàn tất. Việc thu hồi quyền chơi vẫn cho phép xem sảnh và số dư. Tra lịch sử quản lý tại `engine_control_audit`.
+
+Kênh số 0 là sảnh, mã dương là từng phòng. Cấp quyền theo cặp kênh và tài khoản trong `chat_moderator`. Quyền sảnh độc lập với quyền phòng. Chỉ thành viên đã vào phòng mới có thể dùng kênh của phòng đó. Thư viện cung cấp `chat`, `history`, `watchChat` và `moderate`. Hủy theo dõi khi rời kênh, đọc lại lịch sử khi nối lại. Mỗi kênh giữ 50 tin gần nhất, mỗi tài khoản gửi tối đa một tin mỗi giây tính chung các kênh.
+
+Người kiểm duyệt có thể tắt tiếng từ 1 đến 86.400 giây, mở tiếng hoặc thu hồi một tin bằng mã. Ghi lý do từ 1 đến 160 ký tự. Kiểm tra `chat_audit` để tra ai thao tác và `chat_mute` để kiểm thời hạn. Danh sách cụm từ bị chặn nằm trong `chat_blocked_phrase`. Không dùng quyền vận hành ví cho kiểm duyệt.
+
+## Kiểm tra sau thay đổi
 
 Sảnh hiển thị trạng thái khi đọc lại. Lệnh chơi mới bị chặn tại giao dịch ghi nhật ký. Khoản đã ghi
 ý định vẫn có thể được giải quyết. Không xoá lịch sử, đổi cấu hình luật, sửa số dư hay chuyển chủ bằng tay.
