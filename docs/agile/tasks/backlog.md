@@ -9,8 +9,8 @@
 | K3a · Chat | `35342cb` | Có hai kênh, lịch sử, tắt tiếng, thu hồi, cấp quyền độc lập. Cần đo phát rộng trên cụm đích |
 | K2 · Phòng | `d747218` | Đã mô phỏng 100.000 vé, kiểm ghi lô có rào. Chờ L2 thật |
 | K3 · Sảnh | `08e7c22` | Đã thử giữ nhanh, hết chỗ, gọi lặp và vào lại qua cổng khác |
-| K4 · Vận hành | `d93070d` | Tự trả chủ khi đã chốt hết, đóng và mở lại, thu hồi thử 1.000 tài khoản ở kho phòng theo 0049. Chờ đo trên nhiều cổng |
-| K5 · Ví | `65d2610`, `b85e9e4` | Đã giảm độ trễ tra hũ. Tra lịch sử cá nhân và bàn ký quỹ, hoàn toàn phần một lần chuyển thử qua hai người duyệt. Chưa có số liệu tải khi đối soát diện rộng |
+| K4 · Vận hành | `d93070d`, `b99d2a8` | Tự trả chủ khi đã chốt hết, đóng và mở lại, thu hồi thử 1.000 tài khoản ở kho phòng theo 0049. Chờ đo trên nhiều cổng |
+| K5 · Ví | `65d2610`, `b85e9e4` | Đã giảm độ trễ tra hũ, tra theo chỉ mục người chơi, kiểm lịch sử cá nhân và bàn ký quỹ, hoàn toàn phần một lần chuyển thử qua hai người duyệt. Chưa có số liệu tải khi đối soát diện rộng |
 | K6 · Cách ly | `94e2341`, `e28de8c` | Đã kiểm 40 bàn, 80 ghế đổi chủ ví và 64 khoản bị khóa. Cần diễn tập hai cụm tách máy theo 0048 |
 | K7 · Nghiệm thu | Chưa chốt | Cần hạ tầng ghi bền độc lập, sàng lọc L3 trước L2, chạy L1 riêng và đo phục hồi F1–F3. L4 cần đủ sáu kiểu |
 

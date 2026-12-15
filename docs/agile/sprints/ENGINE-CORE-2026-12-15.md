@@ -103,3 +103,7 @@ Giữ khóa thao tác trước khi thu hồi phiên rồi phát sinh mốc cấp
 Thao tác vận hành và quyền kiểm duyệt được mô tả trong [hướng dẫn sảnh](../../LOBBY.md).
 
 Đã chạy lại 40 bàn với lệnh ngừng nhận giữa ván trên một bàn. Dù đã trả quyền chủ, CLOSE vẫn bị từ chối khi còn hai ghế ký quỹ. Chỉ sau khi chốt xong và hoàn trả đầy đủ mới đóng được. Bộ kiểm thử sau V20 đạt 243 bài Java, 133 bài TypeScript, 2 bài Python, kiểm kiểu và kiểm tương thích giao thức.
+
+## K5 · Dùng chỉ mục người chơi khi phân trang sổ ví
+
+Trong kho thử với 20.000 người có số dư đầu và thêm một tài khoản loại tiền thứ hai, kế hoạch truy vấn chung trước khi sửa lọc bỏ 40.001 bút toán để trả một giao dịch. Truy vấn mới dùng chỉ mục theo tài khoản và lọc bỏ 0 dòng. Sau 62 lượt chơi, đọc ba trang được đủ 63 giao dịch gồm khoản đầu, không trùng. Mã của người chơi khác, loại tiền khác hoặc đúng cận trên đều không trả giao dịch đó. Đối chiếu số dư và sổ đạt.
