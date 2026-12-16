@@ -56,6 +56,8 @@ public final class LobbyRoutes implements AutoCloseable {
     private final LobbyPages catalog;
     private final LobbyJobs chat = new LobbyJobs("chat", 4, 320, 64);
     private final LobbyJobs seats = new LobbyJobs("seats", 2, 128, 64);
+    // Báo hiệu thoại không chờ chat hay ghế. Khóa theo người nên tín hiệu của một máy vẫn giữ thứ tự.
+    private final LobbyJobs voiceJobs = new LobbyJobs("voice", 2, 512, 16);
     private static final long QUEUE_NANOS = 1_000_000_000L;
 
     public LobbyRoutes(Connection nats, DataSource db, Clock clock) {
@@ -119,7 +121,7 @@ public final class LobbyRoutes implements AutoCloseable {
                 case SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE ->
                         submit(inbox, seats, -user, () -> MatchReplay.page(db, message, frame, user));
                 case SystemOp.SYSTEM_OP_ROOM_VOICE_VALUE ->
-                        submit(inbox, chat, frame.getRoom(), () -> voice.handle(db, nats, message, frame, user));
+                        submit(inbox, voiceJobs, user, () -> voice.handle(db, nats, message, frame, user));
                 case SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE ->
                         submit(inbox, chat, frame.getRoom(), () -> TeamChat.handle(db, nats, message, frame, user));
                 case SystemOp.SYSTEM_OP_TABLE_VALUE ->
@@ -233,11 +235,13 @@ public final class LobbyRoutes implements AutoCloseable {
         catalog.stopAccepting();
         chat.stopAccepting();
         seats.stopAccepting();
+        voiceJobs.stopAccepting();
         nats.closeDispatcher(updates);
         reports.close();
         catalog.close();
         chat.close();
         seats.close();
+        voiceJobs.close();
         hosted.close();
     }
 }

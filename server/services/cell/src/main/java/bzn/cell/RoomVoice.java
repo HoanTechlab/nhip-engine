@@ -18,18 +18,49 @@ import io.nats.client.Message;
 import io.nats.client.impl.Headers;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.StringJoiner;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.sql.DataSource;
 
-/** Báo hiệu cuộc gọi, không lưu SDP hay luồng âm thanh. Mỗi lệnh đều kiểm lại ghế dưới khóa phòng. */
+/**
+ * Báo hiệu cuộc gọi, không lưu SDP hay luồng âm thanh. Mỗi lệnh kiểm lại quyền trên dữ liệu đã commit mới nhất.
+ * Báo hiệu không ghi dữ liệu nên không giữ khóa phòng, tránh tranh khóa với nước đi và biểu quyết (ADR-0066).
+ */
 final class RoomVoice {
+    /** Số tín hiệu một người được gửi liên tiếp và tốc độ hồi lại mỗi giây. Đủ cho một lần vào phòng tám ghế. */
+    static final int BURST = 24;
+    static final double REFILL_PER_SECOND = 4;
+    private static final int CACHE_LIMIT = 8192;
+    private static final String ROSTER = """
+            SELECT m.user_id,m.membership_id,p.revoked_ms
+              FROM hosted_member m JOIN lobby_seat s USING(room_id,user_id)
+              LEFT JOIN player_access p USING(user_id)
+             WHERE m.room_id=? AND m.role='PLAYER' AND m.idle_until>clock_timestamp()
+               AND s.released_ms IS NULL AND s.confirmed AND p.suspended IS NOT TRUE
+               AND NOT EXISTS (SELECT FROM chat_mute t WHERE t.room_id=m.room_id
+                       AND t.user_id=m.user_id AND t.until_at>clock_timestamp())
+             ORDER BY m.user_id LIMIT 9
+            """;
+
     private final Map<Long, HostedRooms.Binding> matches;
     private final Clock clock;
     private final boolean local;
     private final VoiceRelay relay;
+    private final Map<Long, Speakers> speakers = new ConcurrentHashMap<>();
+    private final Map<Long, Bucket> buckets = new ConcurrentHashMap<>();
+
+    private record Speakers(long match, long version, List<Long> ids) {}
+
+    private record Member(long id, String membership, String audience) {}
+
+    private static final class Bucket {
+        double tokens = BURST;
+        long at;
+    }
 
     RoomVoice(Map<Long, HostedRooms.Binding> matches, Clock clock, boolean local) {
         this.matches = Map.copyOf(matches);
@@ -49,6 +80,7 @@ final class RoomVoice {
                 String sdp = in.getSdp();
                 if (in.getPeer() <= 0 || in.getPeer() == user || HostedRooms.uuid(in.getPeerCallId()) == null
                         || HostedRooms.uuid(in.getExchangeId()) == null || !sdp.startsWith("v=0")
+                        || in.getRestart() && in.getKind() != VoiceKind.VOICE_KIND_OFFER
                         || sdp.lines().filter(line -> line.startsWith("m=")).count() != 1
                         || sdp.lines().noneMatch(line -> line.startsWith("m=audio "))
                         || !local && sdp.lines().anyMatch(line -> line.startsWith("a=candidate:")
@@ -57,11 +89,28 @@ final class RoomVoice {
             }
             case VOICE_KIND_JOIN, VOICE_KIND_PRESENCE, VOICE_KIND_LEAVE -> {
                 if (in.getPeer() != 0 || !in.getPeerCallId().isEmpty() || !in.getExchangeId().isEmpty()
-                        || !in.getSdp().isEmpty()) throw new IllegalArgumentException();
+                        || !in.getSdp().isEmpty() || in.getRestart()) throw new IllegalArgumentException();
                 yield false;
             }
             default -> throw new IllegalArgumentException();
         };
+    }
+
+    /** Giới hạn theo người trên nút này. Một lần báo hiện diện tạo bảy tin nhắn nên không để một máy gửi dồn. */
+    boolean admit(long user, long now) {
+        if (buckets.size() > 65_536) buckets.values().removeIf(b -> now - b.at > 60_000);
+        var bucket = buckets.computeIfAbsent(user, ignored -> {
+            var b = new Bucket();
+            b.at = now;
+            return b;
+        });
+        synchronized (bucket) {
+            bucket.tokens = Math.min(BURST, bucket.tokens + Math.max(0, now - bucket.at) * REFILL_PER_SECOND / 1000);
+            bucket.at = now;
+            if (bucket.tokens < 1) return false;
+            bucket.tokens -= 1;
+            return true;
+        }
     }
 
     Envelope handle(DataSource db, io.nats.client.Connection bus, Message message, Envelope frame, long user)
@@ -74,38 +123,29 @@ final class RoomVoice {
         if (binding == null || !(binding.rules() instanceof StateRules.Voice) || !enabled()) {
             return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
         }
+        if (!admit(user, clock.millis())) return error(ErrorCode.ERROR_CODE_RATE_LIMITED);
+        var membership = HostedRooms.membership(message);
+        if (membership == null) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
         var access = VoiceAccess.newBuilder();
         var recipients = new StringJoiner(",");
+        // Tự động commit từng câu lệnh, không khóa dòng. Ba truy vấn đọc theo khóa chính và chỉ mục của phòng.
         try (var c = db.getConnection()) {
-            c.setAutoCommit(false);
-            try {
-                if (HostedRooms.membership(message) == null || !RequestUser.allowed(c, user, message)
-                        || !HostedRooms.allowed(c, message, room, user, true, false)) {
-                    return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
-                }
-                List<Long> active = speakers(c, room, binding);
-                try (var q = query(c, """
-                        SELECT m.user_id,concat_ws('=',m.membership_id,p.revoked_ms)
-                          FROM hosted_member m JOIN lobby_seat s USING(room_id,user_id)
-                          LEFT JOIN player_access p USING(user_id)
-                         WHERE m.room_id=? AND m.role='PLAYER' AND m.idle_until>clock_timestamp()
-                           AND s.released_ms IS NULL AND s.confirmed AND p.suspended IS NOT TRUE
-                           AND NOT EXISTS (SELECT FROM chat_mute t WHERE t.room_id IN (0,m.room_id)
-                                   AND t.user_id=m.user_id AND t.until_at>clock_timestamp())
-                         LIMIT 9
-                        """, room); var r = q.executeQuery()) {
-                    while (r.next()) {
-                        long id = r.getLong(1);
-                        if (active != null && !active.contains(id)) continue;
-                        access.addPlayers(id);
-                        if (id != user && (!direct || input.getPeer() == id)) recipients.add(r.getString(2));
-                    }
-                }
-                if (access.getPlayersCount() > 8 || !access.getPlayersList().contains(user)
-                        || direct && recipients.length() == 0) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
-                c.commit();
-            } finally {
-                c.rollback();
+            if (!playerAllowed(c, user, RequestUser.issued(message))) {
+                return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+            }
+            List<Long> active = speakers(c, room, binding);
+            boolean self = false;
+            for (var m : roster(c, room)) {
+                if (active != null && !active.contains(m.id())) continue;
+                if (m.id() == user) {
+                    // Mã tham gia cũ sau khi rời và vào lại không còn quyền gửi tín hiệu.
+                    if (!membership.toString().equals(m.membership())) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                    self = true;
+                } else if (!direct || input.getPeer() == m.id()) recipients.add(m.audience());
+                access.addPlayers(m.id());
+            }
+            if (access.getPlayersCount() > 8 || !self || direct && recipients.length() == 0) {
+                return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
             }
         }
         if (input.getKind() == VoiceKind.VOICE_KIND_JOIN) {
@@ -117,27 +157,69 @@ final class RoomVoice {
             headers.add(NatsHeaders.AUDIENCE, recipients.toString());
             var event = VoiceSignal.newBuilder().setKind(input.getKind()).setPeer(user).setCallId(input.getCallId())
                     .setMuted(input.getMuted()).setPeerCallId(input.getPeerCallId())
-                    .setExchangeId(input.getExchangeId()).setSdp(input.getSdp()).build();
+                    .setExchangeId(input.getExchangeId()).setSdp(input.getSdp()).setRestart(input.getRestart()).build();
             bus.publish(Subjects.roomOut(room), headers, Envelope.newBuilder().setRoom(room)
                     .setOp(SystemOp.SYSTEM_OP_VOICE_EVENT_VALUE).setBody(event.toByteString()).build().toByteArray());
         }
         return Envelope.newBuilder().setBody(access.build().toByteString()).build();
     }
 
+    /**
+     * Danh sách ghế được nghe và nói. Dùng chung cho ảnh chụp phòng và báo hiệu để giao diện không hiện quyền
+     * mà máy chủ sẽ từ chối. speakers=null khi phòng chưa vào ván.
+     */
+    static List<Long> eligible(Connection c, long room, List<Long> speakers) throws SQLException {
+        var ids = new ArrayList<Long>();
+        for (var m : roster(c, room)) if (speakers == null || speakers.contains(m.id())) ids.add(m.id());
+        return ids;
+    }
+
+    private static List<Member> roster(Connection c, long room) throws SQLException {
+        var members = new ArrayList<Member>();
+        try (var q = query(c, ROSTER, room); var r = q.executeQuery()) {
+            while (r.next()) {
+                String id = r.getString(2);
+                Object revoked = r.getObject(3);
+                members.add(new Member(r.getLong(1), id, revoked == null ? id : id + "=" + revoked));
+            }
+        }
+        return members;
+    }
+
+    private static boolean playerAllowed(Connection c, long user, long issued) throws SQLException {
+        try (var q = query(c, "SELECT bzn_player_allowed(?,?)", user, issued); var r = q.executeQuery()) {
+            return r.next() && r.getBoolean(1);
+        }
+    }
+
     // null biểu thị phòng đang chờ. Trong ván luôn lọc theo danh sách do luật trả về.
-    private static List<Long> speakers(Connection c, long room, HostedRooms.Binding binding) throws SQLException {
+    // Trạng thái riêng chỉ được đọc và giải mã khi số ván hoặc phiên bản trận đổi so với lần trước.
+    private List<Long> speakers(Connection c, long room, HostedRooms.Binding binding) throws SQLException {
+        var cached = speakers.get(room);
         try (var q = query(c, """
-                SELECT h.active,a.module_id,a.binding_id,a.rules_version,a.private_state,a.stage
+                SELECT h.active,a.module_id,a.binding_id,a.rules_version,a.stage,a.match_no,a.version,
+                       CASE WHEN a.match_no IS DISTINCT FROM ? OR a.version IS DISTINCT FROM ? THEN a.private_state END
                   FROM hosted_room h JOIN room_seating s USING(room_id)
                   LEFT JOIN hosted_match a ON h.active AND a.room_id=h.room_id
                    AND a.group_id=h.group_id AND a.match_no=h.last_match WHERE h.room_id=? AND s.capacity<=8
-                """, room); var r = q.executeQuery()) {
+                """, cached == null ? -1L : cached.match(), cached == null ? -1L : cached.version(), room);
+             var r = q.executeQuery()) {
             if (!r.next()) return List.of();
-            if (!r.getBoolean(1)) return null;
-            byte[] state = r.getBytes(5);
+            if (!r.getBoolean(1)) {
+                if (cached != null) speakers.remove(room);
+                return null;
+            }
             if (!binding.module().equals(r.getString(2)) || !Objects.equals(binding.pin(), r.getObject(3))
-                    || binding.rules().version() != r.getInt(4) || state == null || !"PLAYING".equals(r.getString(6))) return List.of();
-            return ((StateRules.Voice) binding.rules()).speakers(state);
+                    || binding.rules().version() != r.getInt(4) || !"PLAYING".equals(r.getString(5))) return List.of();
+            long match = r.getLong(6), version = r.getLong(7);
+            byte[] state = r.getBytes(8);
+            if (state == null) {
+                return cached != null && cached.match() == match && cached.version() == version ? cached.ids() : List.of();
+            }
+            List<Long> ids = List.copyOf(((StateRules.Voice) binding.rules()).speakers(state));
+            if (speakers.size() >= CACHE_LIMIT) speakers.clear();
+            speakers.put(room, new Speakers(match, version, ids));
+            return ids;
         }
     }
 }

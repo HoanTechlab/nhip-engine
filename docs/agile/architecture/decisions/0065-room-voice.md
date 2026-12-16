@@ -15,3 +15,5 @@ Thư viện `@bzn/voice` dùng tín hiệu có kiểu của `@bzn/net`, quản l
 Kết nối theo từng cặp đơn giản cho phòng 2–8 ghế. Ứng dụng phát hành chỉ kết nối qua TURN với quyền tạm thời. Số luồng tăng theo bình phương số người, chi phí chuyển tiếp và tải phát trên điện thoại cần được đo riêng. Kiểm quyền báo hiệu không tương đương với kiểm soát máy chủ ở từng gói âm thanh. Chọn kiến trúc chuyển tiếp chọn lọc từng luồng khi cần cưỡng chế đóng đường truyền hoặc hỗ trợ phòng lớn.
 
 Cách cấu hình, giới hạn và thử lại nằm trong [hướng dẫn thoại](../../../VOICE.md).
+
+Phần báo hiệu dưới khóa phòng và dùng hàng đợi chat được sửa ở [0066](0066-voice-efficiency.md).

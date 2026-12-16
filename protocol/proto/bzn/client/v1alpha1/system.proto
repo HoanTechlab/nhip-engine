@@ -512,6 +512,8 @@ message VoiceSignal {
   string exchange_id = 5;
   string sdp = 6;
   bool muted = 7;
+  // Đề nghị dò lại đường ICE trên kết nối đang có, giữ nguyên luồng tiếng.
+  bool restart = 8;
 }
 
 message VoiceAccess {
@@ -520,4 +522,6 @@ message VoiceAccess {
   string username = 3;
   string credential = 4;
   bool local_only = 5;
+  // Thời hạn của tài khoản TURN. Máy khách xin lại khi đã dùng ba phần tư thời hạn.
+  uint32 ttl_seconds = 6;
 }

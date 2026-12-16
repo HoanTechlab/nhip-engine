@@ -568,11 +568,9 @@ public final class HostedRooms implements AutoCloseable {
             }
         }
         if (withVoice && view.getCapacity() <= 8) {
-            for (var member : view.getMembersList()) {
-                if (member.getSeated() && member.getRole() == RoomRole.ROOM_ROLE_PLAYER
-                        && (!playing || speakers.contains(member.getUserId()))) view.addVoicePlayers(member.getUserId());
-            }
-            if (!view.getVoicePlayersList().contains(user)) view.clearVoicePlayers();
+            // Cùng điều kiện với báo hiệu: ghế đã xác nhận, còn hạn ngồi, không bị đình chỉ hoặc cấm chat trong phòng.
+            var voice = RoomVoice.eligible(c, room, playing ? speakers : null);
+            if (voice.contains(user)) view.addAllVoicePlayers(voice);
         }
     }
 
