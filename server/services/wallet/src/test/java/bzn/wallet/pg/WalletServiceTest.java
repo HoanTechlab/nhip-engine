@@ -496,10 +496,19 @@ class WalletServiceTest {
     void settleBeforeExpiryWins() throws Exception {
         long u = newPlayer(1_000);
         UUID tx = IDS.next();
-        WalletRequest.Hold h = new WalletRequest.Hold(tx, u, VND, GAME, 100, Clock.system().millis() + 150);
-        assertResult(await(svc.submit(h)), WalletStatus.OK, TxState.PENDING);
+        UUID pending = IDS.next();
+        assertResult(await(svc.submit(hold(tx, u, 100))), WalletStatus.OK, TxState.PENDING);
+        assertResult(await(svc.submit(hold(pending, u, 100))), WalletStatus.OK, TxState.PENDING);
         assertResult(await(svc.submit(new WalletRequest.Settle(tx, u, 250))), WalletStatus.OK, TxState.POSTED);
-        Thread.sleep(300);
+
+        // Đưa cả hai tới hạn sau khi đã chốt. Khoản còn chờ chứng minh đúng phân vùng đã được quét.
+        try (Connection c = db.connect(); var due = c.prepareStatement(
+                "UPDATE tx_registry SET expires_at = statement_timestamp() - interval '1 second' WHERE tx_id IN (?,?)")) {
+            due.setObject(1, tx);
+            due.setObject(2, pending);
+            assertThat(due.executeUpdate()).isEqualTo(2);
+        }
+        awaitExpiry(pending);
         assertThat(db.state(tx)).isEqualTo(TxState.POSTED);
         assertResult(await(svc.submit(new WalletRequest.Settle(tx, u, 250))), WalletStatus.DUPLICATE, TxState.POSTED);
         assertThat(await(svc.submit(new WalletRequest.Settle(tx, u, 999))).status()).isEqualTo(WalletStatus.MISMATCH);
