@@ -1,18 +1,40 @@
-# Đề xuất lõi dùng chung cho nhiều trò chơi
+# Kế hoạch engine game dùng chung
 
-Ngày 16/12/2026 · Chờ duyệt · Kế thừa [kế hoạch 1.0](ENGINE-1.0-PLAN.md) và [các tiêu chí lõi](ENGINE-CORE-2026-12-15.md).
+16/12/2026 · Đề xuất để duyệt · Kế thừa [kế hoạch 1.0](ENGINE-1.0-PLAN.md) và [tiêu chí lõi](ENGINE-CORE-2026-12-15.md).
 
-**Tiêu chí kiến trúc.** Nhóm làm trò mới chỉ viết luật, trạng thái và giao diện riêng. Một phòng đố vui nhiều người chạy được khi tắt ví. Một bàn có tiền dùng cùng cơ chế phòng và gắn thêm ví. Thay trò hoặc thay số người chơi không cần sửa lõi. Chỉ dùng luật giả để kiểm thử đợt này.
+**Mục tiêu đầu tiên** là nhóm bạn vào bằng biệt danh, tạo phòng, gửi mã hoặc liên kết, chơi nhiều trận, kết nối lại và xem lịch sử khi tắt ví. Một phòng tồn tại qua nhiều trận. Mỗi trận có mã, danh sách người chơi và phiên bản luật riêng.
 
-| Đợt | Phần dùng chung | Bằng chứng hoàn thành |
-|---|---|---|
-| 1 | Giao diện tích hợp luật, đồng hồ, lưu trạng thái, sự kiện, khôi phục và thư viện máy khách | Nạp hai bộ luật giả từ ngoài lõi. Kiểm độc lập theo lượt và nhiều người trả lời đồng thời. |
-| 2 | Sảnh, tạo và tìm phòng, công khai hoặc riêng tư, chủ phòng, ghế, khách quan sát, chat, mất kết nối và chuyển chủ | Mời theo tài khoản hoặc liên kết có hạn, thu hồi được. Khách chỉ thấy dữ liệu công khai, không chiếm ghế chơi. Tách quyền chủ phòng khỏi quyền máy chủ xử lý phòng. |
-| 3 | Chờ, sẵn sàng, bắt đầu, đang chơi, chốt, kết thúc. Mời ra ngay trước trận hoặc đặt và hủy lịch mời ra cuối trận | Chốt danh sách người chơi lúc bắt đầu. Kiểm tranh chấp với thao tác mời ra, cả khi đổi máy chủ. Lịch tồn tại qua lần kết nối lại. |
-| 4 | Biểu quyết dừng hoặc chơi lại, tách kết quả và điểm theo mã trận | Phiếu chỉ thuộc một trận và một tài khoản đang chơi. Hủy thành công thì bỏ kết quả cũ. Chơi lại cấp mã mới, chặn lệnh và phiếu cũ. |
-| 5 | Ví tùy chọn, giữ tiền, hoàn, quyết toán và đối soát | Phòng chơi vui không gọi ví. Phòng có tiền không thu phí ván hủy, không trừ hai lần. Chặn đảo kết quả đã chốt. |
-| 6 | Đo tải hỗn hợp và phục hồi | Đo lại 128 phòng với 1.024 người, sau đó tăng riêng số phòng, số người và nhịp lệnh. Thử cả một phòng đông, chat đồng thời, mất kết nối và đổi nút. |
+## 1. Phân loại theo hai trục
 
-**Mặc định đề xuất để duyệt.** Mỗi người đang chơi có một phiếu. Chủ phòng chỉ có phiếu nếu tham gia. Cần toàn bộ người chơi đồng ý trong 30 giây. Có phiếu phản đối hoặc hết hạn thì giữ nguyên trận. Khách quan sát không bỏ phiếu. Khi chơi lại, giữ nhóm người chơi và lịch mời ra đến khi dừng hoặc kết thúc hẳn. Chủ phòng không thể tự hủy kết quả.
+| Chế độ sản phẩm | Dịch vụ cần dùng |
+|---|---|
+| Chơi vui cùng bạn bè | Phiên khách hoặc tài khoản, phòng tùy chỉnh, điểm trong trận, chơi tiếp. Không cần ví |
+| Thi đấu xếp hạng | Tài khoản, ghép đối thủ, luật thống nhất, điểm hạng, mùa giải và xử lý bỏ cuộc. Không cần ví |
+| Chơi có tiền | Xác thực, xác nhận mức tham gia và phí, giữ tiền, quyết toán, hoàn và đối soát |
 
-**Vòng lặp ở từng đợt.** Viết điều kiện đạt, thử trường hợp đúng và sai, đo mốc đầu, chỉnh một yếu tố rồi đo lại. Ghi cả lệnh bị từ chối, chưa gửi, trả muộn và độ trễ của 99% yêu cầu. Dừng tăng tải khi sai dữ liệu hoặc máy hạ xung. [Mốc thử hiện tại](../sprints/ENGINE-MULTIROOM-2026-12-16.md) chỉ là tham chiếu cho lượt đo tiếp theo.
+Một trò có thể hỗ trợ nhiều chế độ. Cố định chế độ khi bắt đầu trận. Tham khảo [phòng bạn bè](https://dautri.com/noi-tu), [xếp hạng](https://dautri.com/caro) và [vai trò ẩn](https://dautri.com/ma-soi) trên Đấu Trí.
+
+| Cách chơi | Trạng thái và lịch sử riêng |
+|---|---|
+| Theo lượt | Nước đi, thứ tự, đồng hồ, lý do kết thúc |
+| Đồng thời, như đố vui | Câu hỏi, hạn trả lời, thời điểm trả lời, điểm từng câu |
+| Theo đội hoặc vai trò ẩn | Phe, giai đoạn, hành động và phiếu. Lọc theo quyền cả khi xem lại |
+| Thời gian thực | Trạng thái định kỳ, mốc đồng bộ và sự kiện chính |
+| Lượt tức thời, nhiều bước hoặc theo kỳ | Mã lượt, bước đang dở, hạn chốt và kết quả |
+
+## 2. Thứ tự phát triển
+
+1. **Tài khoản và phiên.** Hồ sơ, biệt danh, thiết bị, hiện diện, khóa tài khoản. Mở hai thiết bị vẫn chỉ có một ghế và một phiếu. Phân biệt mất mạng với bỏ cuộc.
+2. **Sảnh và phòng.** Tạo, tìm và ghép phòng công khai hoặc riêng. Mời theo tài khoản, mã hoặc liên kết có hạn và thu hồi được. Chuyển chủ, quản lý ghế, chat sảnh, phòng và đội. Khách quan sát chỉ thấy phần công khai, không chiếm ghế chơi.
+3. **Trận đấu.** Sẵn sàng, chốt danh sách, chơi, kết thúc hoặc hủy. Máy chủ kiểm lệnh, lượt và thời hạn. Khôi phục đúng trạng thái khi đổi thiết bị hoặc máy chủ. Lệnh gửi lại chỉ có hiệu lực một lần.
+4. **Lịch sử và quản trị.** Tra theo người, trò, phòng, trận. Mỗi trò chọn tóm tắt, diễn biến hoặc phát lại, quyền xem và thời hạn lưu. Giữ dấu vết ván hủy và thao tác quản trị để xử lý tranh chấp.
+5. **Xếp hạng và ví tùy chọn.** Hủy hợp lệ không tính thắng thua, điểm hạng hay phí. Chặn thanh toán trùng và sửa kết quả đã chốt.
+6. **Tích hợp và vận hành.** Chuẩn hóa giao diện viết luật và thư viện máy khách. Giám sát, chống gian lận, cô lập phòng lỗi. Dùng luật giả để chứng minh có thể thay trò mà không sửa lõi. Chưa thêm game.
+
+## 3. Quy tắc phòng đề xuất
+
+- Chủ được mời ra trước trận. Trong trận chỉ được đặt hoặc hủy lịch mời ra cuối trận. Kiểm cả trường hợp lệnh bắt đầu và mời ra đến cùng lúc.
+- Phòng bạn bè mặc định cần toàn bộ người chơi đồng ý trong 30 giây để dừng hoặc chơi lại. Chủ chỉ có phiếu nếu tham gia. Hết hạn hoặc bị phản đối thì trận tiếp tục. Phiếu quản lý trận tách khỏi biểu quyết theo luật trò chơi.
+- Dừng thì hủy kết quả và thực hiện lịch mời ra. Chơi lại dùng mã mới, vô hiệu lệnh và phiếu cũ, giữ lịch mời ra đến khi kết thúc hẳn. Công bố trước điều kiện hủy cho chế độ xếp hạng và có tiền.
+
+**Mỗi đợt đều chạy vòng kiểm thử và tối ưu.** Đo thời gian từ lời mời đến vào trận, thời gian kết nối lại, lệnh mất, bị từ chối, trả muộn và độ trễ của 99% yêu cầu. Đo lại [128 phòng, 1.024 người](../sprints/ENGINE-MULTIROOM-2026-12-16.md) rồi tăng riêng số phòng, người và nhịp lệnh. Mốc cũ có hạ xung, chưa thể cam kết sức tải.
