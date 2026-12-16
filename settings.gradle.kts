@@ -25,5 +25,6 @@ include(
     ":server:services:cell",
     ":server:services:wallet-tb",
     ":server:examples:test-games",
+    ":server:games:spy",
     ":server:architecture-tests",
 )

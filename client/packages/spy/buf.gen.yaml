@@ -1,0 +1,12 @@
+version: v2
+clean: true
+inputs:
+  - directory: ../../../server/games/spy/src/main/proto
+    paths:
+      - ../../../server/games/spy/src/main/proto/bzn/spy/v1/spy.proto
+plugins:
+  - local: protoc-gen-es
+    out: src/gen
+    opt:
+      - target=ts
+      - import_extension=js

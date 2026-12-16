@@ -7,6 +7,8 @@ Bộ kiểm thử có mẫu ván chung, lượt tức thời, bàn hai ghế và
 Với phòng có chủ, xem [đồng hồ lượt và mô phỏng thời gian thực](MATCH-CLOCK.md) để chọn
 `StateRules.Timed` hoặc `StateRules.Realtime`. Cả hai áp dụng cho trận không tiền, kể cả xếp hạng.
 
+[Gián điệp](SPY.md) là ví dụ hoàn chỉnh cho `StateRules.Timed`, `PlayerView` và `Scored`. Luật, dữ liệu giao thức của trò và giao diện nằm trong hai gói riêng. Bản chạy thử nạp luật bằng `ServiceLoader` và dùng phòng có chủ.
+
 ## Dùng bộ thư viện lõi
 
 Từ gốc repo, chạy với JDK 25.

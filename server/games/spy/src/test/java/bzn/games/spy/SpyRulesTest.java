@@ -1,0 +1,181 @@
+package bzn.games.spy;
+
+import static bzn.protocol.spy.v1.Outcome.OUTCOME_CITIZENS;
+import static bzn.protocol.spy.v1.Outcome.OUTCOME_DRAW;
+import static bzn.protocol.spy.v1.Outcome.OUTCOME_SPIES;
+import static bzn.protocol.spy.v1.Phase.PHASE_CLUE;
+import static bzn.protocol.spy.v1.Phase.PHASE_RUNOFF;
+import static bzn.protocol.spy.v1.Phase.PHASE_VOTE;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+import bzn.cluster.room.GameModule;
+import bzn.protocol.spy.v1.Board;
+import bzn.protocol.spy.v1.Hand;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.ServiceLoader;
+import java.util.stream.LongStream;
+import org.junit.jupiter.api.Test;
+
+class SpyRulesTest {
+    private static final List<Long> PLAYERS = List.of(21L, 22L, 23L, 24L);
+    private final SpyRules rules = new SpyRules(List.of(List.of("Cà phê", "Trà sữa")), n -> 0);
+    private byte[] state = rules.begin(PLAYERS);
+
+    private Board board() throws Exception { return Board.parseFrom(rules.view(state)); }
+    private Hand hand(long id) throws Exception { return Hand.parseFrom(rules.forPlayer(state, id)); }
+    private void act(long id, int command, String data) {
+        state = rules.apply(state, id, command, data.getBytes(UTF_8)).state();
+    }
+    private void vote(long id, long target) { act(id, 2, Long.toString(target)); }
+    private void describeAll() throws Exception {
+        while (board().getPhase() == PHASE_CLUE) state = rules.timeout(state);
+    }
+
+    @Test
+    void serviceAndRoster() {
+        assertThat(ServiceLoader.load(GameModule.class)).extracting(GameModule::id).contains("spy");
+        assertThatIllegalArgumentException().isThrownBy(() -> rules.begin(List.of(1L, 2L, 3L)));
+        assertThatIllegalArgumentException().isThrownBy(() -> rules.begin(List.of(1L, 2L, 3L, 1L)));
+        assertThatIllegalArgumentException().isThrownBy(() -> rules.begin(LongStream.range(1, 10).boxed().toList()));
+        assertThatIllegalArgumentException().isThrownBy(() -> rules.scores(state, PLAYERS));
+    }
+
+    @Test
+    void noSecretInPublicStateOrOtherPlayersHand() throws Exception {
+        assertThat(board().hasReveal()).isFalse();
+        assertThat(hand(21).getWord()).isEqualTo("Trà sữa");
+        assertThat(hand(22).getWord()).isEqualTo("Cà phê");
+        assertThat(rules.forPlayer(state, 900)).isEmpty();
+        assertThat(new String(rules.view(state), UTF_8)).doesNotContain("Trà sữa", "Cà phê");
+        describeAll();
+        var before = state;
+        vote(21, 22);
+        assertThat(hand(21).getVotedFor()).isEqualTo(22);
+        assertThat(hand(22).getVotedFor()).isZero();
+        assertThat(board().getSubmitted()).isOne();
+        assertThat(board().getTalliesList()).isEmpty();
+        assertThat(rules.view(state)).isEqualTo(rules.view(rules.apply(before, 21, 2, "23".getBytes(UTF_8)).state()));
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(21, 23));
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(22, 22));
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(22, 25));
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(30, 21));
+    }
+
+    @Test
+    void validatesCluesAndTurns() throws Exception {
+        assertThat(rules.turn(state).millis()).isEqualTo(40_000);
+        assertThatIllegalArgumentException().isThrownBy(() -> act(22, 1, "Ngọt"));
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(21, 22));
+        for (var text : List.of(" ", "a".repeat(61), "TrÀ-SỮA", "Tra sua", "hai\ndòng", "a\u202Eb")) {
+            assertThatIllegalArgumentException().isThrownBy(() -> act(21, 1, text));
+        }
+        assertThatIllegalArgumentException().isThrownBy(() -> rules.apply(state, 21, 1, new byte[] {-1}));
+        act(21, 1, " Ngọt quá ");
+        assertThat(board().getClues(0).getText()).isEqualTo("Ngọt quá");
+        assertThatIllegalArgumentException().isThrownBy(() -> act(22, 1, "ngot qua!"));
+        act(22, 3, "");
+        describeAll();
+        assertThat(board().getCluesCount()).isEqualTo(4);
+        assertThat(board().getPhase()).isEqualTo(PHASE_VOTE);
+        assertThat(rules.turn(state).number()).isEqualTo(5);
+        assertThat(rules.turn(state).millis()).isEqualTo(25_000);
+    }
+
+    @Test
+    void clueFilterComparesWholeWordsInVietnamese() {
+        var pets = new SpyRules(List.of(List.of("Mèo", "Chó")), n -> 0);
+        var initial = pets.begin(PLAYERS);
+        assertThat(pets.apply(initial, 21, 1, "Thích chơi ngoài sân".getBytes(UTF_8)).state()).isNotEmpty();
+        for (String text : List.of("Con chó", "C.H.Ó", "c h o", "Đây là CHO!")) {
+            assertThatIllegalArgumentException().isThrownBy(() -> pets.apply(initial, 21, 1, text.getBytes(UTF_8)));
+        }
+    }
+
+    @Test
+    void runoffRestrictsCandidatesAndScoresOnlyAtFinish() throws Exception {
+        describeAll();
+        vote(21, 22);
+        vote(22, 21);
+        vote(23, 21);
+        vote(24, 22);
+        assertThat(board().getPhase()).isEqualTo(PHASE_RUNOFF);
+        assertThat(board().getCandidatesList()).containsExactly(21L, 22L);
+        assertThat(hand(21).getVotedFor()).isZero();
+        assertThat(rules.turn(state).millis()).isEqualTo(15_000);
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(21, 23));
+        vote(22, 21);
+        state = rules.timeout(state);
+        assertThat(board().getReveal().getOutcome()).isEqualTo(OUTCOME_CITIZENS);
+        assertThat(board().getReveal().getSpiesList()).containsExactly(21L);
+        assertThat(rules.scores(state, PLAYERS)).isEqualTo(Map.of(21L, 0, 22L, 1, 23L, 1, 24L, 1));
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(24, 21));
+        assertThatIllegalArgumentException().isThrownBy(() -> rules.timeout(state));
+    }
+
+    @Test
+    void eliminatedMemberCannotActAndParityEndsMatch() throws Exception {
+        describeAll();
+        vote(21, 22);
+        state = rules.timeout(state);
+        assertThat(rules.turn(state).player()).isEqualTo(23);
+        assertThatIllegalArgumentException().isThrownBy(() -> act(22, 1, "Thử xem"));
+        describeAll();
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(22, 21));
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(21, 22));
+        vote(21, 23);
+        vote(23, 24);
+        vote(24, 23);
+        assertThat(board().getReveal().getOutcome()).isEqualTo(OUTCOME_SPIES);
+        assertThat(rules.scores(state, PLAYERS)).isEqualTo(Map.of(21L, 1, 22L, 0, 23L, 0, 24L, 0));
+    }
+
+    @Test
+    void tieThenSilenceCannotHang() throws Exception {
+        describeAll();
+        for (int i = 0; i < 2; i++) {
+            vote(21, 22);
+            vote(22, 21);
+            state = rules.timeout(state);
+        }
+        assertThat(board().getRound()).isEqualTo(2);
+        describeAll();
+        state = rules.timeout(state);
+        assertThat(board().getReveal().getOutcome()).isEqualTo(OUTCOME_DRAW);
+        assertThat(rules.scores(state, PLAYERS).values()).containsOnly(0);
+    }
+
+    @Test
+    void restartsFromBytesWithoutRedrawingAndStaysWithinEngineLimits() throws Exception {
+        var random = new Random(19);
+        for (int size = 4; size <= 8; size++) {
+            var roster = LongStream.range(1, size + 1).map(x -> Long.MAX_VALUE - x).boxed().toList();
+            for (int trial = 0; trial < 40; trial++) {
+                state = new SpyModule().create(new GameModule.Context(1, random::nextInt, 0)).begin(roster);
+                int actions = 0;
+                while (!rules.finished(state)) {
+                    assertThat(++actions).isLessThan(150);
+                    var turn = rules.turn(state);
+                    assertThat(board().hasReveal()).isFalse();
+                    if (turn.player() > 0) {
+                        act(turn.player(), 1, "ế".repeat(56) + actions);
+                    } else {
+                        var choices = board().getCandidatesList();
+                        var target = choices.get(random.nextInt(choices.size()));
+                        for (long player : board().getActiveList()) {
+                            if (player != target) vote(player, target);
+                        }
+                        state = rules.timeout(state);
+                    }
+                    assertThat(state.length).isLessThan(32768);
+                    assertThat(rules.view(state).length).isLessThan(16384);
+                }
+                assertThat(board().getReveal().getSpiesCount()).isEqualTo(size >= 7 ? 2 : 1);
+                assertThat(rules.scores(state, roster)).hasSize(size);
+            }
+        }
+    }
+}

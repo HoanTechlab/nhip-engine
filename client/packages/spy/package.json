@@ -1,0 +1,29 @@
+{
+  "name": "@bzn/spy",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "generate": "buf generate",
+    "typecheck": "pnpm generate && tsc -p tsconfig.json",
+    "test": "pnpm generate && vitest run ./test/",
+    "test:engine": "pnpm generate && vitest run engine --hookTimeout=300000 --testTimeout=90000",
+    "demo": "node demo.mjs",
+    "build": "pnpm generate && vite build",
+    "test:browser": "pnpm build && playwright test"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@bzn/net": "workspace:*",
+    "@bzn/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@bufbuild/buf": "1.75.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@playwright/test": "1.65.1",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}
