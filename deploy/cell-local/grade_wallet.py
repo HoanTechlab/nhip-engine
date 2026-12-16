@@ -20,6 +20,7 @@ def check_counts(report, *fields):
 
 
 def grade(r, mode, clients, rate, strict, seconds, target):
+    require(isinstance(r, dict) and r.get("backend", "wallet") == "wallet", "Bộ ghi thử không dùng chấm dịch vụ ví")
     require(seconds > 0 and r["seconds"] == seconds, "Sai thời gian chạy")
     failures = ("missingAckedTx", "ackStateMismatches", "balanceMismatches", "invariantViolations",
                 "errors", "unresolvedAccounts")
