@@ -33,6 +33,23 @@ final class ManagedChat {
             return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
         }
         Envelope result;
+        if (op == SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE || op == SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE) {
+            String body = clean(RoomChatRequest.parseFrom(frame.getBody()).getText(), 240);
+            result = send(db, room, user, RequestUser.issued(message), body);
+        } else {
+            result = manage(db, message, frame, user);
+        }
+        if (result.getOp() == SystemOp.SYSTEM_OP_CHAT_EVENT_VALUE) {
+            bus.publish(room == 0 ? Subjects.LOBBY_CHAT : Subjects.roomOut(room), result.toByteArray());
+            return Envelope.getDefaultInstance();
+        }
+        return result;
+    }
+
+    private static Envelope manage(DataSource db, Message message, Envelope frame, long user)
+            throws SQLException, InvalidProtocolBufferException {
+        long room = frame.getRoom();
+        int op = frame.getOp();
         try (var c = db.getConnection()) {
             c.setAutoCommit(false);
             try {
@@ -46,24 +63,20 @@ final class ManagedChat {
                         lock.execute();
                     }
                 }
-                result = switch (op) {
+                Envelope result = switch (op) {
                     case SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE -> history(c, room, user);
                     case SystemOp.SYSTEM_OP_CHAT_MODERATE_VALUE ->
                             moderate(c, room, user, ChatModeration.parseFrom(frame.getBody()));
-                    default -> send(c, room, user, clean(RoomChatRequest.parseFrom(frame.getBody()).getText(), 240));
+                    default -> throw new IllegalArgumentException();
                 };
                 if (result.hasError()) c.rollback();
                 else c.commit();
+                return result;
             } catch (SQLException | RuntimeException | InvalidProtocolBufferException ex) {
                 c.rollback();
                 throw ex;
             }
         }
-        if (result.getOp() == SystemOp.SYSTEM_OP_CHAT_EVENT_VALUE) {
-            bus.publish(room == 0 ? Subjects.LOBBY_CHAT : Subjects.roomOut(room), result.toByteArray());
-            return Envelope.getDefaultInstance();
-        }
-        return result;
     }
 
     private static String clean(String raw, int limit) {
@@ -119,34 +132,22 @@ final class ManagedChat {
                 .setBody(body.toByteString()).build();
     }
 
-    private static Envelope send(Connection c, long room, long user, String text) throws SQLException {
-        if (room != 0 && !exists(c, """
-                SELECT 1 FROM room_module m JOIN room_head h USING(room_id)
-                JOIN node_lease l ON l.node_id=h.owner_node
-                WHERE m.room_id=? AND m.accepting AND l.expires_at>clock_timestamp()
-                  AND NOT EXISTS (SELECT 1 FROM room_faulted f WHERE f.room_id=m.room_id) FOR SHARE OF m
-                """, room)) return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
-        if (muted(c, room, user) || exists(c, "SELECT 1 FROM chat_blocked_phrase WHERE strpos(lower(?),lower(phrase))>0", text)) {
-            return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+    private static Envelope send(DataSource db, long room, long user, long issued, String text) throws SQLException {
+        // Chỉ phát tin sau khi câu lệnh duy nhất đã ghi thành công.
+        try (var c = db.getConnection()) {
+            if (!c.getAutoCommit()) c.setAutoCommit(true);
+            try (var q = query(c, "SELECT status,id FROM bzn_chat_send(?,?,?,?)", room, user, issued, text);
+                    var r = q.executeQuery()) {
+                if (!r.next()) throw new SQLException("Thiếu kết quả gửi tin");
+                return switch (r.getString(1)) {
+                    case "OK" -> event(room, user, r.getLong(2), text);
+                    case "DENIED" -> error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                    case "LIMITED" -> error(ErrorCode.ERROR_CODE_RATE_LIMITED);
+                    case "UNAVAILABLE" -> error(ErrorCode.ERROR_CODE_UNAVAILABLE);
+                    default -> throw new SQLException("Kết quả gửi tin không hợp lệ");
+                };
+            }
         }
-        if (!exists(c, """
-                INSERT INTO lobby_chat_clock AS t(user_id,sent_at) VALUES(?,clock_timestamp())
-                ON CONFLICT(user_id) DO UPDATE SET sent_at=excluded.sent_at
-                WHERE t.sent_at<=excluded.sent_at-interval '1 second' RETURNING user_id
-                """, user)) return error(ErrorCode.ERROR_CODE_RATE_LIMITED);
-        long id;
-        try (var q = query(c, "INSERT INTO chat_message(room_id,user_id,body) VALUES(?,?,?) RETURNING message_id", room, user, text);
-                var r = q.executeQuery()) {
-            if (!r.next()) throw new SQLException("Thiếu mã tin");
-            id = r.getLong(1);
-        }
-        try (var prune = query(c, """
-                DELETE FROM chat_message WHERE message_id IN
-                    (SELECT message_id FROM chat_message WHERE room_id=? ORDER BY message_id DESC OFFSET 50)
-                """, room)) {
-            prune.executeUpdate();
-        }
-        return event(room, user, id, text);
     }
 
     private static Envelope moderate(Connection c, long room, long actor, ChatModeration cmd) throws SQLException {

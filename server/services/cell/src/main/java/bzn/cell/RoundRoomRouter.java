@@ -16,6 +16,7 @@ import java.util.function.BooleanSupplier;
 /** Chuyển câu hỏi từ gateway tới tiến trình đang sở hữu phòng. Node trả lời thẳng vào inbox của gateway. */
 public final class RoundRoomRouter implements AutoCloseable {
 
+    static final String QUEUE = "round-room-router";
     private final Connection nats;
     private final JournalStore journal;
     private final long roomId;
@@ -32,7 +33,7 @@ public final class RoundRoomRouter implements AutoCloseable {
         this.journal = journal;
         this.roomId = roomId;
         this.dispatcher = nats.createDispatcher(this::route);
-        dispatcher.subscribe(Subjects.roomIn(roomId), "round-room-router");
+        dispatcher.subscribe(Subjects.roomIn(roomId), QUEUE);
     }
 
     static String nodeSubject(long roomId, String node) {

@@ -47,9 +47,9 @@ public final class LobbyRoutes implements AutoCloseable {
     private final Dispatcher updates;
     private final Dispatcher commands;
     private final RoomReports reports;
-    // Dành tối đa 5 kết nối đồng thời trong nhóm 12 kết nối của RoomMain.
-    private final LobbyJobs catalog = new LobbyJobs("list", 1, 64, 64);
-    private final LobbyJobs chat = new LobbyJobs("chat", 2, 128, 64);
+    // Tối đa 7 kết nối đồng thời cho sảnh, còn 5 trong nhóm 12 của RoomMain.
+    private final LobbyPages catalog;
+    private final LobbyJobs chat = new LobbyJobs("chat", 4, 320, 64);
     private final LobbyJobs seats = new LobbyJobs("seats", 2, 128, 64);
     private static final long QUEUE_NANOS = 1_000_000_000L;
 
@@ -57,6 +57,7 @@ public final class LobbyRoutes implements AutoCloseable {
         this.nats = nats;
         this.db = db;
         this.clock = clock;
+        catalog = new LobbyPages(clock, after -> execute(() -> list(after)).toByteArray(), nats::publish);
         updates = nats.createDispatcher(message -> {
             try {
                 presence.accept(GatewayPresence.parseFrom(message.getData()), clock.nanos());
@@ -82,8 +83,11 @@ public final class LobbyRoutes implements AutoCloseable {
             var frame = Envelope.parseFrom(message.getData());
             if (frame.getFlags() != 0) throw new IllegalArgumentException();
             boolean accepted = switch (frame.getOp()) {
-                case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE ->
-                        submit(inbox, catalog, 0, () -> list(frame));
+                case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE -> {
+                    long after = LobbyListRequest.parseFrom(frame.getBody()).getAfterRoomId();
+                    if (frame.getRoom() != 0 || after < 0) throw new IllegalArgumentException();
+                    yield catalog.submit(after, inbox);
+                }
                 case SystemOp.SYSTEM_OP_TABLE_VALUE ->
                         submit(inbox, seats, frame.getRoom(), () -> DuelTable.handle(db, message, frame, user));
                 case SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE ->
@@ -126,11 +130,10 @@ public final class LobbyRoutes implements AutoCloseable {
         }
     }
 
-    private Envelope list(Envelope frame) throws SQLException, InvalidProtocolBufferException {
-        long after = LobbyListRequest.parseFrom(frame.getBody()).getAfterRoomId();
-        if (frame.getRoom() != 0 || after < 0) {
-            return error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
-        }
+    public long pageRequests() { return catalog.requests.sum(); }
+    public long pageQueries() { return catalog.queries.sum(); }
+
+    private Envelope list(long after) throws SQLException {
         var counts = presence.counts(clock.nanos());
         var result = LobbyListResponse.newBuilder().setOnlinePlayers(counts.online());
         try (var c = db.getConnection(); var query = c.prepareStatement(LIST)) {

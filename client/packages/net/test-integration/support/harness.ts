@@ -29,12 +29,25 @@ export class Harness {
     readonly ports: HarnessPorts,
   ) {}
 
-  static async start(mode: "standard" | "round" | "journal" = "standard", players = 3): Promise<Harness> {
-    if (!Number.isInteger(players) || players < 3 || players > 64) throw new RangeError("Số người thử cần từ 3 đến 64");
+  static async start(
+    mode: "standard" | "round" | "journal" = "standard",
+    players = 3,
+    rooms = 0,
+    lanes = 1,
+    nodes = 1,
+  ): Promise<Harness> {
+    if (!Number.isInteger(players) || players < 3 || players > (rooms ? 1024 : 64))
+      throw new RangeError("Số người thử sai");
+    if (!Number.isInteger(rooms) || rooms < 0 || rooms > Math.min(players, 256) || (rooms && mode !== "journal")) {
+      throw new RangeError("Cấu hình phòng thử sai");
+    }
+    if (!Number.isInteger(lanes) || lanes < 1 || lanes > 8) throw new RangeError("Số làn thử sai");
+    if (nodes !== 1 && nodes !== 2) throw new RangeError("Số nút thử sai");
     const args = ["-q", "--console=plain", ":server:services:gateway:devHarness"];
     if (mode === "round") args.push("-ProundHarness");
     if (mode === "journal") args.push("-PjournalHarness");
     if (mode !== "standard" && players !== 3) args.push(`-ProundPlayers=${players}`);
+    if (rooms) args.push(`-PloadRooms=${rooms}`, `-PloadLanes=${lanes}`, `-PloadNodes=${nodes}`);
     const proc = spawn("./gradlew", args, {
       cwd: REPO_ROOT,
       stdio: ["pipe", "pipe", "pipe"],
@@ -136,6 +149,30 @@ export class Harness {
 
   async recoverTable() {
     await this.call("/round/recover-table");
+  }
+
+  async traffic(): Promise<{
+    rooms: number;
+    intents: number;
+    resolved: number;
+    broken: number;
+    min: number;
+    max: number;
+    submitted: number;
+    finished: number;
+    overloaded: number;
+    walletBatches: number;
+    fallbacks: number;
+    pageRequests: number;
+    pageQueries: number;
+    accessRequests: number;
+    accessQueries: number;
+    rejected: number;
+    owners: number;
+    forwarded: number;
+    roomErrors: number;
+  }> {
+    return JSON.parse(await this.call("/round/traffic"));
   }
 
   async walletAudit(): Promise<{

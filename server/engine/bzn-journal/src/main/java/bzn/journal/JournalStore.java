@@ -33,6 +33,13 @@ public interface JournalStore {
 
     Optional<RoomHead> head(long roomId);
 
+    record AccessKey(long roomId, long user, long issuedMs) {}
+
+    /** Kết quả cùng thứ tự, kể cả người chơi trùng mã nhưng khác phiên và phòng chưa tồn tại. */
+    default List<Access> accesses(List<AccessKey> keys) {
+        return keys.stream().map(k -> access(k.roomId(), k.user(), k.issuedMs())).toList();
+    }
+
     record Access(Optional<RoomHead> owner, boolean permitted, boolean accepting) {}
 
     /** Kho mô phỏng không có bảng quyền. Kho thật kiểm cùng lần tra chủ. */

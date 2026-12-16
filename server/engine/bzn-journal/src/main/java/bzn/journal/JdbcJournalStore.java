@@ -17,6 +17,7 @@ import javax.sql.DataSource;
 public final class JdbcJournalStore implements JournalStore {
 
     private final DataSource ds;
+    private final DataSource leases;
     private final Map<Long, UUID> bindings;
     private final ReceiptStore receipts;
 
@@ -25,6 +26,12 @@ public final class JdbcJournalStore implements JournalStore {
     }
 
     public JdbcJournalStore(DataSource ds, Map<Long, UUID> bindings) {
+        this(ds, bindings, ds);
+    }
+
+    /** Nguồn gia hạn riêng trỏ cùng CSDL, không tranh kết nối với lô ghi hoặc lượt đọc chậm. */
+    public JdbcJournalStore(DataSource ds, Map<Long, UUID> bindings, DataSource leases) {
+        this.leases = leases;
         this.bindings = Map.copyOf(bindings);
         this.ds = ds;
         receipts = new JdbcReceiptStore(ds);
@@ -80,6 +87,42 @@ public final class JdbcJournalStore implements JournalStore {
                 var owner = new RoomHead(roomId, r.getString(1), r.getLong(2), r.getLong(3));
                 return new Access(Optional.of(owner), r.getBoolean(4), r.getBoolean(5));
             }
+        } catch (SQLException e) {
+            throw new JournalUnavailableException(e);
+        }
+    }
+
+    @Override
+    public List<Access> accesses(List<AccessKey> keys) {
+        if (keys.size() < 2) return JournalStore.super.accesses(keys);
+        if (keys.size() > 64) throw new IllegalArgumentException("Lô kiểm quyền quá lớn");
+        try (var c = ds.getConnection(); var q = c.prepareStatement("""
+                SELECT k.ord,h.room_id,h.owner_node,h.owner_epoch,h.last_seq,
+                       bzn_player_allowed(k.player,k.issued),coalesce(m.accepting,true)
+                FROM unnest(?::bigint[],?::bigint[],?::bigint[]) WITH ORDINALITY AS k(room,player,issued,ord)
+                LEFT JOIN room_head h ON h.room_id=k.room
+                LEFT JOIN room_module m ON m.room_id=h.room_id ORDER BY k.ord
+                """)) {
+            q.setArray(1, c.createArrayOf("int8", keys.stream().map(AccessKey::roomId).toArray(Long[]::new)));
+            q.setArray(2, c.createArrayOf("int8", keys.stream().map(AccessKey::user).toArray(Long[]::new)));
+            q.setArray(3, c.createArrayOf("int8", keys.stream().map(AccessKey::issuedMs).toArray(Long[]::new)));
+            var result = new ArrayList<Access>(keys.size());
+            try (var r = q.executeQuery()) {
+                while (r.next()) {
+                    int i = result.size();
+                    if (i >= keys.size() || r.getInt(1) != i + 1) throw new SQLException("Sai thứ tự kiểm quyền");
+                    long room = r.getLong(2);
+                    if (r.wasNull()) {
+                        result.add(new Access(Optional.empty(), false, false));
+                    } else {
+                        if (room != keys.get(i).roomId()) throw new SQLException("Sai phòng khi kiểm quyền");
+                        var owner = new RoomHead(room, r.getString(3), r.getLong(4), r.getLong(5));
+                        result.add(new Access(Optional.of(owner), r.getBoolean(6), r.getBoolean(7)));
+                    }
+                }
+            }
+            if (result.size() != keys.size()) throw new SQLException("Thiếu kết quả kiểm quyền");
+            return result;
         } catch (SQLException e) {
             throw new JournalUnavailableException(e);
         }
@@ -273,7 +316,7 @@ public final class JdbcJournalStore implements JournalStore {
 
     @Override
     public void renewNode(String node, String cell, int ttlMillis) {
-        exec("SELECT bzn_node_renew(?, ?, ?)", ps -> {
+        exec(leases, "SELECT bzn_node_renew(?, ?, ?)", ps -> {
             ps.setString(1, node);
             ps.setString(2, cell);
             ps.setInt(3, ttlMillis);
@@ -331,7 +374,11 @@ public final class JdbcJournalStore implements JournalStore {
     }
 
     private void exec(String sql, Binder binder) {
-        try (Connection c = ds.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+        exec(ds, sql, binder);
+    }
+
+    private static void exec(DataSource source, String sql, Binder binder) {
+        try (Connection c = source.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
             binder.bind(ps);
             ps.execute();
         } catch (SQLException e) {

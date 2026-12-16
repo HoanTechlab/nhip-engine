@@ -74,6 +74,8 @@ Chạy riêng `./gradlew --offline :server:services:wallet:boundTest --tests '*W
 
 [Đợt kiểm chứng ví và trải nghiệm người chơi](WALLET-MIXED-2026-12-16.md) đã bổ sung ghi nhật ký tùy chọn, thu chi nội bộ và bài đo qua hai cổng. Kết quả đo kèm kiểm sổ và phát lại nằm riêng để tránh trộn với tải ví đơn lẻ.
 
+[Vòng đo nhiều phòng](ENGINE-MULTIROOM-2026-12-16.md) dùng hai cổng, tối đa hai nút phòng, ví và chat cùng lúc. [ADR-0061](../architecture/decisions/0061-multi-room-ingress.md) ghi cách giảm số lần truy vấn và tách riêng kết nối gia hạn quyền giữ phòng.
+
 ## Điều kiện còn mở
 
 L3 cần đo sàng lọc 30 phút rồi 2 giờ trên ba máy dữ liệu độc lập có ít nhất một bản sao xác nhận đồng bộ. Từng cửa sổ 5 phút và toàn lượt cần đạt từ 10.000 giao dịch hoàn tất mỗi giây, cả hai p99 dưới 20 ms và không bỏ lượt. Tiếp tục tách thời gian chờ ghi bền, chờ làn và xử lý giao dịch trên máy phát riêng. Đo lại kết nối đồng loạt với nhiều cổng và diễn tập K6 trên hai cụm độc lập. Chưa nghiệm thu L1 với 200.000 phiên, L2 với phòng 50.000 người và ba ván giữ tiền thật trong ví thử, L4 hay các tình huống phục hồi F1–F3 trong [kế hoạch 1.0](../architecture/ENGINE-1.0-PLAN.md).
