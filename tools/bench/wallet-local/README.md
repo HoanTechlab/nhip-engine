@@ -14,6 +14,10 @@ Mỗi mức tải in ba dòng. Dòng đầu đối chiếu lịch với số gia
 
 Kiểm số dư, giao dịch đã xác nhận, trạng thái và sổ với từng lượt. Lượt ngắn vẫn có thể kết thúc bình thường dù không theo kịp tải. Nếu có lượt bị bỏ, p99 chỉ phản ánh phần đã hoàn tất. Không dùng bài này để nghiệm thu L3. Cụm chuẩn cần ba máy dữ liệu độc lập và xác nhận ghi đồng bộ từ ít nhất một bản sao.
 
+## Ví đầy đủ trong bài thử tích hợp
+
+Xem [cách đo qua hai cổng](../../../docs/WALLET-JOURNAL.md) và [kết quả đo cùng sảnh, phòng, người chơi, chat](../../../docs/agile/sprints/WALLET-MIXED-2026-12-16.md). Đường này ghi sổ dịch vụ và có tùy chọn ghi thêm nhật ký thay đổi. Không gộp kết quả với bản thử giới hạn dưới đây.
+
 ## Vòng lặp tìm cấu hình
 
 [ADR-0059](../../../docs/agile/architecture/decisions/0059-wallet-journal-experiment.md) mô tả phạm vi và phần còn thiếu. Mặc định bộ đo dùng lớp thử `JournalDrill`, có hai loại tiền, quay thường, giữ và chốt. Phần tạo lịch, ghi biên nhận và đo trễ dùng chung với `CellDrill`. Không thể dùng đầu ra này để duyệt triển khai dịch vụ ví.

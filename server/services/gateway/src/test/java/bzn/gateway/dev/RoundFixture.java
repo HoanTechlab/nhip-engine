@@ -33,6 +33,9 @@ import bzn.wallet.WalletSchema;
 import bzn.wallet.api.AccountIds;
 import bzn.wallet.api.TxState;
 import bzn.wallet.pg.PgWalletService;
+import bzn.wallet.pg.WalletJournal;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import io.nats.client.Connection;
 import io.nats.client.api.StorageType;
 import io.nats.client.api.StreamConfiguration;
@@ -40,9 +43,11 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import org.postgresql.ds.PGSimpleDataSource;
 
@@ -63,9 +68,12 @@ final class RoundFixture implements AutoCloseable {
     private final ConcurrentLinkedQueue<Throwable> failures = new ConcurrentLinkedQueue<>();
     private final AtomicReference<CompletableFuture<Void>> blockedHold = new AtomicReference<>();
     private final Clock clock = Clock.system();
-    private PGSimpleDataSource walletDs;
+    private HikariDataSource walletDs;
     private JdbcJournalStore journal;
     private PgWalletService wallet;
+    private WalletJournal walletJournal;
+    private volatile boolean following;
+    private FutureTask<Void> follower;
     private RuntimeNode a;
     private RuntimeNode b;
     private RoundRoomRoutes roomRoutes;
@@ -76,15 +84,16 @@ final class RoundFixture implements AutoCloseable {
     private RoundRoomRoutes tableRoutes;
     private DuelTable duel;
     private WalletCommandClient walletClient;
-    private PGSimpleDataSource journalDs;
+    private HikariDataSource journalDs;
     private EscrowRoutes escrow;
     private AutoCloseable transfers;
     private WalletBalanceRoutes balanceRoutes;
     private WalletCommandRoutes walletCommands;
     private WalletOwnerRoutes walletDirectory;
 
-    void start(Connection nats, String jdbcUrl, String user, String password) throws Exception {
-        journalDs = dataSource(jdbcUrl, user, password);
+    void start(Connection nats, String jdbcUrl, String user, String password, boolean withJournal, int players)
+            throws Exception {
+        journalDs = dataSource(jdbcUrl, user, password, null);
         try (var c = journalDs.getConnection(); var sql = c.createStatement()) {
             sql.execute("CREATE DATABASE round_wallet");
         }
@@ -122,16 +131,26 @@ final class RoundFixture implements AutoCloseable {
             }
         }
         lobbyRoutes = new LobbyRoutes(nats, journalDs, clock);
-        walletDs = dataSource(jdbcUrl, user, password);
-        walletDs.setDatabaseName("round_wallet");
+        walletDs = dataSource(jdbcUrl, user, password, "round_wallet");
         WalletSchema.migrate(walletDs);
-        seedWallet();
+        seedWallet(players);
+        if (withJournal) {
+            walletJournal = new WalletJournal(walletDs);
+            walletJournal.enable();
+            following = true;
+            follower = new FutureTask<>(() -> {
+                walletJournal.follow(() -> following);
+                return null;
+            });
+            Thread.startVirtualThread(follower);
+        }
 
         nats.jetStreamManagement().addStream(StreamConfiguration.builder().name(BALANCES)
                 .subjects("user.*.out").storageType(StorageType.File).maxAge(Duration.ofMinutes(10)).build());
-        int partition = AccountIds.partition(PLAYER);
-        var walletConfig = PgWalletService.Config.defaults(WALLET_NODE).withLanes(1)
-                .withPartitions(partition, AccountIds.partition(GAME), 22, 23, AccountIds.partition(room + 300));
+        // 0 xử lý tài khoản trung chuyển 1024 khi nạp và rút tiền ở bàn.
+        int[] partitions = IntStream.concat(IntStream.of(AccountIds.partition(GAME), 0, AccountIds.partition(room + 300)),
+                LongStream.range(PLAYER, PLAYER + players).mapToInt(AccountIds::partition)).distinct().toArray();
+        var walletConfig = PgWalletService.Config.defaults(WALLET_NODE).withLanes(1).withPartitions(partitions);
         wallet = new PgWalletService(walletDs, walletConfig, clock,
                 WalletBalanceRoutes.publisher(nats.jetStream(), BALANCES));
         wallet.start();
@@ -156,6 +175,21 @@ final class RoundFixture implements AutoCloseable {
         nats.flush(Duration.ofSeconds(5));
         a.start();
         awaitRoom(a, 1, true);
+        for (long id : new long[] {room + 100, room + 200, room + 300}) awaitServing(a, id);
+    }
+
+    private void awaitServing(RuntimeNode node, long id) throws Exception {
+        long deadline = clock.nanos() + Duration.ofSeconds(15).toNanos();
+        do {
+            var handle = node.route(id).get(3, TimeUnit.SECONDS);
+            if (handle.isPresent()) {
+                var ready = new CompletableFuture<Boolean>();
+                handle.get().submit(host -> ready.complete(host.phase() == RoomHost.Phase.SERVING));
+                if (ready.get(3, TimeUnit.SECONDS)) return;
+            }
+            Thread.sleep(25);
+        } while (clock.nanos() < deadline);
+        throw new IllegalStateException("Phòng chưa phục vụ " + id);
     }
 
     long roomId() {
@@ -170,6 +204,72 @@ final class RoundFixture implements AutoCloseable {
         duel.close();
         duel = new DuelTable(journalDs, walletClient, Map.of(room + 300,
                 new DuelTable.Binding("test-duel", null, new DuelFixture())));
+    }
+
+    /** Chỉ dùng trong tiến trình thử. Đợi các tác vụ nền xả xong rồi dựng lại từ ảnh trước tải. */
+    String walletAudit() throws Exception {
+        long started = System.nanoTime();
+        long deadline = started + Duration.ofSeconds(15).toNanos();
+        try (var c = walletDs.getConnection(); var sql = c.createStatement()) {
+            while (true) {
+                try (var r = sql.executeQuery("""
+                        SELECT EXISTS (SELECT FROM aggregate_pending)
+                            OR EXISTS (SELECT FROM outbox WHERE published_at IS NULL)
+                            OR EXISTS (SELECT FROM wallet_transfer WHERE stage IN ('REQUESTED','IN_TRANSIT'))
+                        """)) {
+                    r.next();
+                    if (!r.getBoolean(1)) break;
+                }
+                if (System.nanoTime() >= deadline) throw new IllegalStateException("Ví chưa xả hết lệnh");
+                Thread.sleep(50);
+            }
+            long online = 0;
+            if (follower != null) {
+                while (walletJournal.progress().backlog() > 0 && !follower.isDone()) {
+                    if (System.nanoTime() >= deadline) throw new IllegalStateException("Đối chiếu trực tuyến chưa kịp");
+                    Thread.sleep(25);
+                }
+                following = false;
+                follower.get(3, TimeUnit.SECONDS);
+                online = walletJournal.audit().progress().projected();
+            }
+            long drain = (System.nanoTime() - started) / 1_000_000;
+            long elapsed = 0;
+            long rows = 0;
+            long batches = 0;
+            long backlog = 0;
+            if (walletJournal != null) {
+                long start = System.nanoTime();
+                walletJournal.rewind();
+                while (walletJournal.project(128) == 128) {
+                    if (System.nanoTime() >= deadline) throw new IllegalStateException("Phát lại quá hạn");
+                }
+                elapsed = (System.nanoTime() - start) / 1_000_000;
+                var report = walletJournal.audit();
+                rows = report.rows();
+                batches = report.progress().recorded();
+                backlog = report.progress().backlog();
+            }
+            try (var r = sql.executeQuery("""
+                    SELECT (SELECT count(*) FROM action_registry),
+                        (SELECT count(*) FROM tx_registry WHERE kind=4 AND state=7),
+                        (SELECT count(*) FROM tx_registry WHERE state IN (1,4)),
+                        (SELECT count(*) FROM ledger_entry),
+                        (SELECT coalesce(sum(available),0) FROM account WHERE kind=3 AND currency=1),
+                        (SELECT coalesce(sum(available),0) FROM account WHERE kind=1 AND currency=1),
+                        (SELECT coalesce(sum(held),0) FROM account WHERE kind=1),
+                        bzn_log_unbalanced(),(SELECT coalesce(sum(pg_column_size(changes)),0) FROM wallet_log_batch)
+                    """)) {
+                r.next();
+                return """
+                        {"actions":%d,"spins":%d,"unfinishedOrRefused":%d,"entries":%d,"pot":%d,"players":%d,
+                         "held":%d,"unbalanced":%b,"bytes":%d,"errors":%d,"replayMs":%d,"rows":%d,
+                         "batches":%d,"backlog":%d,"online":%d,"drainMs":%d}
+                        """.formatted(r.getLong(1), r.getLong(2), r.getLong(3), r.getLong(4), r.getLong(5),
+                        r.getLong(6), r.getLong(7), r.getBoolean(8), r.getLong(9), failures.size(), elapsed,
+                        rows, batches, backlog, online, drain);
+            }
+        }
     }
 
     String tableLedger() throws Exception {
@@ -238,7 +338,7 @@ final class RoundFixture implements AutoCloseable {
         }
     }
 
-    private void seedWallet() throws Exception {
+    private void seedWallet(int players) throws Exception {
         try (var c = walletDs.getConnection();
              var aggregate = c.prepareStatement("SELECT bzn_wallet_open_aggregate(?, ?, ?, ?)");
              var player = c.prepareStatement("SELECT bzn_wallet_open_players(?, ?, ?, ?, ?)")) {
@@ -255,7 +355,7 @@ final class RoundFixture implements AutoCloseable {
                 aggregate.setInt(1, AccountIds.EXTERNAL);
                 aggregate.execute();
                 player.setLong(1, PLAYER);
-                player.setLong(2, PLAYER + 2);
+                player.setLong(2, PLAYER + players - 1);
                 player.setInt(3, currency);
                 player.setLong(4, currency == VIN ? 1_000 : 80);
                 player.setObject(5, AccountIds.external(GAME, currency));
@@ -264,14 +364,21 @@ final class RoundFixture implements AutoCloseable {
         }
     }
 
-    private static PGSimpleDataSource dataSource(String jdbcUrl, String user, String password) {
+    private static HikariDataSource dataSource(String jdbcUrl, String user, String password, String database) {
         var ds = new PGSimpleDataSource();
         ds.setURL(jdbcUrl);
         ds.setUser(user);
         ds.setPassword(password);
         ds.setConnectTimeout(3);
         ds.setSocketTimeout(3);
-        return ds;
+        if (database != null) ds.setDatabaseName(database);
+        var config = new HikariConfig();
+        config.setDataSource(ds);
+        config.setMinimumIdle(0);
+        config.setMaximumPoolSize(20);
+        config.setPoolName(database == null ? "round-rooms" : "round-wallet");
+        config.setConnectionTimeout(3_000);
+        return new HikariDataSource(config);
     }
 
     private static final class InstantExample implements InstantRules {
@@ -346,9 +453,12 @@ final class RoundFixture implements AutoCloseable {
     @Override
     @SuppressWarnings("try")
     public void close() {
+        following = false;
+        if (follower != null) follower.cancel(true);
         releaseHold();
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
-        try (var service = wallet; var nodeA = a; var nodeB = b;
+        try (var roomDb = journalDs; var moneyDb = walletDs;
+             var service = wallet; var nodeA = a; var nodeB = b;
              var commands = walletCommands; var directory = walletDirectory;
              var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes; var pots = jackpots;
              var tables = tableRoutes; var routes = escrow; var runner = transfers; var coordinator = duel) {

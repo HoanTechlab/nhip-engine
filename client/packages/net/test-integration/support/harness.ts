@@ -29,9 +29,12 @@ export class Harness {
     readonly ports: HarnessPorts,
   ) {}
 
-  static async start(mode: "standard" | "round" = "standard"): Promise<Harness> {
+  static async start(mode: "standard" | "round" | "journal" = "standard", players = 3): Promise<Harness> {
+    if (!Number.isInteger(players) || players < 3 || players > 64) throw new RangeError("Số người thử cần từ 3 đến 64");
     const args = ["-q", "--console=plain", ":server:services:gateway:devHarness"];
     if (mode === "round") args.push("-ProundHarness");
+    if (mode === "journal") args.push("-PjournalHarness");
+    if (mode !== "standard" && players !== 3) args.push(`-ProundPlayers=${players}`);
     const proc = spawn("./gradlew", args, {
       cwd: REPO_ROOT,
       stdio: ["pipe", "pipe", "pipe"],
@@ -133,6 +136,27 @@ export class Harness {
 
   async recoverTable() {
     await this.call("/round/recover-table");
+  }
+
+  async walletAudit(): Promise<{
+    actions: number;
+    spins: number;
+    unfinishedOrRefused: number;
+    entries: number;
+    pot: number;
+    players: number;
+    held: number;
+    unbalanced: boolean;
+    bytes: number;
+    errors: number;
+    replayMs: number;
+    online: number;
+    drainMs: number;
+    rows: number;
+    batches: number;
+    backlog: number;
+  }> {
+    return JSON.parse(await this.call("/round/wallet-audit"));
   }
 
   async tableLedger(): Promise<{
