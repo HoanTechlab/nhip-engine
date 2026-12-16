@@ -13,6 +13,7 @@ dependencies {
     testImplementation(project(":server:services:identity"))
     testImplementation(project(":server:services:cell"))
     testImplementation(project(":server:examples:test-games"))
+    testImplementation(project(":server:games:spy"))
     testImplementation(project(":server:services:wallet-tb"))
     testImplementation(libs.archunit)
 }

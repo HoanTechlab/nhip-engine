@@ -1,10 +1,11 @@
 # Backlog engine và thư viện client
 
 
-Ưu tiên hiện tại theo [kế hoạch hoàn thiện lõi](../architecture/ENGINE-CORE-2026-12-15.md) và [kết quả cập nhật](../sprints/ENGINE-CORE-2026-12-16.md). Hoãn mở rộng trò mẫu.
+Ưu tiên hiện tại theo [kế hoạch hoàn thiện lõi](../architecture/ENGINE-CORE-2026-12-15.md) và [kết quả cập nhật](../sprints/ENGINE-CORE-2026-12-16.md). Gián điệp là trò đầu tiên dùng phòng có chủ và đồng hồ của lõi theo yêu cầu thử sản phẩm.
 
 | Hạng mục lõi | Bản tích hợp | Kết quả và việc còn lại |
 | --- | --- | --- |
+| GD-1–4 · Gián điệp | [Kế hoạch trò chơi](SPY.md) | [Chạy thử giao diện và máy chủ](../../SPY.md). Chơi với máy hoặc nhóm 4–8 người, khán giả, suy luận, phiếu kín và lật bài. Chưa mở dịch vụ công khai. |
 | K2–K7 · Đồng hồ, đầu vào thời gian thực và vận hành | [ADR-0064](../architecture/decisions/0064-match-clock.md) | [Kiểm lượt, đo nhịp và chuyển chủ](../sprints/ENGINE-CLOCK-2026-12-16.md). [Chấm bằng chứng L1–L4 và F1–F3](../../ENGINE-QUALIFICATION.md). K7 vẫn mở cho hạ tầng đích. |
 | K2–K7 · Ghép theo trình độ, chat đội và phát lại | [ADR-0063](../architecture/decisions/0063-ranked-team-replay.md) | [Kiểm thử quyền, tranh chấp, sổ ví và chạy bền](../sprints/ENGINE-COMPETITION-2026-12-16.md). Đạt hai giờ với 128 kết nối, 57.600 lượt, 0 từ chối và 0 lệch sổ ở nhịp 8 lượt mỗi giây. [Cách tích hợp](../../LOBBY.md#ghép-đối-thủ-theo-trình-độ). |
 | K2–K6 · Phòng có chủ | [ADR-0062](../architecture/decisions/0062-hosted-rooms.md) | [Phiên khách, lời mời, tự đổi chủ, trận, biểu quyết, điểm mùa và bàn tiền](../sprints/ENGINE-HOSTED-2026-12-16.md). Xem phần mở rộng ở ADR-0063. |

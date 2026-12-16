@@ -1,12 +1,14 @@
 package bzn.gateway.dev;
 
 import bzn.cell.HostedRooms;
+import bzn.cluster.room.GameModule;
 import bzn.cluster.room.StateRules;
 import bzn.journal.JdbcJournalStore;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.ServiceLoader;
 import javax.sql.DataSource;
 
 /** Chỉ dùng trong kiểm thử. Hai bộ đếm xác định để phát hiện mất mẫu, nhân đôi và lộ trạng thái kín. */
@@ -17,23 +19,33 @@ final class ClockFixture {
             throws Exception {
         int count = Integer.getInteger("bzn.test.clockRooms", 0);
         if (count < 0 || count > 65) throw new IllegalArgumentException("Số phòng thử sai");
-        if (count == 0) return List.of();
+        int spies = Integer.getInteger("bzn.test.spyRooms", 0);
+        if (spies < 0 || spies > 32) throw new IllegalArgumentException("Số phòng Gián điệp sai");
+        if (count == 0 && spies == 0) return List.of();
+        GameModule spy = spies == 0 ? null : ServiceLoader.load(GameModule.class).stream()
+                .map(ServiceLoader.Provider::get).filter(mod -> mod.id().equals("spy")).findFirst().orElseThrow();
+        var random = new java.security.SecureRandom();
         var ids = new ArrayList<Long>();
         try (var c = db.getConnection();
                 var module = c.prepareStatement("""
                         INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms)
                         VALUES(?,?,1,'state',0,0)
                         """);
-                var seats = c.prepareStatement("INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(?,2,15000)");
+                var seats = c.prepareStatement("INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(?,?,15000)");
                 var enable = c.prepareStatement("SELECT bzn_enable_hosted(?,300)")) {
-            for (long id = 5000; id < 5000 + count; id++) {
+            for (int index = 0; index < count + spies; index++) {
+                boolean game = index >= count;
+                long id = game ? 6100 + index - count : 5000 + index;
                 journal.createRoom(id);
-                var name = id == 5000 ? "test-timed" : "test-live";
-                bindings.put(id, new HostedRooms.Binding(name, null, id == 5000 ? new TimedCounter() : new LiveCounter()));
+                var name = game ? spy.id() : id == 5000 ? "test-timed" : "test-live";
+                StateRules rules = game ? (StateRules) spy.create(new GameModule.Context(id, random::nextInt, 0))
+                        : id == 5000 ? new TimedCounter() : new LiveCounter();
+                bindings.put(id, new HostedRooms.Binding(name, null, rules));
                 module.setLong(1, id);
                 module.setString(2, name);
                 module.executeUpdate();
                 seats.setLong(1, id);
+                seats.setInt(2, game ? 8 : 2);
                 seats.executeUpdate();
                 enable.setLong(1, id);
                 enable.execute();

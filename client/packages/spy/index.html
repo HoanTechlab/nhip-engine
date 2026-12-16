@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="theme-color" content="#111020">
+    <title>Gián Điệp · Mật Hội</title>
+    <link rel="stylesheet" href="./src/style.css">
+  </head>
+  <body>
+    <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.5"/></symbol>
+      <symbol id="rules" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1Zm0 0v14"/></symbol>
+      <symbol id="robot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M9 12v3m6-3v3M1 12v3m22-3v3"/></symbol>
+      <symbol id="next" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+      <symbol id="group" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20q0-6 7-6t7 6m-1-16a4 4 0 0 1 0 8m3 3q4 1 4 5"/></symbol>
+      <symbol id="time" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+      <symbol id="join" viewBox="0 0 24 24"><path d="M12 4h8v16h-8M2 12h13M9 6l6 6-6 6"/></symbol>
+      <symbol id="name" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q0-7 8-7t8 7"/></symbol>
+    </svg>
+    <header>
+      <div class="brand"><span><svg aria-hidden="true"><use href="#eye"/></svg></span>MẬT HỘI</div>
+      <div class="nav"><small id="online">Đang kết nối</small><button class="bare" id="guide" type="button"><svg aria-hidden="true"><use href="#rules"/></svg>Luật chơi</button></div>
+    </header>
+    <main>
+      <div id="home">
+        <section class="cover">
+          <div class="tagline"><i></i>TRÒ CHƠI SUY LUẬN<i></i></div>
+          <h1>GIÁN ĐIỆP</h1>
+          <img src="./src/night.svg" alt="Một điệp viên đeo kính quan sát thành phố dưới ánh trăng">
+          <div class="badges">
+            <span><svg aria-hidden="true"><use href="#group"/></svg>4–8 người</span>
+            <span><svg aria-hidden="true"><use href="#time"/></svg>40 giây / lượt</span>
+          </div>
+        </section>
+        <section class="entry">
+          <div class="eyebrow">HỒ SƠ NGƯỜI CHƠI</div>
+          <h2>Ai giữ từ khác?</h2>
+          <p>Mô tả từ bí mật của bạn và tìm ra gián điệp trước khi quá muộn.</p>
+          <label for="nickname">Biệt danh</label>
+          <div class="field"><svg aria-hidden="true"><use href="#name"/></svg><input type="text" id="nickname" autocomplete="nickname" maxlength="16" placeholder="Nhập tên bạn" value="Bí Ẩn"></div>
+          <div id="modes">
+            <button class="primary" type="button" id="solo" data-needs-server><svg aria-hidden="true"><use href="#robot"/></svg>Chơi thử với máy<svg aria-hidden="true"><use href="#next"/></svg></button>
+            <div class="divider">hoặc chơi cùng bạn</div>
+            <div class="duo"><button type="button" id="create" data-needs-server><svg aria-hidden="true"><use href="#plus"/></svg>Tạo phòng</button>
+            <button type="button" id="show-code"><svg aria-hidden="true"><use href="#join"/></svg>Vào phòng</button></div>
+          </div>
+          <form id="join-form" hidden>
+            <label for="code">Mã phòng</label>
+            <input type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" id="code" autocomplete="off" placeholder="Nhập 4 chữ số" required>
+            <label class="observe"><input id="observer" type="checkbox">Vào làm khán giả</label>
+            <div class="duo"><button class="bare" type="button" id="back">Quay lại</button><button class="primary" type="submit" data-needs-server>Tham gia</button></div>
+          </form>
+        </section>
+      </div>
+      <section id="table" hidden aria-label="Phòng chơi"></section>
+    </main>
+    <footer><span class="footer-brand">GIÁN ĐIỆP</span><i></i>Bản chơi thử <b>✦</b> Không dùng tiền</footer>
+    <dialog id="manual">
+      <form method="dialog"><button type="submit" class="close" aria-label="Đóng luật chơi">×</button></form>
+      <div class="eyebrow">HƯỚNG DẪN NHANH</div><h2>Luật chơi</h2>
+      <ol>
+        <li><strong>Nhận từ riêng.</strong> Dân cùng một từ. Gián điệp có một từ gần nghĩa. Không ai biết trước phe mình. Có một gián điệp trong nhóm 4–6 người, hai trong nhóm 7–8 người.</li>
+        <li><strong>Mô tả trong 40 giây.</strong> Nói khéo để đồng đội nhận ra. Tránh nhắc từ bí mật hay lặp lại gợi ý cũ. Quá giờ là bỏ lượt.</li>
+        <li><strong>Bỏ phiếu kín trong 25 giây.</strong> Chọn một người khác. Ai nhiều phiếu nhất bị loại và chỉ được xem. Hòa thì bầu phụ 15 giây. Vẫn hòa thì không ai bị loại.</li>
+        <li><strong>Lật bài.</strong> Dân thắng nếu bắt hết gián điệp. Gián điệp thắng khi đông ngang hoặc hơn dân. Hai vòng liền không ai bị loại hoặc hết sáu vòng chưa phân thắng bại thì hòa.</li>
+      </ol>
+      <p>Chơi thử với máy sẽ ghép bạn với ba người máy. Khi tạo phòng, bạn cũng có thể mời thêm máy vào các ghế trống.</p>
+    </dialog>
+    <div id="notice" role="status" hidden></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

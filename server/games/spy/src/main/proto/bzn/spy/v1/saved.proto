@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package bzn.spy.v1;
+
+import "bzn/spy/v1/spy.proto";
+
+option java_multiple_files = true;
+option java_package = "bzn.protocol.spy.v1";
+
+// Chỉ có trên máy chủ. Lưu hẳn từ đã chia để đổi danh mục không ảnh hưởng ván đang chạy.
+message SavedMatch {
+  Board board = 1;
+  repeated int64 players = 2;
+  repeated int64 spies = 3;
+  string common_word = 4;
+  string spy_word = 5;
+  map<int64, int64> ballots = 6;
+  uint32 turn = 7;
+  uint32 speaker = 8;
+  uint32 stalled = 9;
+}

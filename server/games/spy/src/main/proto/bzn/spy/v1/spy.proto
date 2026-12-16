@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package bzn.spy.v1;
+
+option java_multiple_files = true;
+option java_package = "bzn.protocol.spy.v1";
+
+// Chỉ dùng trong payload của StateRules. Không thêm thao tác vào giao thức engine.
+enum Phase {
+  PHASE_UNSPECIFIED = 0;
+  PHASE_CLUE = 1;
+  PHASE_VOTE = 2;
+  PHASE_RUNOFF = 3;
+  PHASE_OVER = 4;
+}
+
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_CITIZENS = 1;
+  OUTCOME_SPIES = 2;
+  OUTCOME_DRAW = 3;
+}
+
+message Clue {
+  uint32 round = 1;
+  int64 player = 2;
+  string text = 3; // Rỗng nếu bỏ lượt.
+}
+
+message Count {
+  int64 candidate = 1;
+  uint32 votes = 2;
+}
+
+message Tally {
+  uint32 round = 1;
+  bool runoff = 2;
+  repeated Count counts = 3;
+  int64 eliminated = 4;
+}
+
+message Reveal {
+  Outcome outcome = 1;
+  repeated int64 spies = 2;
+  string common_word = 3;
+  string spy_word = 4;
+}
+
+message Board {
+  Phase phase = 1;
+  uint32 round = 2;
+  repeated int64 active = 3;
+  repeated Clue clues = 4;
+  repeated int64 candidates = 5;
+  uint32 submitted = 6;
+  repeated Tally tallies = 7;
+  Reveal reveal = 8; // Chỉ khi ván kết thúc tự nhiên.
+}
+
+// Chỉ đưa vào personal_state của đúng người nhận.
+message Hand {
+  string word = 1;
+  int64 voted_for = 2;
+}

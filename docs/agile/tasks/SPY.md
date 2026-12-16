@@ -1,0 +1,42 @@
+# Gián điệp · Kế hoạch sản phẩm và tiêu chí dùng thử
+
+## Mục tiêu
+
+Một nhóm có thể mở phòng, suy luận qua mô tả, nghi ngờ nhau và kiểm chứng suy đoán khi lật bài. Người thử một mình vào thẳng ván với ba người máy. Đây là trò chơi vui không dùng ví. Biến thể chọn để thử dùng hai từ cùng chủ đề. Không ai được báo trước mình thuộc phe nào. Khác biệt về mô tả cho phép cả gián điệp phát hiện thân phận và tìm cách hòa vào số đông.
+
+## Luật cho bản đầu
+
+- 4–8 người ngồi ghế và sẵn sàng. Khách xem ngoài danh sách. 4–6 người có một gián điệp, 7–8 người có hai. Máy chủ đảo hai từ và chọn ghế bí mật cho từng ván.
+- Mỗi vòng, lần lượt mô tả tối đa 60 ký tự trong 40 giây. Không nhắc trực tiếp từ của mình. Hết giờ được ghi bỏ lượt. Người bị loại chỉ theo dõi. Mỗi vòng đổi người mở đầu.
+- Phiếu kín trong 25 giây. Chọn một người khác còn chơi. Máy chủ chốt sớm khi đủ phiếu, phiếu thiếu tính là trắng. Chỉ công bố tổng phiếu theo ứng viên sau khi khóa. Đồng hạng cao nhất thì bỏ phiếu lại một lần trong 15 giây giữa những người đó. Vẫn hòa hoặc không có phiếu thì không loại ai.
+- Dân thắng khi loại hết gián điệp. Gián điệp thắng khi số còn lại ít nhất bằng số dân. Hai vòng liên tiếp không loại ai hoặc hết sáu vòng mà chưa phân thắng bại thì hòa. Bên thắng được 1 điểm mỗi người kể cả người đã bị loại, còn lại 0. Không suy ra phe từ điểm giữa ván. Hủy bằng biểu quyết của phòng không công bố bí mật hoặc ghi điểm.
+- Người chơi không điều khiển máy chủ qua đồng hồ trên màn hình. Ngắt mạng rồi vào lại nhận đúng lượt và phiếu riêng. Người quan sát được đọc diễn biến công khai. Lịch sử kết quả chỉ dành cho người đã chơi theo quyền của engine.
+
+## Thứ tự thực hiện
+
+| Việc | Phạm vi | Điều kiện đạt |
+| --- | --- | --- |
+| GD-1 · Luật máy chủ (BE) | Gói Java độc lập, hợp đồng dữ liệu, chia từ, chuyển lượt, loại, điểm | Giải mã lại từ dữ liệu đã lưu vẫn cùng lượt và kết quả. Từ người khác và đích phiếu không đi vào dữ liệu chung trong trận. Từ chối sai ghế, sai lượt, phiếu lặp |
+| GD-2 · Phòng chạy thử | Dùng máy chủ phòng, hai cổng kết nối, cơ sở dữ liệu tạm, tài khoản thử tách nhau. Máy chơi qua cùng giao thức | Mở một mình được, mở nhiều cửa sổ được, hết giờ và vào lại qua máy chủ thật. Chỉ lắng nghe trên máy thử |
+| GD-3 · Giao diện (FE) | Màn vào chơi, tên, tạo và vào bằng mã, khán giả, sẵn sàng, xem và giấu từ, mô tả, bỏ phiếu, kết quả, chơi lại | Thao tác được bằng chuột và bàn phím, dùng được trên màn hình hẹp, không mất câu đang gõ khi nhận cập nhật |
+| GD-4 · Kiểm thử và bàn giao | Kiểm thử luật, nhiều kết nối, trình duyệt, hồi quy engine, hướng dẫn chạy | Có bằng chứng đến hết ván và kiểm quyền. Phân biệt rõ giới hạn thử cục bộ với phát hành công khai |
+
+## Phạm vi sau buổi thử
+
+Thu phản hồi về độ gần của cặp từ, mức dễ đoán của máy và thời lượng. Trước khi mở Internet cần thay tài khoản thử, cấu hình hạ tầng thật, kiểm duyệt nội dung tự do, đo tải và kiểm lại trải nghiệm nhiều thiết bị. Trò chuyện thoại và ghép hạng chưa thuộc bản này.
+
+## Nghiệm thu bản thử ngày 16/12/2026
+
+GD-1 đến GD-4 đã chạy trên máy phát triển. [Hướng dẫn chạy và kiểm tra lại](../../SPY.md) mô tả điều kiện môi trường và giới hạn của tài khoản thử.
+
+| Phép kiểm | Kết quả |
+| --- | --- |
+| Luật và kiến trúc | 311 kiểm thử Java đạt, trong đó 8 bài của Gián điệp. Bao gồm 200 ván mô phỏng với 4–8 ghế, mã người chơi 64 bit, khôi phục ván từ bản lưu, bầu phụ, loại nhầm, thắng theo phe và hòa |
+| Giao diện và công cụ | 148 kiểm thử TypeScript đạt, gồm 4 bài của trò. Đạt 32 kiểm thử Python cho công cụ. Biome, kiểm kiểu, kiểm quy chuẩn giao thức và kiểm tương thích giao thức lõi đều đạt |
+| Kết nối thật | Một bài Gián điệp với hai cổng, bốn ghế, một khán giả, gửi phiếu đồng thời, điểm, lịch sử và bản phát lại. Ba bài hồi quy đồng hồ của engine cũng đạt |
+| Trình duyệt | Sáu lượt kiểm trên Chromium, Firefox, WebKit đều đạt. Mỗi trình duyệt chạy một kịch bản với máy trên màn hình hẹp và một kịch bản phòng bốn người chơi cùng khán giả |
+| Kiểm bổ sung | Để hết hạn 40 giây khi đang nhập, phòng ghi bỏ lượt và không phát câu nháp. Thử hẹn mời ra, hủy hẹn, biểu quyết chơi lại, hẹn lại và biểu quyết dừng. Số ghế lần lượt là 4, 4 và 3 sau lần hẹn đầu, mở ván mới và dừng |
+
+Hai lỗi cần lưu ý khi mở rộng trò tương tự. Thay toàn bộ biểu mẫu mỗi khi có phiếu có thể làm mất thao tác lúc người dùng đang bấm. Giao diện nay giữ biểu mẫu trong cùng lượt và chỉ cập nhật bộ đếm khi người khác bỏ phiếu. Bộ lọc bỏ dấu từng chặn nhầm “chơi” khi từ bí mật là “chó”. Đã chuyển sang so khớp theo cụm trọn chữ và kiểm tra cả cách chèn dấu giữa các ký tự.
+
+Kết quả trên xác nhận luồng chơi thử cục bộ. Chưa đo sức tải riêng của Gián điệp hoặc thử với nhóm người ngoài mạng nội bộ. Chưa dùng số liệu này để kết luận trò chơi cân bằng hay đủ điều kiện phát hành công khai.

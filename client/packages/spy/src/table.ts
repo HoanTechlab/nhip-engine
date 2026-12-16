@@ -1,0 +1,406 @@
+import type { Connection, HostedRoom } from "@bzn/net";
+import { type RoomMatch, RoomOperation, RoomRole, type RoomView } from "@bzn/protocol";
+import { type Board, boardOf, choices, freeSeat, handOf, move, Outcome, Phase, seats } from "./game.js";
+
+type Action = () => Promise<unknown>;
+interface Screen {
+  table: HTMLElement;
+  me: bigint;
+  room: HostedRoom;
+  view: RoomView;
+  conn: Connection;
+  names: Map<bigint, string>;
+  result: RoomMatch | undefined;
+  run: (action: Action) => Promise<void>;
+  bot: Action;
+  replay: Action;
+  leave: Action;
+  solo: boolean;
+  message: (text: string) => void;
+}
+const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", css = "") => {
+  const n = document.createElement(tag);
+  n.className = css;
+  n.textContent = text;
+  return n;
+};
+const wrap = (css: string, ...items: (HTMLElement | string)[]) => {
+  const n = node("div", "", css);
+  n.append(...items);
+  return n;
+};
+const label = (text: string) => node("div", text, "eyebrow");
+const note = (text: string) => node("p", text, "note");
+const title = (text: string) => node("h3", text);
+const avatar = (id: bigint, name: string) =>
+  node("span", Array.from(name)[0]?.toUpperCase() ?? "?", `avatar color${Number(id % 5n)}`);
+const stage = (b: Board) => (b.phase === Phase.CLUE ? "Mô tả" : b.phase === Phase.RUNOFF ? "Bầu phụ" : "Bỏ phiếu");
+function action(s: Screen, text: string, task: Action, css = "") {
+  const b = node("button", text, css);
+  b.type = "button";
+  b.onclick = () => s.run(task);
+  return b;
+}
+function person(s: Screen, id: bigint) {
+  const name = s.names.get(id) ?? `Ghế ${String(id)}`;
+  const dup = Array.from(s.names.values()).filter((n) => n === name).length > 1;
+  return name + (dup ? ` #${id}` : "") + (id === s.me ? " (bạn)" : "");
+}
+
+function roster(s: Screen, board?: Board) {
+  const { view, room, me } = s;
+  const members = seats(view);
+  const list = wrap("panel roster", label(`NGƯỜI CHƠI · ${members.length} / ${view.capacity}`));
+  const playing = view.current;
+  for (const m of members) {
+    const id = m.userId;
+    const active = board?.active.includes(id);
+    const speaker = playing?.turnPlayer === id;
+    const state = !playing
+      ? m.ready
+        ? "Sẵn sàng"
+        : "Đang chờ"
+      : !active
+        ? "Đã bị loại"
+        : speaker
+          ? "Đang mô tả"
+          : "Đang chơi";
+    const status = [id === view.host ? "Chủ phòng" : "", id >= 10000n ? "Máy" : "", state].filter(Boolean).join(" · ");
+    const row = wrap(
+      `member${speaker ? " speaking" : ""}${active === false ? " out" : ""}`,
+      avatar(id, m.nickname),
+      wrap("who", node("strong", person(s, id)), node("small", status)),
+    );
+    if (view.host === me && id !== me && !s.solo) {
+      const b = playing
+        ? action(
+            s,
+            m.removeAfter ? "Hủy hẹn" : "Hẹn mời ra",
+            () => room.schedule(id, playing.match, !m.removeAfter),
+            "small bare",
+          )
+        : action(s, "Mời ra", () => room.kick(id, view.lastMatch), "small bare");
+      b.title = playing ? "Thực hiện sau khi hết ván" : "Mời người này rời phòng";
+      row.append(b);
+    } else if (!playing && m.ready) row.append(node("strong", "✓", "check"));
+    list.append(row);
+  }
+  for (const m of view.members.filter((m) => !m.seated)) {
+    list.append(
+      wrap(
+        "member guest",
+        avatar(m.userId, m.nickname),
+        wrap(
+          "who",
+          node("strong", person(s, m.userId)),
+          node("small", m.role === RoomRole.OBSERVER ? "Khán giả" : "Đợi ghế"),
+        ),
+      ),
+    );
+  }
+  return list;
+}
+
+function lobby(s: Screen) {
+  const { me, view, room } = s;
+  const mine = view.members.find((m) => m.userId === me);
+  const group = seats(view);
+  const ready = group.filter((m) => m.ready).length;
+  const waiting = wrap("panel welcome");
+  const result = s.result;
+  if (result) {
+    const board = boardOf(result);
+    const end = board.reveal;
+    if (end) {
+      const winner =
+        end.outcome === Outcome.CITIZENS
+          ? "Phe dân thắng"
+          : end.outcome === Outcome.SPIES
+            ? "Gián điệp thắng"
+            : "Hai phe hòa";
+      waiting.append(
+        label(`KẾT QUẢ · VÁN ${result.match}`),
+        node("h2", winner),
+        wrap(
+          "words",
+          wrap("word", label("TỪ CỦA DÂN"), title(end.commonWord)),
+          wrap("word spy", label("TỪ GIÁN ĐIỆP"), title(end.spyWord)),
+        ),
+        node("strong", `Gián điệp là ${end.spies.map((id) => person(s, id)).join(", ")}`, "agents"),
+      );
+      const points = result.scores.find((p) => p.userId === me)?.points;
+      waiting.append(note(`Bạn nhận ${String(points ?? 0n)} điểm · ${board.round} vòng`));
+      const recap = node("details");
+      recap.append(node("summary", "Xem lại diễn biến"), evidence(s, board));
+      waiting.append(recap);
+    }
+  } else {
+    waiting.append(
+      label("PHÒNG CHỜ"),
+      node("h2", "Tập hợp đồng đội"),
+      node(
+        "p",
+        me === view.host
+          ? "Chia sẻ mã phòng với bạn bè. Bạn có thể thêm máy để đủ người bắt đầu."
+          : "Mỗi người ngồi ghế cần xác nhận sẵn sàng trước khi chủ phòng mở ván.",
+      ),
+    );
+  }
+  const buttons = wrap("row buttons");
+  if (mine?.seated) {
+    if (s.solo && !mine.ready && group.length === 4) buttons.append(action(s, "Chơi lại", s.replay, "primary"));
+    else
+      buttons.append(
+        action(
+          s,
+          mine.ready ? "Hủy sẵn sàng" : result ? "Sẵn sàng chơi lại" : "Sẵn sàng",
+          () => room.ready(!mine.ready),
+          mine.ready ? "" : "primary",
+        ),
+      );
+  } else if (mine?.role === RoomRole.PLAYER) {
+    const seat = freeSeat(view);
+    if (seat !== undefined) buttons.append(action(s, "Ngồi vào ghế", () => room.takeSeat(seat), "primary"));
+  } else waiting.append(note("Bạn là khán giả. Chỉ người tham gia ván mới xem được kết quả."));
+  if (me === view.host) {
+    if (group.length < view.capacity && (!s.solo || group.length < 4)) buttons.append(action(s, "+ Thêm máy", s.bot));
+    if (!s.solo || group.length !== 4 || mine?.ready) {
+      const begin = action(s, "Bắt đầu", () => room.start(view.lastMatch), "primary");
+      begin.disabled = ready < 4 || ready !== group.length;
+      buttons.append(begin);
+    }
+  }
+  if (!s.solo || !result)
+    waiting.append(
+      note(`${ready}/${group.length} sẵn sàng${group.length < 4 ? ` · Cần thêm ${4 - group.length} người` : ""}`),
+    );
+  waiting.append(buttons);
+  return wrap("grid waiting", roster(s), waiting);
+}
+
+function evidence(s: Screen, board: Board) {
+  const log = wrap("log");
+  for (let i = board.round; i >= 1; i--) {
+    const group = wrap("round");
+    group.append(label(`VÒNG ${i}`));
+    const clues = board.clues.filter((c) => c.round === i);
+    if (!clues.length) group.append(note("Đang chờ mô tả đầu tiên…"));
+    for (const clue of clues)
+      group.append(
+        wrap(
+          "clue",
+          avatar(clue.player, s.names.get(clue.player) ?? "?"),
+          wrap(
+            "who",
+            node("small", person(s, clue.player)),
+            node("span", clue.text || "Đã bỏ lượt", clue.text ? "" : "muted"),
+          ),
+        ),
+      );
+    for (const tally of board.tallies.filter((t) => t.round === i)) {
+      const totals = tally.counts.map((c) => `${person(s, c.candidate)} · ${c.votes}`).join("   /   ");
+      const top = Math.max(...tally.counts.map((c) => c.votes));
+      const summary = tally.eliminated
+        ? `${person(s, tally.eliminated)} bị loại`
+        : !tally.runoff && top > 0
+          ? "Hòa phiếu, mở lượt bầu phụ"
+          : "Không ai bị loại";
+      group.append(wrap("tally", node("strong", summary), note(totals)));
+    }
+    log.append(group);
+  }
+  return log;
+}
+
+const voteCount = (board: Board) => `${board.submitted}/${board.active.length} người đã bỏ phiếu`;
+
+function input(s: Screen, board: Board, match: RoomMatch) {
+  const { view, me, room, conn } = s;
+  const hand = handOf(view);
+  const box = wrap("panel control");
+  if (!hand) {
+    box.append(
+      label("KHÁN GIẢ"),
+      title("Đang quan sát"),
+      note("Bạn có thể xem các gợi ý. Chỉ người trong ván nhận từ và được bỏ phiếu."),
+    );
+    return box;
+  }
+  const secret = node("details", "", "secret");
+  secret.id = "secret";
+  secret.append(node("summary", "Từ bí mật của bạn"), node("strong", hand.word));
+  box.append(secret);
+  if (!board.active.includes(me)) {
+    box.append(title("Bạn đã bị loại"), note("Tiếp tục quan sát. Bạn vẫn nhận điểm nếu phe mình thắng."));
+    return box;
+  }
+  if (board.phase === Phase.CLUE) {
+    if (match.turnPlayer !== me) {
+      box.append(
+        title("Đợi đến lượt"),
+        note(`${person(s, match.turnPlayer)} đang mô tả. Chuẩn bị một gợi ý thật khéo nhé.`),
+      );
+      return box;
+    }
+    box.append(title("Đến lượt bạn"), note("Mô tả mà không nhắc từ của bạn hoặc lặp gợi ý cũ."));
+    const form = node("form");
+    const field = node("input");
+    field.placeholder = "Nhập mô tả…";
+    field.id = "clue";
+    field.minLength = 2;
+    field.maxLength = 60;
+    field.required = true;
+    field.autocomplete = "off";
+    field.setAttribute("aria-label", "Mô tả của bạn");
+    const submit = node("button", "Gửi mô tả", "primary");
+    submit.type = "submit";
+    form.append(
+      field,
+      wrap(
+        "row",
+        submit,
+        action(s, "Bỏ lượt", () => move(room, conn, match, { pass: true }), "bare"),
+      ),
+    );
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      void s.run(() => move(room, conn, match, { clue: field.value.trim() }));
+    };
+    box.append(form);
+  } else {
+    box.append(
+      title(board.phase === Phase.VOTE ? "Ai đáng ngờ nhất?" : "Bầu lại giữa các ghế hòa"),
+      node("p", voteCount(board), "note submitted"),
+    );
+    if (hand.votedFor)
+      box.append(
+        wrap(
+          "tally",
+          node("strong", `Đã bỏ phiếu cho ${person(s, hand.votedFor)}`),
+          note("Lựa chọn của bạn được giữ kín."),
+        ),
+      );
+    else {
+      const form = node("form", "", "poll");
+      const submit = node("button", "Chốt phiếu", "primary");
+      submit.type = "submit";
+      for (const id of choices(board, me)) {
+        const option = node("label");
+        const radio = node("input");
+        radio.type = "radio";
+        radio.name = "target";
+        radio.value = String(id);
+        radio.required = true;
+        option.append(radio, person(s, id));
+        form.append(option);
+      }
+      form.append(submit);
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const vote = BigInt(String(new FormData(form).get("target")));
+        void s.run(() => move(room, conn, match, { vote }));
+      };
+      box.append(form);
+    }
+  }
+  return box;
+}
+
+function ballot(s: Screen, match: RoomMatch) {
+  const row = wrap("row manage");
+  if (!match.players.includes(s.me)) return row;
+  const vote = s.view.vote;
+  if (!vote)
+    row.append(
+      note("Cần cả bàn đồng ý để hủy kết quả."),
+      action(s, "Xin chơi lại", () => s.room.propose(match.match, "RESTART"), "small bare"),
+      action(s, "Xin dừng ván", () => s.room.propose(match.match, "STOP"), "small bare"),
+    );
+  else {
+    row.append(
+      note(
+        (vote.proposal === RoomOperation.STOP ? "Dừng ván" : "Chơi lại từ đầu") +
+          " và hủy kết quả · " +
+          vote.approvals.length +
+          "/" +
+          match.players.length +
+          " đồng ý",
+      ),
+    );
+    if (!vote.approvals.includes(s.me))
+      row.append(
+        action(s, "Đồng ý", () => s.room.vote(match.match, vote.voteId, true), "small primary"),
+        action(s, "Từ chối", () => s.room.vote(match.match, vote.voteId, false), "small"),
+      );
+  }
+  return row;
+}
+export function tick(room: HostedRoom, view: RoomView, now: number) {
+  const clock = document.getElementById("clock");
+  if (view.current && clock) {
+    const seconds = Math.ceil((room.remainingMs(view.current) ?? 0) / 1000);
+    clock.textContent = `${seconds}s`;
+    clock.classList.toggle("urgent", seconds <= 7);
+    const form = document.querySelector<HTMLFormElement>(".control form");
+    if (form) form.inert = seconds === 0;
+  }
+  const reminder = document.getElementById("stay");
+  if (reminder) reminder.hidden = Number(reminder.dataset.expires) - now > 60000;
+}
+
+export function display(s: Screen) {
+  const { view, room, table, me } = s;
+  const match = view.current;
+  const marker = `${String(view.roomId)}-${match?.match ?? 0n}`;
+  const turn = `${marker}-${match?.turn}`;
+  // Giữ nguyên biểu mẫu khi các phiếu đến đồng thời, kể cả giữa lúc nhấn và thả chuột.
+  // Engine chấp nhận phiên bản ban đầu suốt lượt chung và chỉ cho mỗi người gửi một lần.
+  const voted = String(handOf(view)?.votedFor ?? 0n);
+  if (match && table.dataset.turn === turn && table.dataset.voted === voted && table.querySelector(".control")) {
+    const board = boardOf(match);
+    const submitted = table.querySelector(".submitted");
+    if (submitted) submitted.textContent = voteCount(board);
+    table.querySelector(".roster")?.replaceWith(roster(s, board));
+    table.querySelector(".manage")?.replaceWith(ballot(s, match));
+    const stay = table.querySelector<HTMLElement>("#stay");
+    if (stay) stay.dataset.expires = String(view.members.find((m) => m.userId === me)?.idleDeadlineMs ?? 0n);
+    tick(room, view, s.conn.serverNow());
+    return;
+  }
+  table.dataset.voted = voted;
+  const secret = table.dataset.match === marker && table.querySelector<HTMLDetailsElement>("#secret")?.open;
+  table.dataset.turn = turn;
+  table.dataset.match = marker;
+  const bar = wrap("strip");
+  bar.append(node("strong", s.solo ? "Chơi với máy" : `Phòng ${room.roomId}`, "number"));
+  if (!s.solo) {
+    const share = action(
+      s,
+      "Sao chép link",
+      async () => {
+        const url = new URL(location.href);
+        url.hash = `room=${room.roomId}`;
+        await navigator.clipboard.writeText(url.href);
+        s.message("Đã sao chép link phòng. Mở ở một thẻ mới trên máy này.");
+      },
+      "bare small",
+    );
+    bar.append(share);
+  }
+  const stay = action(s, "Tôi vẫn ở đây", () => room.stay(), "small");
+  stay.id = "stay";
+  stay.dataset.expires = String(view.members.find((m) => m.userId === me)?.idleDeadlineMs ?? 0n);
+  bar.append(stay, action(s, "Rời phòng", s.leave, "bare small"));
+  table.replaceChildren(bar);
+  if (match) {
+    const board = boardOf(match);
+    const clock = node("span", "", "clock");
+    clock.id = "clock";
+    const feed = wrap("panel feed", wrap("row", title(stage(board)), clock), evidence(s, board));
+    const controls = input(s, board, match);
+    table.append(wrap("grid", roster(s, board), feed, controls), ballot(s, match));
+    const hand = table.querySelector<HTMLDetailsElement>("#secret");
+    if (hand && secret) hand.open = true;
+  } else table.append(lobby(s));
+  tick(room, view, s.conn.serverNow());
+}

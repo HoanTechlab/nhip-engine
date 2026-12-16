@@ -7,11 +7,12 @@
   },
   "scripts": {
     "generate": "pnpm -r generate",
+    "demo:spy": "pnpm generate && pnpm --filter @bzn/spy demo",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "check": "biome ci .",
     "format": "biome check --write .",
-    "proto:lint": "buf lint protocol",
+    "proto:lint": "buf lint protocol && buf lint server/games/spy/src/main/proto",
     "proto:breaking": "buf breaking protocol --against \".git#branch=${BZN_PROTO_BASE:-integration/p0.2},subdir=protocol\""
   },
   "devDependencies": {

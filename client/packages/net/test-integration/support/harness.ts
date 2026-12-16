@@ -37,6 +37,7 @@ export class Harness {
     lanes = 1,
     nodes = 1,
     clockRooms = 0,
+    spyRooms = 0,
   ): Promise<Harness> {
     if (!Number.isInteger(players) || players < 3 || players > (rooms ? 1024 : 64))
       throw new RangeError("Số người thử sai");
@@ -50,6 +51,7 @@ export class Harness {
     if (mode === "journal") args.push("-PjournalHarness");
     if (mode !== "standard" && players !== 3) args.push(`-ProundPlayers=${players}`);
     if (rooms) args.push(`-PloadRooms=${rooms}`, `-PloadLanes=${lanes}`, `-PloadNodes=${nodes}`);
+    if (spyRooms) args.push(`-PspyRooms=${spyRooms}`);
     if (clockRooms) args.push(`-PclockRooms=${clockRooms}`);
     const proc = spawn("./gradlew", args, {
       cwd: REPO_ROOT,
@@ -92,7 +94,7 @@ export class Harness {
         await harness.stop();
         throw new Error("Không xác định được container của phiên kiểm thử");
       }
-      if (clockRooms && (await harness.call("/health")) !== "ok") {
+      if ((clockRooms || spyRooms) && (await harness.call("/health")) !== "ok") {
         await harness.stop();
         throw new Error("Máy chủ điều khiển chưa sẵn sàng");
       }

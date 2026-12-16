@@ -29,6 +29,7 @@ dependencies {
     testImplementation(project(":server:services:cell"))
     testImplementation(libs.hikari)
     testImplementation(project(":server:examples:test-games"))
+    testImplementation(project(":server:games:spy"))
     testImplementation(project(":server:services:identity"))
     // T-S1-7: chỉ nối phòng và ví thật trong bài kiểm thử giao tiếp xuyên suốt.
     testImplementation(project(":server:engine:bzn-runtime"))
@@ -67,6 +68,7 @@ tasks.register<JavaExec>("devHarness") {
         .map { (it.toLongOrNull() ?: 0L) > 0 }.getOrElse(false))
     val players = providers.gradleProperty("roundPlayers").getOrElse("3")
     systemProperty("bzn.test.clockRooms", providers.gradleProperty("clockRooms").getOrElse("0"))
+    systemProperty("bzn.test.spyRooms", providers.gradleProperty("spyRooms").getOrElse("0"))
     val rooms = providers.gradleProperty("loadRooms").getOrElse("0")
     val nodes = providers.gradleProperty("loadNodes").getOrElse("1")
     val lanes = providers.gradleProperty("loadLanes").getOrElse("1")
