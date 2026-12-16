@@ -73,6 +73,39 @@ class JournalSchemaTest {
     }
 
     @Test
+    void bulkAccessPreservesOrderSessionsAndMissingRoomsAndReadsRevocationsAgain() throws Exception {
+        var ds = new PGSimpleDataSource();
+        ds.setUrl(PG.getJdbcUrl());
+        ds.setUser(PG.getUsername());
+        ds.setPassword(PG.getPassword());
+        var store = new JdbcJournalStore(ds);
+        store.createRoom(52831);
+        store.createRoom(52832);
+        store.fence(52831, "node-access", 0);
+        try (var c = connect(); var s = c.createStatement()) {
+            s.execute("INSERT INTO player_access VALUES (52833,false,11),(52834,true,0)");
+            s.execute("""
+                    INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms,accepting)
+                    VALUES(52832,'access',1,'round',1,1000,false)
+                    """);
+            var keys = List.of(new JournalStore.AccessKey(52831, 52833, 11),
+                    new JournalStore.AccessKey(52831, 52833, 12),
+                    new JournalStore.AccessKey(52832, 52834, 14),
+                    new JournalStore.AccessKey(52830, 52833, 12),
+                    new JournalStore.AccessKey(52831, 52833, 11));
+            var checks = store.accesses(keys);
+            assertThat(checks).isEqualTo(keys.stream().map(k -> store.access(k.roomId(), k.user(), k.issuedMs())).toList());
+            assertThat(checks).extracting(JournalStore.Access::permitted).containsExactly(false, true, false, false, false);
+            assertThat(checks.get(2).accepting()).isFalse();
+            assertThat(checks.get(3).owner()).isEmpty();
+            s.execute("UPDATE player_access SET suspended=true WHERE user_id=52833");
+            assertThat(store.accesses(keys)).noneMatch(JournalStore.Access::permitted);
+            assertThatThrownBy(() -> store.accesses(java.util.Collections.nCopies(65, keys.getFirst())))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
     void reportReplaysTwiceWithoutPrivateFieldsAndRejectsGapsOrReusedEventIds() throws SQLException {
         try (var c = connect(); var s = c.createStatement()) {
             s.execute("SELECT bzn_room_create(5089)");
@@ -192,6 +225,35 @@ class JournalSchemaTest {
         }
         assertThatThrownBy(() -> store.appendBatch(room, epoch, 64, rows)).isInstanceOf(JournalAdmissionException.class);
         assertThat(store.head(room).orElseThrow().lastSeq()).isEqualTo(64);
+    }
+
+    @Test
+    void instantBatchChecksOwnerAndRejectsNewSpinsButFinishesAcceptedOnesDuringDrain() throws SQLException {
+        var ds = new PGSimpleDataSource();
+        ds.setUrl(PG.getJdbcUrl());
+        ds.setUser(PG.getUsername());
+        ds.setPassword(PG.getPassword());
+        var store = new JdbcJournalStore(ds);
+        long room = 59002;
+        store.createRoom(room);
+        long epoch = store.fence(room, "spins", 0).orElseThrow();
+        var requests = java.util.stream.IntStream.range(0, 64)
+                .mapToObj(i -> new JournalStore.Write(java.util.UUID.randomUUID(), (short) 13, new byte[]{(byte)i}))
+                .toList();
+        var replies = requests.stream().map(r -> new JournalStore.Write(java.util.UUID.randomUUID(),
+                (short) 14, r.payload())).toList();
+        assertThat(store.appendBatch(room, epoch, 0, requests)).hasValue(64);
+        try (var c = connect(); var q = c.createStatement()) {
+            q.execute("""
+                    INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms,accepting)
+                    VALUES(59002,'instant-batch',1,'instant',1,0,false)
+                    """);
+        }
+        assertThatThrownBy(() -> store.appendBatch(room, epoch, 64, requests)).isInstanceOf(JournalAdmissionException.class);
+        assertThat(store.appendBatch(room, epoch + 1, 64, replies)).isEmpty();
+        assertThat(store.appendBatch(room, epoch, 64, replies)).hasValue(128);
+        assertThat(store.readAfter(room, 64)).extracting(JournalEntry::recordId)
+                .isEqualTo(replies.stream().map(JournalStore.Write::recordId).toList());
     }
 
     @Test

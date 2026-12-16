@@ -939,7 +939,8 @@ public final class RoomHost {
             if (stillValid(next)) {
                 int limit = switch (next.kind()) {
                     case BetRoomCodec.BET_INTENT, BetRoomCodec.BET_HELD, BetRoomCodec.BET_REJECTED,
-                         BetRoomCodec.BET_EXCLUDED, BetRoomCodec.SETTLEMENT, BetRoomCodec.BET_SETTLED ->
+                         BetRoomCodec.BET_EXCLUDED, BetRoomCodec.SETTLEMENT, BetRoomCodec.BET_SETTLED,
+                         BetRoomCodec.SPIN_INTENT, BetRoomCodec.SPIN_RESOLVED ->
                             Math.min(64, io.appendLimit());
                     default -> 1;
                 };

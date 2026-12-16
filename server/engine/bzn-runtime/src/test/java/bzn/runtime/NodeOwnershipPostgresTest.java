@@ -18,6 +18,8 @@ import bzn.journal.JournalSchema;
 import bzn.journal.JournalStore;
 import bzn.journal.RoomHead;
 import bzn.testkit.containers.BznContainers;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -51,7 +53,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 class NodeOwnershipPostgresTest {
 
     private static final PostgreSQLContainer PG = BznContainers.postgres();
-    private static PGSimpleDataSource ds;
+    private static HikariDataSource ds;
+    private static HikariDataSource leases;
     private static JournalStore store;
     private static final long TTL_MS = 2_000;
     private static final long RENEW_MS = 200;
@@ -64,16 +67,28 @@ class NodeOwnershipPostgresTest {
     @BeforeAll
     static void start() {
         PG.start();
-        ds = new PGSimpleDataSource();
-        ds.setUrl(PG.getJdbcUrl());
-        ds.setUser(PG.getUsername());
-        ds.setPassword(PG.getPassword());
+        var source = new PGSimpleDataSource();
+        source.setUrl(PG.getJdbcUrl());
+        source.setUser(PG.getUsername());
+        source.setPassword(PG.getPassword());
+        ds = pool(source, 12);
+        leases = pool(source, 1);
         JournalSchema.migrate(ds);
-        store = new JdbcJournalStore(ds);
+        store = new JdbcJournalStore(ds, Map.of(), leases);
+    }
+
+    private static HikariDataSource pool(PGSimpleDataSource source, int size) {
+        var config = new HikariConfig();
+        config.setDataSource(source);
+        config.setMaximumPoolSize(size);
+        config.setConnectionTimeout(2_000);
+        return new HikariDataSource(config);
     }
 
     @AfterAll
     static void stop() {
+        if (leases != null) leases.close();
+        if (ds != null) ds.close();
         PG.stop();
     }
 
@@ -363,6 +378,18 @@ class NodeOwnershipPostgresTest {
             assertThat(store.roomsToClaim("next")).extracting(RoomHead::roomId).contains(73L);
             assertThat(store.fence(73, "next", epoch)).hasValue(epoch + 1);
         }
+    }
+
+    @Test
+    void nodeRenewsWhenAllRoomConnectionsAreBusy() throws SQLException {
+        var busy = new java.util.ArrayList<Connection>();
+        try {
+            for (int i = 0; i < ds.getMaximumPoolSize(); i++) busy.add(ds.getConnection());
+            store.renewNode("reserved", "c1", 5_000);
+        } finally {
+            for (var c : busy) c.close();
+        }
+        assertThat(store.liveNodes("c1")).containsExactly("reserved");
     }
 
     @Test

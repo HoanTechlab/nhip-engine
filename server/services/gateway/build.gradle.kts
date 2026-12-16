@@ -64,7 +64,10 @@ tasks.register<JavaExec>("devHarness") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "bzn.gateway.dev.DevHarness"
     val players = providers.gradleProperty("roundPlayers").getOrElse("3")
-    if (providers.gradleProperty("journalHarness").isPresent) args("journal", players)
+    val rooms = providers.gradleProperty("loadRooms").getOrElse("0")
+    val nodes = providers.gradleProperty("loadNodes").getOrElse("1")
+    val lanes = providers.gradleProperty("loadLanes").getOrElse("1")
+    if (providers.gradleProperty("journalHarness").isPresent) args("journal", players, rooms, lanes, nodes)
     else if (providers.gradleProperty("roundHarness").isPresent) args("round", players)
     standardInput = System.`in`
     jvmArgs("--enable-native-access=ALL-UNNAMED")

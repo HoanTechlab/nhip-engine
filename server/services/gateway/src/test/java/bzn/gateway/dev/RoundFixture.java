@@ -4,6 +4,7 @@ import bzn.cell.DuelTable;
 import bzn.cell.EscrowRoutes;
 import bzn.cell.JackpotPublisher;
 import bzn.cell.LobbyRoutes;
+import bzn.cell.RoomIngress;
 import bzn.cell.RoundRoomRoutes;
 import bzn.cell.RoundWallet;
 import bzn.cell.WalletBalanceRoutes;
@@ -40,6 +41,7 @@ import io.nats.client.Connection;
 import io.nats.client.api.StorageType;
 import io.nats.client.api.StreamConfiguration;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -69,6 +71,7 @@ final class RoundFixture implements AutoCloseable {
     private final AtomicReference<CompletableFuture<Void>> blockedHold = new AtomicReference<>();
     private final Clock clock = Clock.system();
     private HikariDataSource walletDs;
+    private HikariDataSource leaseDs;
     private JdbcJournalStore journal;
     private PgWalletService wallet;
     private WalletJournal walletJournal;
@@ -76,6 +79,9 @@ final class RoundFixture implements AutoCloseable {
     private FutureTask<Void> follower;
     private RuntimeNode a;
     private RuntimeNode b;
+    private static final long FIRST_LOAD_ROOM = 10_000;
+    private final List<Long> loadIds = new ArrayList<>();
+    private final List<RoomIngress> loadRoutes = new ArrayList<>();
     private RoundRoomRoutes roomRoutes;
     private RoundRoomRoutes counterRoutes;
     private RoundRoomRoutes instantRoutes;
@@ -91,18 +97,38 @@ final class RoundFixture implements AutoCloseable {
     private WalletCommandRoutes walletCommands;
     private WalletOwnerRoutes walletDirectory;
 
-    void start(Connection nats, String jdbcUrl, String user, String password, boolean withJournal, int players)
+    void start(Connection nats, String jdbcUrl, String user, String password, boolean withJournal, int players,
+               int rooms, int lanes, int nodes)
             throws Exception {
-        journalDs = dataSource(jdbcUrl, user, password, null);
+        journalDs = dataSource(jdbcUrl, user, password, null, "round-rooms", rooms > 0 ? 12 * nodes : 20);
         try (var c = journalDs.getConnection(); var sql = c.createStatement()) {
             sql.execute("CREATE DATABASE round_wallet");
         }
         JournalSchema.migrate(journalDs);
-        journal = new JdbcJournalStore(journalDs);
+        if (rooms > 0) {
+            leaseDs = dataSource(jdbcUrl, user, password, null, "round-lease", nodes);
+            journal = new JdbcJournalStore(journalDs, Map.of(), leaseDs);
+        } else {
+            journal = new JdbcJournalStore(journalDs);
+        }
         journal.createRoom(room);
         journal.createRoom(room + 100);
         journal.createRoom(room + 200);
         journal.createRoom(room + 300);
+        if (rooms > 0) {
+            try (var c = journalDs.getConnection(); var sql = c.prepareStatement("""
+                    INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms)
+                    VALUES(?,'test-instant',1,'instant',1,0)
+                    """)) {
+                for (long id = FIRST_LOAD_ROOM; id < FIRST_LOAD_ROOM + rooms; id++) {
+                    journal.createRoom(id);
+                    loadIds.add(id);
+                    sql.setLong(1, id);
+                    sql.addBatch();
+                }
+                sql.executeBatch();
+            }
+        }
         try (var c = journalDs.getConnection(); var sql = c.prepareStatement("""
                 INSERT INTO room_module(room_id, module_id, rules_version, archetype, game_id, betting_ms)
                 VALUES (?, 'manual', 1, 'manual', 1, 0), (?, 'test-counter', 1, 'state', 0, 0),
@@ -131,7 +157,7 @@ final class RoundFixture implements AutoCloseable {
             }
         }
         lobbyRoutes = new LobbyRoutes(nats, journalDs, clock);
-        walletDs = dataSource(jdbcUrl, user, password, "round_wallet");
+        walletDs = dataSource(jdbcUrl, user, password, "round_wallet", "round-wallet", 20);
         WalletSchema.migrate(walletDs);
         seedWallet(players);
         if (withJournal) {
@@ -150,7 +176,7 @@ final class RoundFixture implements AutoCloseable {
         // 0 xử lý tài khoản trung chuyển 1024 khi nạp và rút tiền ở bàn.
         int[] partitions = IntStream.concat(IntStream.of(AccountIds.partition(GAME), 0, AccountIds.partition(room + 300)),
                 LongStream.range(PLAYER, PLAYER + players).mapToInt(AccountIds::partition)).distinct().toArray();
-        var walletConfig = PgWalletService.Config.defaults(WALLET_NODE).withLanes(1).withPartitions(partitions);
+        var walletConfig = PgWalletService.Config.defaults(WALLET_NODE).withLanes(lanes).withPartitions(partitions);
         wallet = new PgWalletService(walletDs, walletConfig, clock,
                 WalletBalanceRoutes.publisher(nats.jetStream(), BALANCES));
         wallet.start();
@@ -165,6 +191,10 @@ final class RoundFixture implements AutoCloseable {
         counterRoutes = new RoundRoomRoutes(nats, journal, room + 100, Map.of(A, a, B, b));
         instantRoutes = new RoundRoomRoutes(nats, journal, room + 200, Map.of(A, a, B, b));
         tableRoutes = new RoundRoomRoutes(nats, journal, room + 300, Map.of(A, a, B, b));
+        if (!loadIds.isEmpty()) {
+            loadRoutes.add(new RoomIngress(nats, journal, loadIds, a, () -> true));
+            if (nodes == 2) loadRoutes.add(new RoomIngress(nats, journal, loadIds, b, () -> true));
+        }
         escrow = new EscrowRoutes(nats, "local", WALLET_NODE, wallet);
         var recovery = new bzn.wallet.pg.WalletTransfers(wallet).startRecovery();
         transfers = recovery::close;
@@ -174,8 +204,14 @@ final class RoundFixture implements AutoCloseable {
         jackpots = new JackpotPublisher(nats, "local", walletDs);
         nats.flush(Duration.ofSeconds(5));
         a.start();
-        awaitRoom(a, 1, true);
-        for (long id : new long[] {room + 100, room + 200, room + 300}) awaitServing(a, id);
+        if (nodes == 2) {
+            b.start();
+            for (long id : loadIds) awaitServing(B.equals(Rendezvous.winner(id, List.of(A, B))) ? b : a, id);
+        } else {
+            awaitRoom(a, 1, true);
+            for (long id : new long[] {room + 100, room + 200, room + 300}) awaitServing(a, id);
+            for (long id : loadIds) awaitServing(a, id);
+        }
     }
 
     private void awaitServing(RuntimeNode node, long id) throws Exception {
@@ -272,6 +308,35 @@ final class RoundFixture implements AutoCloseable {
         }
     }
 
+    String traffic() throws Exception {
+        var metrics = wallet.metrics();
+        try (var c = journalDs.getConnection(); var s = c.createStatement();
+             var r = s.executeQuery("""
+                    SELECT count(*),coalesce(sum(intents),0),coalesce(sum(resolved),0),
+                           count(*) FILTER (WHERE intents<>resolved OR resolved=0 OR n<>hi-lo+1),
+                           coalesce(min(intents),0),coalesce(max(intents),0),
+                           (SELECT count(DISTINCT owner_node) FROM room_head WHERE room_id>=10000)
+                    FROM (SELECT room_id,count(*) FILTER (WHERE kind=13) intents,
+                          count(*) FILTER (WHERE kind=14) resolved,
+                          count(DISTINCT seq) n,min(seq) lo,max(seq) hi
+                          FROM room_journal WHERE room_id>=10000 GROUP BY room_id) t
+                    """)) {
+            r.next();
+            return """
+                    {"rooms":%d,"intents":%d,"resolved":%d,"broken":%d,"min":%d,"max":%d,
+                     "submitted":%d,"finished":%d,"overloaded":%d,"walletBatches":%d,"fallbacks":%d,
+                     "pageRequests":%d,"pageQueries":%d,"accessRequests":%d,"accessQueries":%d,"rejected":%d,
+                     "owners":%d,"forwarded":%d,"roomErrors":%d}
+                    """.formatted(r.getLong(1), r.getLong(2), r.getLong(3), r.getLong(4), r.getLong(5), r.getLong(6),
+                    metrics.submitted(), metrics.finished(), metrics.overloaded(), metrics.batches(), metrics.batchFallbacks(),
+                    lobbyRoutes.pageRequests(), lobbyRoutes.pageQueries(),
+                    loadRoutes.stream().mapToLong(RoomIngress::requests).sum(),
+                    loadRoutes.stream().mapToLong(RoomIngress::queries).sum(),
+                    loadRoutes.stream().mapToLong(RoomIngress::rejected).sum(), r.getLong(7),
+                    loadRoutes.stream().mapToLong(RoomIngress::forwarded).sum(), failures.size());
+        }
+    }
+
     String tableLedger() throws Exception {
         try (var c = walletDs.getConnection(); var sql = c.prepareStatement("""
                 SELECT count(*),coalesce(sum(fee),0),
@@ -364,7 +429,8 @@ final class RoundFixture implements AutoCloseable {
         }
     }
 
-    private static HikariDataSource dataSource(String jdbcUrl, String user, String password, String database) {
+    private static HikariDataSource dataSource(String jdbcUrl, String user, String password, String database,
+                                               String name, int capacity) {
         var ds = new PGSimpleDataSource();
         ds.setURL(jdbcUrl);
         ds.setUser(user);
@@ -375,8 +441,8 @@ final class RoundFixture implements AutoCloseable {
         var config = new HikariConfig();
         config.setDataSource(ds);
         config.setMinimumIdle(0);
-        config.setMaximumPoolSize(20);
-        config.setPoolName(database == null ? "round-rooms" : "round-wallet");
+        config.setMaximumPoolSize(capacity);
+        config.setPoolName(name);
         config.setConnectionTimeout(3_000);
         return new HikariDataSource(config);
     }
@@ -395,7 +461,7 @@ final class RoundFixture implements AutoCloseable {
     private RuntimeNode node(String name, WalletPort port) {
         return new RuntimeNode(new NodeAgent.Config(name, 8_000, 150), "round-cell", journal,
                 id -> new RuntimeNode.RoomConfig(id == room ? null
-                        : id == room + 200 ? new InstantExample() : id == room + 300 ? new DuelFixture() : new CounterFixture(), port, host -> { }),
+                        : id == room + 200 || id >= FIRST_LOAD_ROOM ? new InstantExample() : id == room + 300 ? new DuelFixture() : new CounterFixture(), port, host -> { }),
                 RoundRoomRoutes::reply, (node, room, phase) -> { }, failures::add, () -> true);
     }
 
@@ -456,8 +522,11 @@ final class RoundFixture implements AutoCloseable {
         following = false;
         if (follower != null) follower.cancel(true);
         releaseHold();
+        for (var route : loadRoutes.reversed()) {
+            try { route.close(); } catch (Exception e) { failures.add(e); }
+        }
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
-        try (var roomDb = journalDs; var moneyDb = walletDs;
+        try (var roomDb = journalDs; var leaseDb = leaseDs; var moneyDb = walletDs;
              var service = wallet; var nodeA = a; var nodeB = b;
              var commands = walletCommands; var directory = walletDirectory;
              var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes; var pots = jackpots;

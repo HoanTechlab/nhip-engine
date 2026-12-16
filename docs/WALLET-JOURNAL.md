@@ -2,6 +2,8 @@
 
 Phạm vi được chấp nhận nằm tại [ADR-0060](agile/architecture/decisions/0060-wallet-effect-journal.md). V16 và V17 đi theo đường chuyển lược đồ bình thường. V16 mặc định chưa gắn bộ thu vào các bảng nghiệp vụ. Có thể kiểm tra luồng tích hợp mà không chạm vào cơ sở dữ liệu đang chạy.
 
+Để đo nhiều phòng đồng thời qua hai cổng, xem [bộ thử nhiều phòng](../tools/bench/engine-local/README.md) và [kết quả tích hợp](agile/sprints/ENGINE-MULTIROOM-2026-12-16.md). Phần này dùng cùng cơ chế kiểm toàn sổ.
+
 ## Đo lại bằng dữ liệu tạm
 
 Từ gốc kho mã, dùng bộ công cụ của dự án, Docker cục bộ và cổng tự cấp chỉ trên giao diện loopback. Kiểm kê cổng trước mỗi lần chạy. Chạy tuần tự để phép kiểm dọn tài nguyên tạm không nhầm với tiến trình khác. Mỗi lượt tạo cơ sở dữ liệu, hàng đợi NATS và hai cổng kết nối mới. Không cần cấu hình cụm hoặc tài khoản thật.

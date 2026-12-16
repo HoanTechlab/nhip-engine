@@ -28,6 +28,16 @@ final class RoomMain {
     private RoomMain() {
     }
 
+    private static HikariDataSource pool(DataSource source, String name, int capacity) {
+        var config = new HikariConfig();
+        config.setDataSource(source);
+        config.setPoolName(name);
+        config.setMinimumIdle(0);
+        config.setMaximumPoolSize(capacity);
+        config.setConnectionTimeout(2_000);
+        return new HikariDataSource(config);
+    }
+
     static void run(boolean migrate) throws Exception {
         var source = WalletMain.database("BZN_ROOM_");
         var catalog = RoomCatalog.load(System.getenv());
@@ -43,12 +53,6 @@ final class RoomMain {
             return;
         }
 
-        var poolConfig = new HikariConfig();
-        poolConfig.setDataSource(source);
-        poolConfig.setPoolName("room");
-        poolConfig.setMinimumIdle(0);
-        poolConfig.setMaximumPoolSize(12);
-        poolConfig.setConnectionTimeout(2_000);
         String node = WalletMain.require("BZN_ROOM_NODE") + "-" + UUID.randomUUID();
         String cell = WalletMain.require("BZN_ROOM_CELL");
         if (System.getenv().containsKey("BZN_ROOM_BINDINGS")) {
@@ -64,9 +68,10 @@ final class RoomMain {
         var nats = Nats.connect(new Options.Builder()
                 .servers(WalletMain.require("BZN_ROOM_NATS_URLS").split(","))
                 .connectionName("bzn-room-" + node).maxReconnects(-1).connectionTimeout(IO_TIMEOUT).build());
-        try (var pool = new HikariDataSource(poolConfig); var region = new RegionalProbe(nats, regionName)) {
+        try (var pool = pool(source, "room", 12); var leases = pool(source, "room-lease", 1);
+             var region = new RegionalProbe(nats, regionName)) {
             ensurePartitions(pool);
-            var journal = new JdbcJournalStore(pool, catalog.pins());
+            var journal = new JdbcJournalStore(pool, catalog.pins(), leases);
             var commands = catalog.usesWallet() ? new WalletCommandClient(nats, regionName, IO_TIMEOUT) : null;
             var stop = new CountDownLatch(1);
             var closed = new CountDownLatch(1);
@@ -88,10 +93,7 @@ final class RoomMain {
                     routes.add(new LobbyRoutes(nats, pool, Clock.system()));
                     var tables = catalog.tables();
                     if (!tables.isEmpty()) routes.add(new DuelTable(pool, commands, tables));
-                    for (long room : rooms) {
-                        routes.add(new RoundRoomRouter(nats, journal, room, region));
-                        routes.add(RoundRoomRoutes.forNode(nats, journal, room, runtime));
-                    }
+                    routes.add(new RoomIngress(nats, journal, rooms, runtime, region));
                     nats.flush(IO_TIMEOUT);
                     runtime.start();
                     System.out.printf("ROOM_NODE_READY rooms=%d%n", rooms.size());

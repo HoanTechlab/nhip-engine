@@ -23,6 +23,8 @@ import bzn.cluster.room.SpinOutcome;
 import bzn.core.id.Uuid7;
 import bzn.core.id.Uuid7Generator;
 import bzn.core.time.Clock;
+import bzn.gateway.bus.NatsHeaders;
+import bzn.gateway.bus.Subjects;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalEntry;
 import bzn.journal.JournalSchema;
@@ -31,6 +33,9 @@ import bzn.journal.JournalUnavailableException;
 import bzn.journal.RoomHead;
 import bzn.journal.RoomLoad;
 import bzn.journal.Snapshot;
+import bzn.protocol.client.v1alpha1.Envelope;
+import bzn.protocol.client.v1alpha1.SystemOp;
+import bzn.protocol.common.v1alpha1.ErrorCode;
 import bzn.runtime.RuntimeNode;
 import bzn.runtime.WalletPort;
 import bzn.testkit.containers.BznContainers;
@@ -39,7 +44,10 @@ import bzn.wallet.api.TxState;
 import bzn.wallet.pg.PgWalletService;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import io.nats.client.Nats;
+import io.nats.client.impl.Headers;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -126,6 +134,61 @@ class RoomFaultIsolationTest {
             node.close();
         }
         nodes.clear();
+    }
+
+    @Test
+    void ingressBoundsHotRoomRechecksEachSessionAndDoesNotLoopForwardedMessages() throws Exception {
+        long hot = 2871, healthy = 2872, remote = 2873;
+        for (long id : List.of(hot, healthy, remote)) journal.createRoom(id);
+        journal.fence(remote, "elsewhere", 0);
+        var a = node("access-node", "access", journal,
+                Map.of(hot, new TestRules(60_000), healthy, new TestRules(60_000)));
+        var release = new CompletableFuture<Void>();
+        var gate = new FlakyStore(journal);
+        gate.beforeAccess = keys -> {
+            if (keys.getFirst().roomId() == hot) release.orTimeout(8, TimeUnit.SECONDS).join();
+        };
+        var live = new AtomicBoolean(true);
+        try (var broker = BznContainers.nats()) {
+            broker.start();
+            openRound(a, hot);
+            openRound(a, healthy);
+            var bus = Nats.connect(BznContainers.natsUrl(broker));
+            try (var ingress = new RoomIngress(bus, gate, List.of(hot, healthy, remote), a, live::get);
+                 var c = journalDb.getConnection(); var s = c.createStatement()) {
+                var timeout = Duration.ofSeconds(4);
+                var headers = new Headers().add(NatsHeaders.USER, "2874").add(NatsHeaders.ISSUED_MS, "20");
+                var join = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE);
+                byte[] blocked = join.setRoom(hot).build().toByteArray();
+                byte[] ok = join.setRoom(healthy).build().toByteArray();
+                byte[] moved = join.setRoom(remote).build().toByteArray();
+                bus.flush(timeout);
+                try {
+                    for (int i = 0; i < 128; i++) bus.requestWithTimeout(Subjects.roomIn(hot), headers, blocked, timeout);
+                    var rejected = bus.requestWithTimeout(Subjects.roomIn(hot), headers, blocked, timeout).get();
+                    assertThat(Envelope.parseFrom(rejected.getData()).getError().getCode())
+                            .isEqualTo(ErrorCode.ERROR_CODE_RATE_LIMITED);
+                    assertThat(ingress.requests()).isEqualTo(128);
+                    var served = bus.requestWithTimeout(Subjects.roomIn(healthy), headers, ok, timeout).get();
+                    assertThat(Envelope.parseFrom(served.getData()).hasError()).isFalse();
+                } finally {
+                    release.complete(null);
+                }
+                s.execute("INSERT INTO player_access VALUES(2874,false,20)");
+                var denied = bus.requestWithTimeout(RoundRoomRouter.nodeSubject(healthy, a.node()), headers, ok, timeout).get();
+                assertThat(Envelope.parseFrom(denied.getData()).getError().getCode())
+                        .isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                var stale = bus.requestWithTimeout(RoundRoomRouter.nodeSubject(remote, a.node()), headers, moved, timeout).get();
+                assertThat(Envelope.parseFrom(stale.getData()).getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_ROOM_MOVED);
+                assertThat(ingress.forwarded()).isZero();
+                live.set(false);
+                var stopped = bus.requestWithTimeout(Subjects.roomIn(healthy), headers, ok, timeout).get();
+                assertThat(Envelope.parseFrom(stopped.getData()).getError().getCode())
+                        .isEqualTo(ErrorCode.ERROR_CODE_UNAVAILABLE);
+            } finally {
+                bus.close();
+            }
+        }
     }
 
     @Test
@@ -648,6 +711,13 @@ class RoomFaultIsolationTest {
     /** Kho journal bọc kho thật để gây lỗi lưu ảnh chụp hoặc lỗi bất ngờ khi ghi. */
     static final class FlakyStore implements JournalStore {
         private final JournalStore delegate;
+        volatile Consumer<List<AccessKey>> beforeAccess = keys -> { };
+
+        @Override public List<Access> accesses(List<AccessKey> keys) {
+            beforeAccess.accept(keys);
+            return delegate.accesses(keys);
+        }
+
         volatile boolean failSnapshots;
         volatile RuntimeException appendFailure;
         final AtomicInteger snapshotAttempts = new AtomicInteger();

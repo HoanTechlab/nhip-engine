@@ -56,17 +56,17 @@ public final class DevHarness {
     private final AtomicBoolean stopped = new AtomicBoolean();
     private final CountDownLatch done = new CountDownLatch(1);
 
-    private DevHarness(boolean withRound, boolean withJournal, int players) throws Exception {
+    private DevHarness(boolean withRound, boolean withJournal, int players, int rooms, int lanes, int nodes) throws Exception {
         try {
             nats.start();
             String natsUrl = BznContainers.natsUrl(nats);
             fixtureConn = Nats.connect(natsUrl);
             if (withRound) {
-                pg = BznContainers.postgres()
+                pg = rooms > 0 ? BznContainers.postgresDurable(2, "256MB") : BznContainers.postgres()
                         .withCommand("postgres", "-c", "fsync=on", "-c", "synchronous_commit=on");
                 pg.start();
                 round = new RoundFixture();
-                round.start(fixtureConn, pg.getJdbcUrl(), pg.getUsername(), pg.getPassword(), withJournal, players);
+                round.start(fixtureConn, pg.getJdbcUrl(), pg.getUsername(), pg.getPassword(), withJournal, players, rooms, lanes, nodes);
             } else {
                 room = new FakeRoom(fixtureConn);
                 wallet = new MultiCurrencyWallet(fixtureConn);
@@ -190,6 +190,7 @@ public final class DevHarness {
                 }
                 case "/round/ledger" -> round.ledger();
                 case "/round/wallet-audit" -> round.walletAudit();
+                case "/round/traffic" -> round.traffic();
                 case "/round/pause-table" -> {
                     round.pauseTable();
                     yield "done";
@@ -304,8 +305,13 @@ public final class DevHarness {
         try {
             boolean journal = args.length > 0 && args[0].equals("journal");
             int players = args.length > 1 ? Integer.parseInt(args[1]) : 3;
-            if (players < 3 || players > 64) throw new IllegalArgumentException("Cần từ 3 đến 64 người thử");
-            h = new DevHarness(journal || (args.length > 0 && args[0].equals("round")), journal, players);
+            int rooms = args.length > 2 ? Integer.parseInt(args[2]) : 0;
+            int nodes = args.length > 4 ? Integer.parseInt(args[4]) : 1;
+            int lanes = args.length > 3 ? Integer.parseInt(args[3]) : 1;
+            if (players < 3 || players > (rooms > 0 ? 1024 : 64) || rooms < 0 || rooms > Math.min(players, 256)
+                    || lanes < 1 || lanes > 8 || nodes < 1 || nodes > 2 || nodes > 1 && rooms == 0)
+                throw new IllegalArgumentException("Cấu hình thử phòng không hợp lệ");
+            h = new DevHarness(journal || (args.length > 0 && args[0].equals("round")), journal, players, rooms, lanes, nodes);
         } catch (Exception e) {
             e.printStackTrace();
             System.exit(1);
