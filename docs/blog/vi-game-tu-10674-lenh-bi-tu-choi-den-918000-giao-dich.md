@@ -125,13 +125,28 @@ Cũng không thể nhân thông lượng với số lõi CPU. Khi chia người 
 
 Đích kiểm chứng vẫn là 30 phút sàng lọc rồi hai giờ trên ba máy dữ liệu độc lập, có ít nhất một bản sao xác nhận ghi đồng bộ. Còn một phép thử gần người chơi hơn nữa. Trong lúc ví đang ghi tiền, người chơi có vào được sảnh, ngồi đúng ghế, gửi tin trong phòng và quay lại sau khi mất mạng mà vẫn thấy đúng số dư hay không?
 
+## Khi đưa ví vào một phòng có người chơi
+
+Chúng tôi bắt đầu bằng một câu hỏi nhỏ hơn. Nếu một người mở hai thiết bị, vừa quay vừa ngồi ở một bàn khác và gửi lại yêu cầu vào bàn, cuối cùng họ còn bao nhiêu tiền?
+
+Họ có 1.000 VIN. Mỗi lượt cược 10 và nhận về 2. Sau 24 lượt, họ còn 808. Ở bàn thứ hai họ nộp 20 rồi nhận về 29. Kết quả cần thấy trên **cả hai thiết bị là 817 VIN**. Nếu xử lý lặp đúng một lượt quay thì sẽ thấy 809. Nếu thu tiền vào bàn hai lần thì chỉ còn 797. Một con số có thể giải thích cho người chơi như vậy là một phép thử rất hữu ích.
+
+Để thử với đầy đủ quy tắc của dịch vụ, chúng tôi giữ sổ PostgreSQL và cho phép ghi thêm các thay đổi thành lô ngay khi xác nhận giao dịch. Một tiến trình khác dựng lại dữ liệu vào bảng riêng. Có thể xóa bản đối chiếu, đọc lại ảnh ban đầu và các lô đã ghi để xem có trở về đúng 817 hay không. Suốt quá trình ấy, người chơi không nhận thêm một khoản tiền hay thông báo nào do việc phát lại.
+
+Có cả những lỗi nằm ngoài ví. Có lần chúng tôi đợi tin nhắn mãi trên thiết bị thứ hai. Thiết bị đó đã đăng nhập, nhưng chưa mở sảnh để đăng ký nhận tin. Một lần khác, phòng đầu tiên đã sẵn sàng trong khi bài thử còn cần ba phòng khác. Muốn đo từ phía người chơi, kịch bản phải đi qua những bước ấy.
+
+Với ba người qua hai cổng, chúng tôi chạy ba lần bật nhật ký và ba lần tắt. Mỗi lần các số dư đều về đúng 817, 798 và 808. Phát lại 436 dòng mất 35–39 ms. Đổi lại, trung vị thời gian phản hồi một lượt chơi tăng từ 31,61 lên 36,29 ms. Lượt chậm nhất khi bật nhật ký lên tới 326,67 ms. Máy còn chạy tác vụ khác và từng phải hạ hạn mức CPU. Sáu lượt ngắn đủ để tìm thêm việc cần làm, chưa đủ để hứa với người chơi về tốc độ trong giờ cao điểm.
+
+Rồi chúng tôi cho 24 người vào cùng phòng. Chỉ một người mở hai thiết bị, nên cổng đếm 25 kết nối còn sảnh phải hiện 24 người. Mỗi lần có 576 lượt chơi, 96 lần đọc sảnh, 23 tin nhắn và một ván có phí. Cả sáu lần đều khớp sổ. Nhưng ở lần chậm nhất, khoảng một phần trăm lượt chơi phải đợi tới hơn một giây. Điều này xảy ra cả khi tắt phần ghi nhật ký bổ sung. Từ lúc người chơi bấm nút đến khi thấy kết quả còn nhiều chặng cần đo ngoài thời gian ghi tiền.
+
 Đó cũng là bài học chúng tôi giữ lại từ câu hỏi đầu tiên. Hãy bắt đầu bằng việc đếm đủ những người muốn chơi, kể cả người chưa kịp vào hàng đợi.
 
 ---
 
-*Ghi chú để tái hiện trong kho mã BitZero Next tại mốc `7695685`*
+*Ghi chú để tái hiện trong kho mã BitZero Next. Vòng thử ví riêng ở mốc `7695685`, phép đo chung được bổ sung sau đó.*
 
 - [Bài thử một tài khoản và nguyên nhân từ chối](../agile/sprints/E10-01.md)
 - [Bảng đầy đủ các lượt thử và điều kiện đo](../agile/sprints/ENGINE-PERF-LOOP-2026-12-16.md)
 - [Quyết định kiến trúc và giới hạn của bản thử](../agile/architecture/decisions/0059-wallet-journal-experiment.md)
 - [Hướng dẫn chạy vòng lặp](../../tools/bench/wallet-local/README.md)
+- [Các lượt đo chung với sảnh, phòng và chat](../agile/sprints/WALLET-MIXED-2026-12-16.md)

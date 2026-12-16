@@ -4,6 +4,7 @@ import bzn.core.time.Clock;
 import bzn.wallet.WalletSchema;
 import bzn.wallet.api.AccountIds;
 import bzn.wallet.pg.PgWalletService;
+import bzn.wallet.pg.WalletJournal;
 import bzn.wallet.pg.WalletTransfers;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -51,6 +52,23 @@ public final class WalletMain {
             WalletSchema.migrate(database("BZN_WALLET_"));
             return;
         }
+        if (args.length == 2 && "journal".equals(args[0])) {
+            var log = new WalletJournal(database("BZN_WALLET_"));
+            switch (args[1]) {
+                case "enable" -> log.enable();
+                case "progress" -> { }
+                case "project" -> log.project(128);
+                case "follow" -> log.follow(() -> true);
+                case "audit" -> System.out.println(log.audit());
+                case "checkpoint" -> System.out.println(log.checkpoint());
+                case "rewind" -> log.rewind();
+                default -> throw new IllegalArgumentException("Lệnh nhật ký ví không hợp lệ");
+            }
+            var progress = log.progress();
+            System.out.printf("WALLET_JOURNAL recorded=%d projected=%d checkpoint=%d backlog=%d%n",
+                    progress.recorded(), progress.projected(), progress.checkpoint(), progress.backlog());
+            return;
+        }
         if (args.length == 1 && "maintain".equals(args[0])) {
             // Cho bản triển khai mà tài khoản của dịch vụ ví không được đổi cấu trúc bảng: chạy định kỳ bằng tài khoản migrate.
             var status = PgWalletService.maintainPartitions(database("BZN_WALLET_"));
@@ -63,7 +81,7 @@ public final class WalletMain {
             return;
         }
         if (args.length != 0) {
-            throw new IllegalArgumentException("Tham số được hỗ trợ là migrate, maintain, room, room-migrate và room-upgrade");
+            throw new IllegalArgumentException("Tham số được hỗ trợ là migrate, maintain, journal, room, room-migrate và room-upgrade");
         }
         String region = required("REGION");
         String partitionConfig = required("PARTITIONS");

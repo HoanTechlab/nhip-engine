@@ -49,7 +49,13 @@ it("tự sửa số dư nếu mất đúng sự kiện cuối và không có gia
   await expect(shell.start()).rejects.toThrow();
 });
 
-it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng ký và bỏ khi bị từ chối", async () => {
+it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng ký và bỏ khi bị từ chối", () => verifyRoomRecovery([], 0));
+
+it("giữ đăng ký chat đến lần thử lại muộn và chỉ lấy lịch sử đúng một lần khi hồi phục", () =>
+  // Lần lỗi ở 3.875 ms hẹn lại sau 90% của 16 giây, tức ở 18.275 ms trên đồng hồ giả.
+  verifyRoomRecovery([0.25, 0.25, 0.25, 0.25, 0.25, 0.9], 6_000));
+
+async function verifyRoomRecovery(delays: number[], extraMs: number) {
   vi.useFakeTimers();
   const rig = makeRig();
   const id = BigInt(7);
@@ -101,6 +107,7 @@ it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng 
       platform: "vitest",
       storage: rig.storage,
       socketFactory: rig.net.socketFactory,
+      random: () => delays.shift() ?? 0.5,
     },
   );
   const start = shell.start();
@@ -128,6 +135,13 @@ it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng 
   expect(a.messages.get()).toEqual([]);
   rig.b.unavailableRooms.clear();
   await tick(8000);
+  if (extraMs > 0) {
+    expect(a.active).toBe(true);
+    expect(off).not.toHaveBeenCalled();
+    expect(a.messages.get()).toEqual([]);
+    expect(history.mock.calls.filter(([room]) => room === id)).toHaveLength(1);
+    await tick(extraMs);
+  }
   expect(shell.rooms.get()).toEqual([a]);
   expect(a.messages.get()).toEqual([message(1n)]);
   expect(history.mock.calls.filter(([room]) => room === id)).toHaveLength(2);
@@ -141,7 +155,7 @@ it("chuyển cổng lúc phòng chưa đọc được ảnh, giữ một đăng 
   expect(a.messages.get()).toEqual([]);
   await expect(a.chat("test")).rejects.toThrow();
   shell.close();
-});
+}
 
 it("chỉ hiện hũ của trò trong sảnh, xoá ảnh cũ và huỷ đăng ký khi đóng", async () => {
   vi.useFakeTimers();

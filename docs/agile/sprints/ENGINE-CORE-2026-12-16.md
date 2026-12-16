@@ -72,6 +72,8 @@ Chạy riêng `./gradlew --offline :server:services:wallet:boundTest --tests '*W
 
 [Xem vòng thử giới hạn CPU và đối chiếu ví](ENGINE-PERF-LOOP-2026-12-16.md) cùng [ADR-0059](../architecture/decisions/0059-wallet-journal-experiment.md). Đã sửa làn quay rỗng sau khi mất quyền ghi nếu nhận chu kỳ quét bằng 0. Ba lượt 30 giây đạt ngưỡng ở bản thử ghi theo lô chưa thay đổi trạng thái nghiệm thu của V15.
 
+[Đợt kiểm chứng ví và trải nghiệm người chơi](WALLET-MIXED-2026-12-16.md) đã bổ sung ghi nhật ký tùy chọn, thu chi nội bộ và bài đo qua hai cổng. Kết quả đo kèm kiểm sổ và phát lại nằm riêng để tránh trộn với tải ví đơn lẻ.
+
 ## Điều kiện còn mở
 
 L3 cần đo sàng lọc 30 phút rồi 2 giờ trên ba máy dữ liệu độc lập có ít nhất một bản sao xác nhận đồng bộ. Từng cửa sổ 5 phút và toàn lượt cần đạt từ 10.000 giao dịch hoàn tất mỗi giây, cả hai p99 dưới 20 ms và không bỏ lượt. Tiếp tục tách thời gian chờ ghi bền, chờ làn và xử lý giao dịch trên máy phát riêng. Đo lại kết nối đồng loạt với nhiều cổng và diễn tập K6 trên hai cụm độc lập. Chưa nghiệm thu L1 với 200.000 phiên, L2 với phòng 50.000 người và ba ván giữ tiền thật trong ví thử, L4 hay các tình huống phục hồi F1–F3 trong [kế hoạch 1.0](../architecture/ENGINE-1.0-PLAN.md).

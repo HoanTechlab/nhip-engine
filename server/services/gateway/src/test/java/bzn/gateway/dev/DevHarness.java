@@ -56,7 +56,7 @@ public final class DevHarness {
     private final AtomicBoolean stopped = new AtomicBoolean();
     private final CountDownLatch done = new CountDownLatch(1);
 
-    private DevHarness(boolean withRound) throws Exception {
+    private DevHarness(boolean withRound, boolean withJournal, int players) throws Exception {
         try {
             nats.start();
             String natsUrl = BznContainers.natsUrl(nats);
@@ -66,7 +66,7 @@ public final class DevHarness {
                         .withCommand("postgres", "-c", "fsync=on", "-c", "synchronous_commit=on");
                 pg.start();
                 round = new RoundFixture();
-                round.start(fixtureConn, pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+                round.start(fixtureConn, pg.getJdbcUrl(), pg.getUsername(), pg.getPassword(), withJournal, players);
             } else {
                 room = new FakeRoom(fixtureConn);
                 wallet = new MultiCurrencyWallet(fixtureConn);
@@ -189,6 +189,7 @@ public final class DevHarness {
                     yield "done";
                 }
                 case "/round/ledger" -> round.ledger();
+                case "/round/wallet-audit" -> round.walletAudit();
                 case "/round/pause-table" -> {
                     round.pauseTable();
                     yield "done";
@@ -301,7 +302,10 @@ public final class DevHarness {
     public static void main(String[] args) throws Exception {
         DevHarness h;
         try {
-            h = new DevHarness(args.length == 1 && args[0].equals("round"));
+            boolean journal = args.length > 0 && args[0].equals("journal");
+            int players = args.length > 1 ? Integer.parseInt(args[1]) : 3;
+            if (players < 3 || players > 64) throw new IllegalArgumentException("Cần từ 3 đến 64 người thử");
+            h = new DevHarness(journal || (args.length > 0 && args[0].equals("round")), journal, players);
         } catch (Exception e) {
             e.printStackTrace();
             System.exit(1);
