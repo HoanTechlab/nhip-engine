@@ -4,6 +4,7 @@ import {
   Connection,
   type ConnectionOptions,
   defaultTimers,
+  HostedRoom,
   InstantKit,
   type KeyValueStorage,
   type ListedRoom,
@@ -16,7 +17,13 @@ import {
   type Timers,
 } from "@bzn/net";
 import { bindForeground, type Lifecycle } from "@bzn/platform";
-import { type JackpotBalance, RoomAvailability, type RoomChatEvent } from "@bzn/protocol";
+import {
+  type JackpotBalance,
+  RoomAvailability,
+  type RoomChatEvent,
+  type RoomInvitation,
+  type RoomRole,
+} from "@bzn/protocol";
 import { BalanceStore, bindConnection, type ReadSignal, SessionStore, signal } from "@bzn/state";
 import { type ChatChannel, openChat } from "./chat.js";
 
@@ -25,7 +32,13 @@ export type { ChatChannel } from "./chat.js";
 type Options = Omit<ConnectionOptions, "urls" | "storage"> & { storage: KeyValueStorage; lifecycle?: Lifecycle };
 type Client = RoundKit | StateRoom | InstantKit | TableKit;
 
+export type HostedEntry =
+  | { action: "create"; nickname: string; inviteOnly?: boolean }
+  | { action: "enter"; nickname: string; role?: RoomRole }
+  | { action: "accept"; nickname: string; ticket: Parameters<HostedRoom["accept"]>[0] };
+
 export interface OpenRoom extends RoomScope {
+  readonly hosted?: HostedRoom;
   readonly id: bigint;
   readonly client: Client;
   readonly seats?: SeatClient;
@@ -91,6 +104,9 @@ export class AppShell {
           return;
         }
         this.account = userId;
+      }),
+      conn.on("roomRemoved", ({ room }) => {
+        void this.games.leave(room).catch(() => undefined);
       }),
       conn.on("roomRejected", ({ room }) => {
         void this.games.leave(room).catch(() => undefined);
@@ -222,7 +238,11 @@ export class AppShell {
     if (this.session.online.get()) await this.refresh();
   }
 
-  async enter(id: bigint): Promise<OpenRoom> {
+  onInvitation(receive: (invitation: RoomInvitation) => void) {
+    return HostedRoom.onInvitation(this.connection, receive);
+  }
+
+  async enter(id: bigint, entry?: HostedEntry): Promise<OpenRoom> {
     const current = this.membership.get().find((r) => r.id === id);
     if (current) return current;
     if (this.closed) throw new Error("Phiên đã đóng");
@@ -236,7 +256,26 @@ export class AppShell {
       throw new Error("Phòng chưa sẵn sàng");
     }
     const client = game(this.connection, room);
-    return this.games.enter<unknown>(client, (scope) => {
+    const hosted = room.hosted ? new HostedRoom(this.connection, id) : undefined;
+    if (entry && !hosted) throw new Error("Phòng chưa bật chế độ có chủ");
+    const controller =
+      hosted && entry
+        ? {
+            roomId: id,
+            join: () => {
+              switch (entry.action) {
+                case "create":
+                  return hosted.create(entry.nickname, entry.inviteOnly);
+                case "enter":
+                  return hosted.enter(entry.nickname, entry.role);
+                case "accept":
+                  return hosted.accept(entry.ticket, entry.nickname);
+              }
+            },
+            leave: () => (this.connection.joinedRooms.includes(id) ? hosted.leave() : Promise.resolve()),
+          }
+        : client;
+    return this.games.enter<unknown>(controller, (scope) => {
       if (this.closed) throw new Error("Phiên đã đóng");
       // Một phòng có thể tiếp tục phục hồi sau khi cổng đã sẵn sàng cho các phòng khác.
       const joined = signal(this.connection.joinedRooms.includes(id));
@@ -251,7 +290,10 @@ export class AppShell {
       const handle: OpenRoom = {
         id,
         client,
-        ...(room.seatCapacity > 0 ? { seats: new SeatClient(this.connection, id) } : {}),
+        ...(hosted ? { hosted } : {}),
+        ...(room.seatCapacity > 0 && (!hosted || room.archetype === "table")
+          ? { seats: new SeatClient(this.connection, id) }
+          : {}),
         conversation: conversation.channel,
         messages: conversation.channel.messages,
         get active() {

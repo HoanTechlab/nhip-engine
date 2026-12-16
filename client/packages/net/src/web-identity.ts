@@ -29,6 +29,7 @@ let sessionTail: Promise<unknown> = Promise.resolve();
 /** Client web cùng origin. JWT nằm trong bộ nhớ, trình duyệt tự quản lý cookie làm mới. */
 export class WebIdentity {
   #access: Access | undefined;
+  #guest = false;
 
   constructor(
     private readonly http: typeof fetch = globalThis.fetch.bind(globalThis),
@@ -43,6 +44,11 @@ export class WebIdentity {
     return this.challenge("login", username, password);
   }
 
+  /** Phiên khách không dùng cookie và không tự đổi sang tài khoản đã đăng nhập khi hết hạn. */
+  async guest(): Promise<void> {
+    await this.serialized(() => this.saveAccess("guest", {}));
+  }
+
   async verify(challengeId: string, code: string): Promise<void> {
     await this.serialized(() => this.saveAccess("verify", { challengeId, code }));
   }
@@ -54,13 +60,14 @@ export class WebIdentity {
         return this.#access.token;
       }
       this.#access = undefined;
+      if (this.#guest) throw new IdentityError(401, "GUEST_EXPIRED");
       return this.saveAccess("refresh", {});
     });
 
   async logout(): Promise<void> {
     await this.serialized(async () => {
       this.#access = undefined;
-      await this.post("logout", {});
+      if (!this.#guest) await this.post("logout", {});
     });
   }
 
@@ -86,6 +93,7 @@ export class WebIdentity {
     const now = this.now();
     const serverDate = Date.parse(response.headers.get("Date") ?? "");
     const ttl = result.accessExpiresAtMs - (Number.isFinite(serverDate) ? serverDate : now);
+    this.#guest = operation === "guest";
     this.#access = { token: result.accessToken, refreshAt: now + ttl - REFRESH_EARLY_MS };
     return this.#access.token;
   }
@@ -93,7 +101,7 @@ export class WebIdentity {
   private async post(operation: string, data: Record<string, string>): Promise<Response> {
     const result = await this.http(`/identity/${operation}`, {
       method: "POST",
-      credentials: "same-origin",
+      credentials: operation === "guest" ? "omit" : "same-origin",
       cache: "no-store",
       redirect: "error",
       headers: { "Content-Type": "application/json" },

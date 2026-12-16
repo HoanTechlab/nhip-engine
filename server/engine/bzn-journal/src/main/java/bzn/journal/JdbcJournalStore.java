@@ -76,16 +76,23 @@ public final class JdbcJournalStore implements JournalStore {
     @Override
     public Access access(long roomId, long user, long issuedMs) {
         try (var c = ds.getConnection(); var q = c.prepareStatement("""
-                SELECT h.owner_node,h.owner_epoch,h.last_seq,bzn_player_allowed(?,?),coalesce(m.accepting,true)
-                FROM room_head h LEFT JOIN room_module m USING(room_id) WHERE h.room_id=?
+                SELECT h.owner_node,h.owner_epoch,h.last_seq,
+                       bzn_player_allowed(?,?) AND (x.room_id IS NULL OR a.membership_id IS NOT NULL),
+                       coalesce(m.accepting,true),a.membership_id
+                FROM room_head h LEFT JOIN room_module m USING(room_id)
+                LEFT JOIN hosted_room x ON x.room_id=h.room_id
+                LEFT JOIN hosted_member a ON a.room_id=x.room_id AND a.user_id=?
+                  AND a.role IN ('PLAYER','OBSERVER') AND a.idle_until>statement_timestamp()
+                WHERE h.room_id=?
                 """)) {
             q.setLong(1, user);
             q.setLong(2, issuedMs);
-            q.setLong(3, roomId);
+            q.setLong(3, user);
+            q.setLong(4, roomId);
             try (var r = q.executeQuery()) {
                 if (!r.next()) return new Access(Optional.empty(), false, false);
                 var owner = new RoomHead(roomId, r.getString(1), r.getLong(2), r.getLong(3));
-                return new Access(Optional.of(owner), r.getBoolean(4), r.getBoolean(5));
+                return new Access(Optional.of(owner), r.getBoolean(4), r.getBoolean(5), r.getObject(6, UUID.class));
             }
         } catch (SQLException e) {
             throw new JournalUnavailableException(e);
@@ -98,10 +105,15 @@ public final class JdbcJournalStore implements JournalStore {
         if (keys.size() > 64) throw new IllegalArgumentException("Lô kiểm quyền quá lớn");
         try (var c = ds.getConnection(); var q = c.prepareStatement("""
                 SELECT k.ord,h.room_id,h.owner_node,h.owner_epoch,h.last_seq,
-                       bzn_player_allowed(k.player,k.issued),coalesce(m.accepting,true)
+                       bzn_player_allowed(k.player,k.issued) AND (x.room_id IS NULL OR a.membership_id IS NOT NULL),
+                       coalesce(m.accepting,true),a.membership_id
                 FROM unnest(?::bigint[],?::bigint[],?::bigint[]) WITH ORDINALITY AS k(room,player,issued,ord)
                 LEFT JOIN room_head h ON h.room_id=k.room
-                LEFT JOIN room_module m ON m.room_id=h.room_id ORDER BY k.ord
+                LEFT JOIN room_module m ON m.room_id=h.room_id
+                LEFT JOIN hosted_room x ON x.room_id=h.room_id
+                LEFT JOIN hosted_member a ON a.room_id=x.room_id AND a.user_id=k.player
+                  AND a.role IN ('PLAYER','OBSERVER') AND a.idle_until>statement_timestamp()
+                ORDER BY k.ord
                 """)) {
             q.setArray(1, c.createArrayOf("int8", keys.stream().map(AccessKey::roomId).toArray(Long[]::new)));
             q.setArray(2, c.createArrayOf("int8", keys.stream().map(AccessKey::user).toArray(Long[]::new)));
@@ -117,7 +129,7 @@ public final class JdbcJournalStore implements JournalStore {
                     } else {
                         if (room != keys.get(i).roomId()) throw new SQLException("Sai phòng khi kiểm quyền");
                         var owner = new RoomHead(room, r.getString(3), r.getLong(4), r.getLong(5));
-                        result.add(new Access(Optional.of(owner), r.getBoolean(6), r.getBoolean(7)));
+                        result.add(new Access(Optional.of(owner), r.getBoolean(6), r.getBoolean(7), r.getObject(8, UUID.class)));
                     }
                 }
             }

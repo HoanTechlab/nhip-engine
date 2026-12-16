@@ -32,15 +32,18 @@ final class ManagedChat {
                 || room != 0 && op == SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE) {
             return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
         }
+        var headers = new io.nats.client.impl.Headers();
         Envelope result;
         if (op == SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE || op == SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE) {
             String body = clean(RoomChatRequest.parseFrom(frame.getBody()).getText(), 240);
-            result = send(db, room, user, RequestUser.issued(message), body);
+            result = send(db, room, user, RequestUser.issued(message), body, HostedRooms.membership(message), headers);
         } else {
             result = manage(db, message, frame, user);
         }
         if (result.getOp() == SystemOp.SYSTEM_OP_CHAT_EVENT_VALUE) {
-            bus.publish(room == 0 ? Subjects.LOBBY_CHAT : Subjects.roomOut(room), result.toByteArray());
+            var subject = room == 0 ? Subjects.LOBBY_CHAT : Subjects.roomOut(room);
+            if (headers.isEmpty()) bus.publish(subject, result.toByteArray());
+            else bus.publish(subject, headers, result.toByteArray());
             return Envelope.getDefaultInstance();
         }
         return result;
@@ -53,7 +56,8 @@ final class ManagedChat {
         try (var c = db.getConnection()) {
             c.setAutoCommit(false);
             try {
-                if (!RequestUser.allowed(c, user, message)) {
+                if (!RequestUser.allowed(c, user, message) || room != 0 && !HostedRooms.allowed(c, message, room, user,
+                        op == SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE, false)) {
                     c.rollback();
                     return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
                 }
@@ -115,7 +119,10 @@ final class ManagedChat {
 
     private static Envelope history(Connection c, long room, long user) throws SQLException {
         var history = ChatHistory.newBuilder().setModerator(moderator(c, room, user)).setMuted(muted(c, room, user));
-        try (var q = query(c, "SELECT message_id,user_id,body FROM chat_message WHERE room_id=? ORDER BY message_id", room);
+        try (var q = query(c, """
+                SELECT message_id,user_id,body FROM chat_message LEFT JOIN hosted_room USING(room_id)
+                WHERE room_id=? AND message_id>coalesce(chat_floor,0) ORDER BY message_id
+                """, room);
                 var r = q.executeQuery()) {
             while (r.next()) {
                 history.addMessages(RoomChatEvent.newBuilder().setRoomId(room).setMessageId(r.getLong(1))
@@ -132,13 +139,15 @@ final class ManagedChat {
                 .setBody(body.toByteString()).build();
     }
 
-    private static Envelope send(DataSource db, long room, long user, long issued, String text) throws SQLException {
+    private static Envelope send(DataSource db, long room, long user, long issued, String text,
+                                 java.util.UUID membership, io.nats.client.impl.Headers headers) throws SQLException {
         // Chỉ phát tin sau khi câu lệnh duy nhất đã ghi thành công.
         try (var c = db.getConnection()) {
             if (!c.getAutoCommit()) c.setAutoCommit(true);
-            try (var q = query(c, "SELECT status,id FROM bzn_chat_send(?,?,?,?)", room, user, issued, text);
+            try (var q = query(c, "SELECT status,id,audience FROM bzn_hosted_chat(?,?,?,?,?)", room, user, issued, text, membership);
                     var r = q.executeQuery()) {
                 if (!r.next()) throw new SQLException("Thiếu kết quả gửi tin");
+                if (r.getString(3) != null) headers.add(NatsHeaders.AUDIENCE, r.getString(3));
                 return switch (r.getString(1)) {
                     case "OK" -> event(room, user, r.getLong(2), text);
                     case "DENIED" -> error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);

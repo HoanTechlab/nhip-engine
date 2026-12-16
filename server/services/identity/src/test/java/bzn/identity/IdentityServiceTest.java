@@ -57,6 +57,23 @@ class IdentityServiceTest {
         PG.stop();
     }
 
+    @Test
+    void guestsUseDedicatedIdsAcrossIssuersAndNeverOpenWallet() throws Exception {
+        var identity = new IdentityService(ds, time::get, (user, id, code) -> {
+            throw new AssertionError("OTP");
+        }, OTP_KEY, keys, "test", IdentityService.ISSUER, IdentityService.AUDIENCE, id -> {
+            throw new AssertionError("wallet");
+        });
+        var guest = identity.guest();
+        var jwt = SignedJWT.parse(guest.accessToken());
+        var user = Long.parseLong(jwt.getJWTClaimsSet().getSubject());
+        assertThat(bzn.core.id.GuestIds.isGuest(user)).isTrue();
+        assertThat(guest.accessExpiresAtMs() - time.get()).isEqualTo(3_600_000);
+        assertThat(guest.toString()).doesNotContain(guest.accessToken());
+        var other = SignedJWT.parse(service().guest().accessToken());
+        assertThat(other.getJWTClaimsSet().getSubject()).isNotEqualTo(Long.toString(user));
+    }
+
     private IdentityService service() {
         return new IdentityService(ds, time::get, (user, id, code) -> codes.put(id, code), OTP_KEY, keys, "test",
                 IdentityService.ISSUER, IdentityService.AUDIENCE);

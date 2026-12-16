@@ -3,6 +3,8 @@ package bzn.gateway.bus;
 import bzn.gateway.session.Session;
 import bzn.gateway.wire.Frames;
 import bzn.protocol.client.v1alpha1.Envelope;
+import bzn.protocol.client.v1alpha1.RoomMembership;
+import bzn.protocol.client.v1alpha1.SystemOp;
 import com.google.protobuf.InvalidProtocolBufferException;
 import io.nats.client.Message;
 import java.util.Set;
@@ -56,16 +58,27 @@ public final class EventRouter {
         }
         byte[] base;
         try {
-            base = Frames.stripSeq(Envelope.parseFrom(msg.getData()));
+            Envelope event = Envelope.parseFrom(msg.getData());
+            base = Frames.stripSeq(event);
+            if (subject.startsWith("user.") && event.getOp() == SystemOp.SYSTEM_OP_ROOM_REMOVED_VALUE) {
+                long room = event.getRoom();
+                String membership = RoomMembership.parseFrom(event.getBody()).getMembershipId();
+                for (Session s : f.sessions) {
+                    s.removed(room, membership, () -> unsubscribeRoom(room, s), base);
+                }
+                return;
+            }
         } catch (InvalidProtocolBufferException e) {
             log.warn("bỏ sự kiện không giải mã được trên {}", subject);
             return;
         }
+        String allowed = msg.getHeaders() == null ? null : msg.getHeaders().getFirst(NatsHeaders.AUDIENCE);
+        Set<String> audience = allowed == null ? null : Set.of(allowed.split(","));
         for (Session s : f.sessions) {
             if (subject.startsWith("user.")) {
                 s.emit(base);
             } else {
-                s.emitRoom(id, base);
+                s.emitRoom(id, base, audience);
             }
         }
     }

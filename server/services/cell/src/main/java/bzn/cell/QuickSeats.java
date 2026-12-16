@@ -90,6 +90,7 @@ final class QuickSeats {
                 JOIN room_head h USING(room_id) JOIN node_lease l ON l.node_id=h.owner_node
                 LEFT JOIN duel_table d ON d.room_id=s.room_id
                 WHERE m.module_id=? AND m.rules_version=? AND s.room_id>? AND m.accepting
+                  AND NOT EXISTS(SELECT FROM hosted_room WHERE room_id=s.room_id)
                   AND l.expires_at>clock_timestamp() AND NOT EXISTS(SELECT FROM room_faulted f WHERE f.room_id=s.room_id)
                   AND ((m.archetype='state' AND d.room_id IS NULL) OR bzn_dr_admission_state()<>'blocked')
                   AND coalesce(d.currency,0)=? AND coalesce(d.stake,0)=? AND coalesce(d.buy_in,0)=? AND coalesce(d.fee,0)=?

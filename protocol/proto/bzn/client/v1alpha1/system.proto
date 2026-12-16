@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package bzn.client.v1alpha1;
 
+import "bzn/client/v1alpha1/state.proto";
 import "bzn/common/v1alpha1/common.proto";
 
 option java_multiple_files = true;
@@ -35,6 +36,7 @@ message AuthResponse {
   uint64 user_id = 1;
   string session_id = 2;
   string resume_token = 3;
+  bool guest = 4;
 }
 
 message ResumeRequest {
@@ -88,6 +90,13 @@ enum RoomAvailability {
   ROOM_AVAILABILITY_LIMITED = 5;
 }
 
+enum RoomMode {
+  ROOM_MODE_UNSPECIFIED = 0;
+  ROOM_MODE_CASUAL = 1;
+  ROOM_MODE_RANKED = 2;
+  ROOM_MODE_WALLET = 3;
+}
+
 message LobbyRoom {
   uint64 room_id = 1;
   string module_id = 2;
@@ -104,6 +113,12 @@ message LobbyRoom {
   uint64 cancelled_rounds = 12;
   uint32 seat_capacity = 13;
   SeatGroup seat_group = 14;
+  bool hosted = 15;
+  bool occupied = 16;
+  bool invite_only = 17;
+  bool in_match = 18;
+  RoomMode mode = 19;
+  string season = 20;
 }
 
 message SeatGroup {
@@ -225,4 +240,118 @@ message LedgerLine {
 message WalletHistory {
   repeated LedgerLine entries = 1;
   string next_before_tx_id = 2;
+}
+
+// Một tài khoản có thể là chủ phòng mà không tham gia trận hiện tại.
+enum RoomRole {
+  ROOM_ROLE_UNSPECIFIED = 0;
+  ROOM_ROLE_PLAYER = 1;
+  ROOM_ROLE_OBSERVER = 2;
+}
+enum RoomOperation {
+  ROOM_OPERATION_UNSPECIFIED = 0;
+  ROOM_OPERATION_CREATE = 1;
+  ROOM_OPERATION_ENTER = 2;
+  ROOM_OPERATION_VIEW = 3;
+  ROOM_OPERATION_INVITE = 4;
+  ROOM_OPERATION_ACCEPT = 5;
+  ROOM_OPERATION_REVOKE = 6;
+  ROOM_OPERATION_TRANSFER = 7;
+  ROOM_OPERATION_KICK = 8;
+  ROOM_OPERATION_SCHEDULE = 9;
+  ROOM_OPERATION_UNSCHEDULE = 10;
+  ROOM_OPERATION_START = 11;
+  ROOM_OPERATION_STOP = 12;
+  ROOM_OPERATION_RESTART = 13;
+  ROOM_OPERATION_YES = 14;
+  ROOM_OPERATION_NO = 15;
+  ROOM_OPERATION_HISTORY = 16;
+  ROOM_OPERATION_EXIT = 17;
+  ROOM_OPERATION_READY = 18;
+  ROOM_OPERATION_UNREADY = 19;
+  ROOM_OPERATION_TAKE_SEAT = 20;
+  ROOM_OPERATION_STAND = 21;
+  ROOM_OPERATION_PLAY = 22;
+  ROOM_OPERATION_STAY = 23;
+  ROOM_OPERATION_STANDINGS = 24;
+}
+message RoomControl {
+  RoomOperation operation = 1;
+  uint64 target = 2;
+  RoomRole role = 3;
+  string invitation_id = 4;
+  string key = 5;
+  uint64 match = 6;
+  string vote_id = 7;
+  string nickname = 8;
+  bool invite_only = 9;
+  uint32 seat = 10;
+  StateCommand play = 11;
+}
+message RoomInvitation {
+  uint64 room_id = 1;
+  string invitation_id = 2;
+  string key = 3;
+  RoomRole role = 4;
+  uint64 expires_ms = 5;
+  uint64 invited_by = 6;
+}
+message RoomMember {
+  uint64 user_id = 1;
+  string nickname = 2;
+  RoomRole role = 3;
+  bool ready = 4;
+  bool remove_after = 5;
+  uint64 idle_deadline_ms = 6;
+  bool seated = 7;
+  uint32 seat = 8;
+}
+message RoomBallot {
+  string vote_id = 1;
+  RoomOperation proposal = 2;
+  repeated uint64 approvals = 3;
+  uint64 deadline_ms = 4;
+}
+message MatchScore {
+  uint64 user_id = 1;
+  sint64 points = 2;
+  uint64 played = 3;
+}
+message RoomMatch {
+  uint64 match = 1;
+  repeated uint64 players = 2;
+  string stage = 3;
+  uint64 version = 4;
+  bytes public_state = 5;
+  uint64 started_ms = 6;
+  uint64 ended_ms = 7;
+  uint32 rules_version = 8;
+  string module_id = 9;
+  RoomMode mode = 10;
+  string season = 11;
+  repeated MatchScore scores = 12;
+}
+message RoomView {
+  uint64 room_id = 1;
+  uint64 host = 2;
+  uint32 idle_seconds = 3;
+  bool invite_only = 4;
+  repeated RoomMember members = 5;
+  RoomMatch current = 6;
+  RoomBallot vote = 7;
+  RoomInvitation invitation = 8;
+  repeated RoomMatch history = 9;
+  uint32 capacity = 10;
+  bool wallet = 11;
+  string membership_id = 12;
+  uint64 last_match = 13;
+  StateReceipt receipt = 14;
+  bytes personal_state = 15;
+  RoomMode mode = 16;
+  string season = 17;
+  repeated MatchScore standings = 18;
+}
+message RoomMembership {
+  string membership_id = 1;
+  string reason = 2;
 }

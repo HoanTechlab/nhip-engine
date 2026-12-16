@@ -90,7 +90,7 @@ final class RoomMain {
                     error -> LOG.log(System.Logger.Level.WARNING, "Lỗi runtime phòng", error), region, rooms)) {
                 var routes = new ArrayList<AutoCloseable>();
                 try {
-                    routes.add(new LobbyRoutes(nats, pool, Clock.system()));
+                    routes.add(new LobbyRoutes(nats, pool, Clock.system(), catalog.matches()));
                     var tables = catalog.tables();
                     if (!tables.isEmpty()) routes.add(new DuelTable(pool, commands, tables));
                     routes.add(new RoomIngress(nats, journal, rooms, runtime, region));

@@ -66,7 +66,8 @@ public final class IdentityMain {
                     standalone ? user -> { } : new PlayerWalletClient(bus, required("WALLET_REGION")));
             int port = Integer.parseInt(get("PORT", "0"));
             boolean secure = !Boolean.parseBoolean(get("LOCAL_HTTP_COOKIE", "false"));
-            try (var http = new IdentityHttpServer(service, clock, port, required("ORIGIN"), secure)) {
+            try (var http = new IdentityHttpServer(service, clock, port, required("ORIGIN"), secure,
+                    Boolean.parseBoolean(get("ALLOW_GUESTS", "false")))) {
                 scheduler.scheduleWithFixedDelay(() -> purge(service), 1, 1, TimeUnit.MINUTES);
                 Runtime.getRuntime().addShutdownHook(new Thread(shutdown::countDown, "identity-stop"));
                 System.out.println("IDENTITY_READY port=" + http.port());

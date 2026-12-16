@@ -191,6 +191,18 @@ public final class DevHarness {
                 case "/round/ledger" -> round.ledger();
                 case "/round/wallet-audit" -> round.walletAudit();
                 case "/round/traffic" -> round.traffic();
+                case "/round/hosted" -> {
+                    round.enableHosted();
+                    yield "done";
+                }
+                case "/round/season" -> {
+                    round.startSeason();
+                    yield "done";
+                }
+                case "/round/idle" -> {
+                    round.idle(Long.parseLong(need(q, "room")), Long.parseLong(need(q, "user")));
+                    yield "done";
+                }
                 case "/round/pause-table" -> {
                     round.pauseTable();
                     yield "done";

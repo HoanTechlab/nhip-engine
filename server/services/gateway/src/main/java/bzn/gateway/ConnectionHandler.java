@@ -15,6 +15,7 @@ import bzn.protocol.client.v1alpha1.HelloRequest;
 import bzn.protocol.client.v1alpha1.HelloResponse;
 import bzn.protocol.client.v1alpha1.ResumeRequest;
 import bzn.protocol.client.v1alpha1.ResumeResponse;
+import bzn.protocol.client.v1alpha1.RoomMembership;
 import bzn.protocol.client.v1alpha1.SystemOp;
 import bzn.protocol.client.v1alpha1.WalletOp;
 import bzn.protocol.common.v1alpha1.ErrorCode;
@@ -211,11 +212,28 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             return;
         }
 
+        if (session != null && bzn.core.id.GuestIds.isGuest(session.userId) && !guestOperation(op)) {
+            send(Frames.error(op, env.getRid(), env.getRoom(), ErrorCode.ERROR_CODE_PERMISSION_DENIED,
+                    "guest scope", 0));
+            return;
+        }
+
         switch (op / 1000) {
             case 0 -> handleSystem(env, t0);
             case 1 -> handleWallet(env, t0);
             default -> handleRoomCommand(env, t0);
         }
+    }
+
+    private static boolean guestOperation(int op) {
+        return switch (op) {
+            case SystemOp.SYSTEM_OP_PING_VALUE, SystemOp.SYSTEM_OP_PONG_VALUE, SystemOp.SYSTEM_OP_AUTH_VALUE,
+                 SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE, SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE,
+                 SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE, SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE,
+                 SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE, SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE,
+                 SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE -> true;
+            default -> false;
+        };
     }
 
     private void handleSystem(Envelope env, long t0) {
@@ -228,9 +246,10 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             case SystemOp.SYSTEM_OP_AUTH_VALUE -> onAuth(env);
             case SystemOp.SYSTEM_OP_RESUME_VALUE -> onResume(env);
             case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> onRoomJoin(env, t0);
+            case SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE -> forward(env, Subjects.LOBBY, false, t0, null);
             case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE ->
                     forward(env, Subjects.LOBBY, true, t0, ok -> {
-                        if (ok) session.watchLobby();
+                        if (ok != null) session.watchLobby();
                     });
             case SystemOp.SYSTEM_OP_QUICK_SEAT_VALUE -> {
                 if (!session.watchesLobby() || env.getRoom() != 0) {
@@ -335,6 +354,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
     private AuthResponse authResponse(Session s) {
         return AuthResponse.newBuilder()
                 .setUserId(s.userId)
+                .setGuest(bzn.core.id.GuestIds.isGuest(s.userId))
                 .setSessionId(s.id)
                 .setResumeToken(resumeTokenOf(s))
                 .build();
@@ -392,14 +412,26 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             return;
         }
         // Chỉ đăng ký sau xác nhận. Ảnh chụp sau JOIN lấp khoảng trống trước lúc đăng ký.
-        forwardToRoom(env, true, t0, ok -> session.finishJoin(room, token, ok,
-                () -> gw.router().subscribeRoom(room, session)));
+        forwardToRoom(env, true, t0, reply -> {
+            String membership = null;
+            if (reply != null && !reply.getBody().isEmpty()) {
+                try {
+                    String value = RoomMembership.parseFrom(reply.getBody()).getMembershipId();
+                    if (!value.isEmpty()) membership = value;
+                } catch (InvalidProtocolBufferException ignored) {
+                    // Phòng cũ có thể trả thân phản hồi riêng.
+                }
+            }
+            session.finishJoin(room, token, reply != null, membership, () -> gw.router().subscribeRoom(room, session));
+        });
     }
 
     private void onRoomLeave(Envelope env, long t0) {
         long room = env.getRoom();
+        boolean hosted = session.membership(room) != null;
+        if (hosted) forward(env, Subjects.LOBBY, false, t0, null);
         session.leave(room, () -> gw.router().unsubscribeRoom(room, session));
-        forwardToRoom(env, false, t0, null);
+        if (!hosted) forwardToRoom(env, false, t0, null);
     }
 
     private void handleWallet(Envelope env, long t0) {
@@ -417,7 +449,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         forwardToRoom(env, false, t0, null);
     }
 
-    private void forwardToRoom(Envelope env, boolean retrySafe, long t0, Consumer<Boolean> done) {
+    private void forwardToRoom(Envelope env, boolean retrySafe, long t0, Consumer<Envelope> done) {
         if (env.getRoom() == 0) {
             send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "room required", 0));
             return;
@@ -432,7 +464,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
      * Lệnh có thể đổi trạng thái mà hết giờ thì trả OUTCOME_UNKNOWN (lệnh đã rời gateway, kết quả chưa rõ: client
      * tra lại theo actionId, không tạo lệnh mới). Không có ai nhận thì lệnh chắc chắn chưa chạy: UNAVAILABLE.
      */
-    private void forward(Envelope env, String subject, boolean retrySafe, long t0, Consumer<Boolean> done) {
+    private void forward(Envelope env, String subject, boolean retrySafe, long t0, Consumer<Envelope> done) {
         Headers h = new Headers();
         h.add(NatsHeaders.USER, Long.toUnsignedString(session.userId));
         h.add(NatsHeaders.ISSUED_MS, Long.toString(session.issuedMs()));
@@ -441,6 +473,8 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         long room = env.getRoom();
         if (room != 0 && session.rooms().contains(room)) {
             h.add(NatsHeaders.JOINED_ROOM, Long.toUnsignedString(room));
+            String membership = session.membership(room);
+            if (membership != null) h.add(NatsHeaders.MEMBERSHIP, membership);
         }
         if (session.traceparent != null) {
             h.add(NatsHeaders.TRACEPARENT, session.traceparent);
@@ -452,7 +486,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             log.warn("không gửi được lệnh tới NATS: {}", e.toString());
             send(unavailable(env));
             if (done != null) {
-                done.accept(false);
+                done.accept(null);
             }
             return;
         }
@@ -465,13 +499,13 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
 
     /** Chạy ở luồng jnats. */
     private void onReply(ClientConnection c, Envelope req, boolean retrySafe, long inboundNanos,
-                         Consumer<Boolean> done, Message msg, Throwable err) {
+                         Consumer<Envelope> done, Message msg, Throwable err) {
         long tReply = clock.nanos();
         if (err != null) {
             Envelope e = failure(req, err, retrySafe);
             c.send(e.toByteArray());
             if (done != null) {
-                done.accept(false);
+                done.accept(null);
             }
             return;
         }
@@ -488,7 +522,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                     "bad reply from upstream", 0);
         }
         if (done != null) {
-            done.accept(!out.hasError() || out.getError().getCode() == ErrorCode.ERROR_CODE_UNSPECIFIED);
+            done.accept(!out.hasError() || out.getError().getCode() == ErrorCode.ERROR_CODE_UNSPECIFIED ? out : null);
         }
         c.send(out.toByteArray(), tDone -> {
             long outbound = tDone - tReply;

@@ -73,6 +73,9 @@ public final class DuelTable implements AutoCloseable {
         try (var c = db.getConnection()) {
             c.setAutoCommit(false);
             if (!RequestUser.allowed(c, user, message)) return LobbyRoutes.error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+            if (!HostedRooms.allowed(c, message, room, user, action == TableAction.TABLE_ACTION_VIEW, true)) {
+                return LobbyRoutes.error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+            }
             if (action != TableAction.TABLE_ACTION_VIEW) {
                 if (frame.getBody().size() > 256) throw new IllegalArgumentException();
                 try (var send = c.prepareStatement("SELECT bzn_duel_act(?,?,?,?,?,?,?,?,?,?,?,?)")) {
@@ -200,6 +203,10 @@ public final class DuelTable implements AutoCloseable {
             c.setAutoCommit(false);
             Binding binding = tables.get(room);
             verifyBinding(c, room, binding);
+            try (var expire = c.prepareStatement("SELECT bzn_hosted_expire(?)")) {
+                expire.setLong(1, room);
+                expire.execute();
+            }
             try (var tick = c.prepareStatement("SELECT bzn_duel_tick(?)")) {
                 tick.setLong(1, room);
                 tick.execute();
@@ -229,7 +236,7 @@ public final class DuelTable implements AutoCloseable {
                            h.change_a,h.change_b,h.fee
                     FROM duel_hand h JOIN duel_entry e ON h.seat_a=e.entry_id
                     WHERE h.room_id=? AND NOT h.settled AND
-                      ((h.choice_a IS NOT NULL AND h.choice_b IS NOT NULL)
+                      (h.change_a IS NOT NULL OR (h.choice_a IS NOT NULL AND h.choice_b IS NOT NULL)
                        OR h.expires_ms<=floor(extract(epoch FROM clock_timestamp())*1000)::bigint)
                     """)) {
                 hand.setLong(1, room);

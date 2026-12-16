@@ -33,6 +33,9 @@ final class RoomSeats {
         try (var c = db.getConnection()) {
             c.setAutoCommit(false);
             if (!RequestUser.allowed(c, user, message)) return LobbyRoutes.error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+            if (!HostedRooms.allowed(c, message, room, user, action == SeatAction.SEAT_ACTION_LIST, true)) {
+                return LobbyRoutes.error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+            }
             int capacity;
             int hold;
             boolean available;

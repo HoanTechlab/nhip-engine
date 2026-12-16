@@ -10,6 +10,33 @@ import org.junit.jupiter.api.Test;
 
 class RoomMembershipTest {
     @Test
+    void aPriorMembershipCannotReadNewChatOrRemoveARejoinedMember() {
+        var s = new Session("test", 12, "token", null, Long.MAX_VALUE, 8, new RateLimiter(8, 1, 0), Clock.system());
+        var events = new ArrayList<String>();
+        Runnable join = () -> events.add("join");
+        Runnable leave = () -> events.add("leave");
+        var request = new Object();
+        assertThat(s.beginJoin(8, request, 1)).isTrue();
+        s.finishJoin(8, request, true, "prior", join);
+        s.emitRoom(8, new byte[0], java.util.Set.of("current"));
+        assertThat(s.lastSeq()).isZero();
+        s.leave(8, leave);
+        assertThat(s.beginJoin(8, request, 1)).isTrue();
+        s.finishJoin(8, request, true, "current", join);
+        s.removed(8, "prior", leave, new byte[0]);
+        s.emitRoom(8, new byte[0], java.util.Set.of("prior"));
+        assertThat(s.lastSeq()).isZero();
+        assertThat(s.membership(8)).isEqualTo("current");
+        s.emitRoom(8, new byte[0], java.util.Set.of("current"));
+        assertThat(s.lastSeq()).isOne();
+        s.removed(8, "current", leave, new byte[0]);
+        s.removed(8, "current", leave, new byte[0]);
+        assertThat(s.lastSeq()).isEqualTo(2);
+        assertThat(s.rooms()).isEmpty();
+        assertThat(events).containsExactly("join", "leave", "join", "leave");
+    }
+
+    @Test
     void pendingJoinDoesNotGrantAccessAndLateRepliesCannotReopenRoom() {
         var s = new Session("test", 12, "token", null, Long.MAX_VALUE, 8, new RateLimiter(8, 1, 0), Clock.system());
         var events = new ArrayList<String>();

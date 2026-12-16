@@ -5,6 +5,7 @@
 
 | Hạng mục lõi | Bản tích hợp | Kết quả và việc còn lại |
 | --- | --- | --- |
+| K2–K6 · Phòng có chủ | [ADR-0062](../architecture/decisions/0062-hosted-rooms.md) | [Phiên khách, lời mời, tự đổi chủ, trận, biểu quyết, điểm mùa và bàn tiền](../sprints/ENGINE-HOSTED-2026-12-16.md). Còn ghép theo trình độ, chat đội, chính sách phát lại và tải bền riêng cho phòng có chủ. |
 | K2–K7 · Đo chung nhiều phòng | [ADR-0061](../architecture/decisions/0061-multi-room-ingress.md) | [Gom ghi lượt, kiểm quyền theo lô, sảnh và chat](../sprints/ENGINE-MULTIROOM-2026-12-16.md). Kiểm riêng lỗi nhận lệnh, sai sổ, giao tin và trễ lịch. Tiếp tục đo bền trên hạ tầng đích. |
 | K1 · Đo tải | `d87389c`, `6f4ed76`, `896e5d5` | Kiểm từng cửa sổ, cơ cấu 70/30 cho hai loại tiền, biên nhận và cả phần hoàn tất sau thời hạn. Chờ hai giờ trên Q1 |
 | K3a · Chat | `35342cb`, `25e2177`, `b78f9b9` | Có hai kênh, lịch sử, tắt tiếng, thu hồi, cấp quyền độc lập. Cách ly khi một kênh chờ khóa. Thư viện chờ đúng phòng kết nối lại và bỏ tin đến muộn sau khi thu hồi. Đã kiểm trên ba trình duyệt. Cần đo phát rộng trên cụm đích |

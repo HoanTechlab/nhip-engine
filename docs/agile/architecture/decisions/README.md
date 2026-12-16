@@ -66,3 +66,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0059 | Đo chi phí ghi ví theo lô và khôi phục từ nhật ký | K5, K7 | [0059-wallet-journal-experiment.md](0059-wallet-journal-experiment.md) |
 | 0060 | Nhật ký thay đổi của ví và phát lại vào sổ đối chiếu | K5, K7 | [0060-wallet-effect-journal.md](0060-wallet-effect-journal.md) |
 | 0061 | Chia sẻ đường nhận lệnh, giữ thứ tự từng phòng | K2, K3, K3a, K6, K7 | [0061-multi-room-ingress.md](0061-multi-room-ingress.md) |
+| 0062 | Phòng do người chơi quản lý và vòng đời trận | K2, K3, K3a, K4, K5, K6 | [0062-hosted-rooms.md](0062-hosted-rooms.md) |

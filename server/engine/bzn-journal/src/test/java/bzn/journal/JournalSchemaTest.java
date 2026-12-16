@@ -186,6 +186,111 @@ class JournalSchemaTest {
         }
     }
 
+    private static void hosted(Statement s, int room) throws SQLException {
+        s.execute("""
+                INSERT INTO node_lease(node_id,cell,expires_at) VALUES('owner-%1$d','test',now()+interval '1 hour');
+                INSERT INTO room_head(room_id,owner_node,owner_epoch) VALUES(%1$d,'owner-%1$d',1);
+                INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms)
+                    VALUES(%1$d,'test-counter',1,'state',0,0);
+                INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(%1$d,4,15000);
+                SELECT bzn_enable_hosted(%1$d,60);
+                UPDATE hosted_room SET host_id=1 WHERE room_id=%1$d;
+                INSERT INTO hosted_member(room_id,user_id,nickname,role,idle_until)
+                    SELECT %1$d,id,id::text,CASE WHEN id=4 THEN 'OBSERVER' ELSE 'PLAYER' END,now()+interval '1 hour'
+                    FROM generate_series(1,4) AS id;
+                """.formatted(room));
+    }
+
+    @Test
+    void concurrentSweepsIgnoreExpiredHostsAndRecheckExtendedDeadlines() throws Exception {
+        try (var c = connect(); var s = c.createStatement()) {
+            hosted(s, 95801);
+            s.execute("""
+                    UPDATE hosted_member SET idle_until=now()-interval '1 minute' WHERE room_id=95801;
+                    INSERT INTO hosted_invite(room_id,target_id,role,expires_at)
+                        VALUES(95801,9,'PLAYER',now()+interval '1 hour')
+                    """);
+            c.setAutoCommit(false);
+            s.execute("SELECT bzn_hosted_lock(95801)");
+            var sweep = CompletableFuture.runAsync(() -> {
+                try (var second = connect(); var task = second.createStatement()) {
+                    task.execute("SELECT bzn_hosted_expire(95801)");
+                } catch (SQLException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            s.execute("UPDATE hosted_member SET idle_until=now()+interval '1 minute' WHERE room_id=95801 AND user_id=4");
+            s.execute("SELECT bzn_hosted_expire(95801)");
+            c.commit();
+            sweep.get(5, TimeUnit.SECONDS);
+            assertThat(scalar(s, "SELECT host_id FROM hosted_room WHERE room_id=95801")).isEqualTo(4);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_removal WHERE room_id=95801 AND reason='IDLE'")).isEqualTo(3);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_invite WHERE room_id=95801 AND NOT revoked")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_member WHERE room_id=95801 AND role='OBSERVER'")).isOne();
+            s.execute("UPDATE hosted_member SET idle_until=now()-interval '1 minute' WHERE room_id=95801 AND user_id=4");
+            s.execute("SELECT bzn_hosted_expire(95801)");
+            assertThat(scalar(s, "SELECT count(host_id) FROM hosted_room WHERE room_id=95801")).isZero();
+            c.commit();
+        }
+    }
+
+    @Test
+    void idleDoesNotVoteOrCancelPlayAndNormalFinishHonorsScheduledRemoval() throws SQLException {
+        try (var c = connect(); var s = c.createStatement()) {
+            hosted(s, 95802);
+            c.setAutoCommit(false);
+            s.execute("""
+                    SELECT bzn_hosted_begin(95802,1,ARRAY[1,2,3]::bigint[]);
+                    UPDATE hosted_member SET remove_after=true WHERE room_id=95802 AND user_id=2;
+                    SELECT bzn_hosted_vote(95802,1,1,'STOP',NULL);
+                    UPDATE hosted_vote SET deadline=now()-interval '1 second' WHERE room_id=95802;
+                    UPDATE hosted_member SET idle_until=now()-interval '1 second' WHERE room_id=95802 AND user_id IN (1,3,4);
+                    SELECT bzn_hosted_expire(95802)
+                    """);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_vote WHERE room_id=95802 AND status='EXPIRED'")).isOne();
+            assertThat(scalar(s, "SELECT host_id FROM hosted_room WHERE room_id=95802 AND active")).isEqualTo(2);
+            assertThat(scalar(s, "SELECT cardinality(players) FROM hosted_match WHERE room_id=95802 AND stage='PLAYING'"))
+                    .isEqualTo(3);
+            assertThat(scalar(s, "SELECT bzn_match_update(95802,1,0,1,'x','p',true)::int")).isZero();
+            assertThat(scalar(s, "SELECT bzn_match_update(95802,1,0,2,'x','p',true)::int")).isOne();
+            assertThat(scalar(s, "SELECT bzn_match_update(95802,1,0,2,'y','q',true)::int")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_removal WHERE room_id=95802 AND reason='SCHEDULED'")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE room_id=95802 AND stage='FINISHED' "
+                    + "AND private_state IS NULL AND public_state='x' AND version=1")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_room WHERE room_id=95802 AND NOT active AND host_id IS NULL"))
+                    .isOne();
+            c.commit();
+        }
+    }
+
+    @Test
+    void absentRosterCanResumeBeforeAbandonmentAndCannotLeaveAnOrphanRoom() throws SQLException {
+        try (var c = connect(); var s = c.createStatement()) {
+            hosted(s, 95803);
+            c.setAutoCommit(false);
+            s.execute("""
+                    SELECT bzn_hosted_begin(95803,1,ARRAY[1,2]::bigint[]);
+                    UPDATE hosted_member SET idle_until=now()-interval '1 second' WHERE room_id=95803;
+                    SELECT bzn_hosted_expire(95803)
+                    """);
+            assertThat(scalar(s, "SELECT count(abandon_at) FROM hosted_room WHERE room_id=95803 AND active")).isOne();
+            assertThat(scalar(s, """
+                    SELECT bzn_hosted_act(95803,2,'ENTER',0,'PLAYER',NULL,NULL,0,NULL,'Hai',false,0,NULL)
+                    """)).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_room WHERE room_id=95803 "
+                    + "AND active AND abandon_at IS NULL AND host_id=2")).isOne();
+            s.execute("""
+                    SELECT bzn_hosted_remove(95803,2,'EXIT');
+                    UPDATE hosted_room SET abandon_at=now()-interval '1 second' WHERE room_id=95803;
+                    SELECT bzn_hosted_expire(95803)
+                    """);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE room_id=95803 AND stage='ABANDONED'")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_room WHERE room_id=95803 AND NOT active "
+                    + "AND host_id IS NULL AND abandon_at IS NULL")).isOne();
+            c.commit();
+        }
+    }
+
     @Test
     void migrationCreatesPartitionsAroundToday() throws SQLException {
         try (Connection c = connect(); Statement s = c.createStatement();

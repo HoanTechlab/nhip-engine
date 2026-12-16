@@ -8,6 +8,19 @@ function grant(accessToken: string, now: number): Response {
 }
 
 describe("Web Identity", () => {
+  it("phiên khách không dùng cookie và không tự nhận tài khoản khác sau khi hết hạn", async () => {
+    let now = NOW;
+    const http = vi.fn<typeof fetch>().mockImplementationOnce(async () => grant("guest", now));
+    const auth = new WebIdentity(http, () => now);
+    await auth.guest();
+    expect(await auth.getToken()).toBe("guest");
+    expect(http).toHaveBeenCalledWith("/identity/guest", expect.objectContaining({ credentials: "omit" }));
+    now += 300_000;
+    await expect(auth.getToken()).rejects.toMatchObject({ code: "GUEST_EXPIRED" });
+    await auth.logout();
+    expect(http).toHaveBeenCalledTimes(1);
+  });
+
   it("giữ JWT trong bộ nhớ và ghép lần làm mới song song thành một lần", async () => {
     let now = NOW;
     const http = vi
