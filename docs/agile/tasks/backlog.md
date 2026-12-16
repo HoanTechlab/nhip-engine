@@ -5,7 +5,7 @@
 
 | Hạng mục lõi | Bản tích hợp | Kết quả và việc còn lại |
 | --- | --- | --- |
-| K2–K7 · Ghép theo trình độ, chat đội và phát lại | [ADR-0063](../architecture/decisions/0063-ranked-team-replay.md) | [Kiểm thử quyền, tranh chấp, sổ ví và chạy bền](../sprints/ENGINE-COMPETITION-2026-12-16.md). [Cách tích hợp](../../LOBBY.md#ghép-đối-thủ-theo-trình-độ). |
+| K2–K7 · Ghép theo trình độ, chat đội và phát lại | [ADR-0063](../architecture/decisions/0063-ranked-team-replay.md) | [Kiểm thử quyền, tranh chấp, sổ ví và chạy bền](../sprints/ENGINE-COMPETITION-2026-12-16.md). Đạt hai giờ với 128 kết nối, 57.600 lượt, 0 từ chối và 0 lệch sổ ở nhịp 8 lượt mỗi giây. [Cách tích hợp](../../LOBBY.md#ghép-đối-thủ-theo-trình-độ). |
 | K2–K6 · Phòng có chủ | [ADR-0062](../architecture/decisions/0062-hosted-rooms.md) | [Phiên khách, lời mời, tự đổi chủ, trận, biểu quyết, điểm mùa và bàn tiền](../sprints/ENGINE-HOSTED-2026-12-16.md). Xem phần mở rộng ở ADR-0063. |
 | K2–K7 · Đo chung nhiều phòng | [ADR-0061](../architecture/decisions/0061-multi-room-ingress.md) | [Gom ghi lượt, kiểm quyền theo lô, sảnh và chat](../sprints/ENGINE-MULTIROOM-2026-12-16.md). Kiểm riêng lỗi nhận lệnh, sai sổ, giao tin và trễ lịch. Tiếp tục đo bền trên hạ tầng đích. |
 | K1 · Đo tải | `d87389c`, `6f4ed76`, `896e5d5` | Kiểm từng cửa sổ, cơ cấu 70/30 cho hai loại tiền, biên nhận và cả phần hoàn tất sau thời hạn. Chờ hai giờ trên Q1 |
