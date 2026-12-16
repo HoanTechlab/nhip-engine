@@ -27,3 +27,34 @@ Mỗi lượt kiểm kê cổng TCP. Bộ thử tự chọn cổng trống, ch�
 - Tối đa 256 phòng, 1.024 người, 100 lượt mỗi người, 8 làn ví. Mỗi lịch phát tối đa 150 giây. Đây là giới hạn của bộ thử. Không dùng số người của một lần thử ngắn để ước lượng sức tải cụm.
 
 Xem [quyết định kiến trúc](../../../docs/agile/architecture/decisions/0061-multi-room-ingress.md) và [số liệu thí nghiệm](../../../docs/agile/sprints/ENGINE-MULTIROOM-2026-12-16.md).
+
+## Chạy bền nhiều giờ
+
+Sau bước chuẩn bị, chạy từ gốc kho. Bài đo tạo các dịch vụ thử riêng. Không dùng ví thật, tên miền hoặc cụm đang phục vụ người chơi. Cần quyền chạy Docker và các ảnh theo ma trận hỗ trợ. Giữ máy hoạt động suốt phiên.
+
+```bash
+python3 -B tools/bench/engine-local/soak.py --seconds 32 --summary local/kiem-tra-nhanh.json
+python3 -B tools/bench/engine-local/soak.py --seconds 7200 --summary local/doi-soat-hai-gio.json
+```
+
+Tệp tóm tắt phải là tệp mới trong `local/`. Mỗi lần chạy in đường dẫn tương đối tới tệp cửa sổ riêng. Dùng đường dẫn đó thay cho `local/soak-MA/windows.jsonl` trong hai lệnh sau. Lệnh đầu dùng để theo dõi, lệnh sau dùng để kiểm tra khi kết thúc.
+
+```bash
+python3 -B tools/bench/engine-local/soak.py --seconds 7200 --check local/soak-MA/windows.jsonl --progress
+python3 -B tools/bench/engine-local/soak.py --seconds 7200 --check local/soak-MA/windows.jsonl
+```
+
+### Kịch bản
+
+- 128 kết nối thật, hai cổng WebSocket, hai nút phòng, 16 phòng tải và một phòng có chủ hoạt động xen kẽ. Kho PostgreSQL ghi bền, bộ chuyển tin NATS và một luồng ghi ví. Mỗi cửa sổ 16 giây phát 128 lượt cách nhau 125 mili giây, gửi lại nguyên một lệnh và kiểm tra cùng biên nhận.
+- Mỗi cửa sổ có 16 lần xem sảnh, 16 tin phòng và một tin sảnh. Kiểm số bản tin đến máy khách. Sau mỗi 15 cửa sổ, 128 kết nối xác thực lại. Luân phiên một trận đội và một trận ghép theo mùa, kết thúc và đọc phát lại. Trận đội kiểm tin chỉ đến đúng người. Trận ghép thử gửi lại lệnh chốt trận.
+- Ví thử mở 100.000 VIN và 80 XU mỗi người. Mỗi lượt chi 10, nhận lại 2. Kết thúc hai giờ phải có 450 cửa sổ, 57.600 lượt duy nhất, 450 lần thử lại, mỗi người còn 96.400 VIN và 80 XU. Chờ ghi hết, dựng lại sổ ví và so sánh. Tổng bút toán mong đợi là 173.312.
+- Dùng thời lượng 32–86.400 giây. Thời lượng lẻ làm tròn lên đủ cửa sổ. Chỉ `multiHour=true` khi yêu cầu từ 7.200 giây, đủ lịch và kiểm tra cuối phiên thành công. Thời gian chuẩn bị và dựng lại sổ tính riêng.
+
+### Đọc kết quả
+
+Chỉ công nhận khi lệnh chạy trả mã 0, `status` bằng `passed` và đã dọn tài nguyên phiên thử. `running` và `draining` là trạng thái trung gian. Không dùng `--progress` làm điều kiện nghiệm thu. Thiếu một cửa sổ, tin nhắn, lượt gửi lại hoặc có số dư sai đều làm kiểm tra thất bại.
+
+`spin` đo từ lúc gọi. `scheduled` đo từ lịch dự kiến, bao gồm chậm phát và xác thực lại. `p99` là mức mà 99% mẫu không vượt quá, tính trên toàn phiên. `worstWindowP99Ms` lấy giá trị cao nhất của từng cửa sổ. `lateWindows` đếm số cửa sổ hoàn thành sau mốc 16 giây của chính nó. `intervals` gom tối đa 30 cửa sổ, tương đương tám phút, để theo dõi biến động. `clientRssMiB` chỉ là bộ nhớ của tiến trình tạo tải. Thời gian `ledger.replayMs` là thời gian dựng lại sổ ví, độc lập với thao tác xem lại trận.
+
+Mức 8 lượt mỗi giây kiểm tra tính liên tục, quyền và đối soát ở một nhịp cố định. Dùng `loop.py` để dò giới hạn công suất riêng. Giữ kết quả thô ngoài Git, không đưa đường dẫn máy, thông tin tài khoản hay biến môi trường vào báo cáo.

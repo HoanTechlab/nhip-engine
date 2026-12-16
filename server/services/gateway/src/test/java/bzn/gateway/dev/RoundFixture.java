@@ -72,6 +72,7 @@ final class RoundFixture implements AutoCloseable {
     private final AtomicReference<CompletableFuture<Void>> blockedHold = new AtomicReference<>();
     private final Clock clock = Clock.system();
     private HikariDataSource walletDs;
+    private HikariDataSource auditDs;
     private HikariDataSource leaseDs;
     private JdbcJournalStore journal;
     private PgWalletService wallet;
@@ -163,6 +164,9 @@ final class RoundFixture implements AutoCloseable {
         WalletSchema.migrate(walletDs);
         seedWallet(players);
         if (withJournal) {
+            // Kiểm toàn sổ có thể lâu hơn giới hạn 3 giây của kết nối giao dịch.
+            // Chỉ cấp nhóm đọc riêng cho bài bền. Giữ nguyên thời hạn trên đường ghi.
+            if (soak()) auditDs = dataSource(jdbcUrl, user, password, "round_wallet", "round-audit", 2, 900);
             walletJournal = new WalletJournal(walletDs);
             walletJournal.enable();
             following = true;
@@ -236,7 +240,7 @@ final class RoundFixture implements AutoCloseable {
 
     /** Dùng lại bộ đếm để thử quyền xem và ghi điểm khi chạm ngưỡng. */
     private static final class CounterMatch implements bzn.cluster.room.StateRules.Scored,
-            bzn.cluster.room.StateRules.PlayerView {
+            bzn.cluster.room.StateRules.PlayerView, bzn.cluster.room.StateRules.TeamRoster {
         private final CounterFixture counter = new CounterFixture();
         @Override public byte[] initialState() { return counter.initialState(); }
         @Override public byte[] view(byte[] state) { return counter.view(state); }
@@ -252,13 +256,38 @@ final class RoundFixture implements AutoCloseable {
         @Override
         public java.util.Map<Long, Integer> scores(byte[] state, java.util.List<Long> players) {
             var points = new java.util.HashMap<Long, Integer>();
-            for (long player : players) points.put(player, java.nio.ByteBuffer.wrap(state).getInt(4));
+            int score = java.nio.ByteBuffer.wrap(state).getInt(4);
+            for (long player : players) points.put(player, score);
+            if (score == 128) points.put(players.getFirst(), score + 1);
             return points;
+        }
+
+        @Override
+        public java.util.Map<Long, Integer> teams(byte[] state, java.util.List<Long> players, int count) {
+            // Đánh số ngược để phân biệt quyền do bộ luật cấp với cách mặc định theo ghế.
+            var result = new java.util.HashMap<Long, Integer>();
+            for (int i = 0; i < players.size(); i++) result.put(players.get(i), count - i % count);
+            return result;
         }
 
         @Override
         public byte[] forPlayer(byte[] state, long authenticatedUser) {
             return java.nio.ByteBuffer.allocate(Long.BYTES).putLong(authenticatedUser).array();
+        }
+    }
+
+    void teams(boolean enabled) throws Exception {
+        try (var c = journalDs.getConnection();
+                var team = c.prepareStatement("SELECT bzn_competition_settings(?,?,7)");
+                var seats = c.prepareStatement("UPDATE room_seating SET capacity=? WHERE room_id=?")) {
+            c.setAutoCommit(false);
+            seats.setInt(1, enabled ? 4 : 2);
+            seats.setLong(2, room + 100);
+            seats.executeUpdate();
+            team.setLong(1, room + 100);
+            team.setInt(2, enabled ? 2 : 0);
+            team.execute();
+            c.commit();
         }
     }
 
@@ -306,8 +335,10 @@ final class RoundFixture implements AutoCloseable {
     /** Chỉ dùng trong tiến trình thử. Đợi các tác vụ nền xả xong rồi dựng lại từ ảnh trước tải. */
     String walletAudit() throws Exception {
         long started = System.nanoTime();
-        long deadline = started + Duration.ofSeconds(15).toNanos();
-        try (var c = walletDs.getConnection(); var sql = c.createStatement()) {
+        long deadline = started + Duration.ofSeconds(soak() ? 900 : 15).toNanos();
+        var source = auditDs == null ? walletDs : auditDs;
+        var verifier = auditDs == null ? walletJournal : new WalletJournal(auditDs);
+        try (var c = source.getConnection(); var sql = c.createStatement()) {
             while (true) {
                 try (var r = sql.executeQuery("""
                         SELECT EXISTS (SELECT FROM aggregate_pending)
@@ -328,7 +359,7 @@ final class RoundFixture implements AutoCloseable {
                 }
                 following = false;
                 follower.get(3, TimeUnit.SECONDS);
-                online = walletJournal.audit().progress().projected();
+                online = verifier.audit().progress().projected();
             }
             long drain = (System.nanoTime() - started) / 1_000_000;
             long elapsed = 0;
@@ -337,12 +368,12 @@ final class RoundFixture implements AutoCloseable {
             long backlog = 0;
             if (walletJournal != null) {
                 long start = System.nanoTime();
-                walletJournal.rewind();
-                while (walletJournal.project(128) == 128) {
+                verifier.rewind();
+                while (verifier.project(128) == 128) {
                     if (System.nanoTime() >= deadline) throw new IllegalStateException("Phát lại quá hạn");
                 }
                 elapsed = (System.nanoTime() - start) / 1_000_000;
-                var report = walletJournal.audit();
+                var report = verifier.audit();
                 rows = report.rows();
                 batches = report.progress().recorded();
                 backlog = report.progress().backlog();
@@ -464,6 +495,10 @@ final class RoundFixture implements AutoCloseable {
         }
     }
 
+    private static boolean soak() {
+        return Boolean.getBoolean("bzn.test.soak");
+    }
+
     private void seedWallet(int players) throws Exception {
         try (var c = walletDs.getConnection();
              var aggregate = c.prepareStatement("SELECT bzn_wallet_open_aggregate(?, ?, ?, ?)");
@@ -483,7 +518,7 @@ final class RoundFixture implements AutoCloseable {
                 player.setLong(1, PLAYER);
                 player.setLong(2, PLAYER + players - 1);
                 player.setInt(3, currency);
-                player.setLong(4, currency == VIN ? 1_000 : 80);
+                player.setLong(4, currency == VIN ? (soak() ? 100_000 : 1_000) : 80);
                 player.setObject(5, AccountIds.external(GAME, currency));
                 player.execute();
             }
@@ -492,12 +527,17 @@ final class RoundFixture implements AutoCloseable {
 
     private static HikariDataSource dataSource(String jdbcUrl, String user, String password, String database,
                                                String name, int capacity) {
+        return dataSource(jdbcUrl, user, password, database, name, capacity, 3);
+    }
+
+    private static HikariDataSource dataSource(String jdbcUrl, String user, String password, String database,
+                                               String name, int capacity, int socketTimeout) {
         var ds = new PGSimpleDataSource();
         ds.setURL(jdbcUrl);
         ds.setUser(user);
         ds.setPassword(password);
         ds.setConnectTimeout(3);
-        ds.setSocketTimeout(3);
+        ds.setSocketTimeout(socketTimeout);
         if (database != null) ds.setDatabaseName(database);
         var config = new HikariConfig();
         config.setDataSource(ds);
@@ -587,7 +627,7 @@ final class RoundFixture implements AutoCloseable {
             try { route.close(); } catch (Exception e) { failures.add(e); }
         }
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
-        try (var roomDb = journalDs; var leaseDb = leaseDs; var moneyDb = walletDs;
+        try (var roomDb = journalDs; var leaseDb = leaseDs; var moneyDb = walletDs; var auditDb = auditDs;
              var service = wallet; var nodeA = a; var nodeB = b;
              var commands = walletCommands; var directory = walletDirectory;
              var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes; var pots = jackpots;

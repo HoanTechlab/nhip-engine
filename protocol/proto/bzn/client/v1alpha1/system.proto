@@ -119,6 +119,8 @@ message LobbyRoom {
   bool in_match = 18;
   RoomMode mode = 19;
   string season = 20;
+  uint32 team_count = 21;
+  uint32 replay_days = 22;
 }
 
 message SeatGroup {
@@ -330,6 +332,9 @@ message RoomMatch {
   RoomMode mode = 10;
   string season = 11;
   repeated MatchScore scores = 12;
+  // Chỉ hiện với chính người đang thi đấu.
+  uint32 my_team = 13;
+  repeated uint64 teammates = 14;
 }
 message RoomView {
   uint64 room_id = 1;
@@ -350,8 +355,111 @@ message RoomView {
   RoomMode mode = 16;
   string season = 17;
   repeated MatchScore standings = 18;
+  uint32 team_count = 19;
+  uint32 replay_days = 20;
 }
 message RoomMembership {
   string membership_id = 1;
   string reason = 2;
+}
+
+enum QueueAction {
+  QUEUE_ACTION_UNSPECIFIED = 0;
+  QUEUE_ACTION_FIND = 1;
+  QUEUE_ACTION_POLL = 2;
+  QUEUE_ACTION_ACCEPT = 3;
+  QUEUE_ACTION_CANCEL = 4;
+}
+enum QueuePhase {
+  QUEUE_PHASE_UNSPECIFIED = 0;
+  QUEUE_PHASE_WAITING = 1;
+  QUEUE_PHASE_OFFERED = 2;
+  QUEUE_PHASE_CONFIRMED = 3;
+  QUEUE_PHASE_MATCHED = 4;
+  QUEUE_PHASE_CANCELLED = 5;
+  QUEUE_PHASE_EXPIRED = 6;
+  QUEUE_PHASE_CLOSED = 7;
+}
+message QueueRequest {
+  QueueAction action = 1;
+  string nickname = 2;
+  string ticket_id = 3;
+  string offer_id = 4;
+}
+message QueueTicket {
+  string ticket_id = 1;
+  QueuePhase phase = 2;
+  string offer_id = 3;
+  uint64 expires_ms = 4;
+  uint64 room_id = 5;
+  uint64 match = 6;
+  int32 rating = 7;
+  uint32 range = 8;
+  string module_id = 9;
+  uint32 rules_version = 10;
+  string season = 11;
+}
+message TeamChatRequest {
+  uint64 match = 1;
+  string text = 2;
+  uint64 remove_message_id = 3;
+}
+message TeamChatEvent {
+  uint64 match = 1;
+  uint32 team = 2;
+  RoomChatEvent message = 3;
+}
+message TeamChatHistory {
+  uint64 match = 1;
+  uint32 team = 2;
+  repeated RoomChatEvent messages = 3;
+}
+message ReplayRequest {
+  uint64 match = 1;
+  uint64 from_frame = 2;
+}
+message ReplayFrame {
+  uint64 index = 1;
+  uint64 elapsed_ms = 2;
+  uint64 version = 3;
+  bytes public_state = 4;
+  string stage = 5;
+  // Chỉ người chơi tương ứng nhận được lựa chọn và chênh lệch của mình trên bàn đã chốt.
+  uint32 my_choice = 6;
+  sint64 my_change = 7;
+}
+message ReplayPage {
+  uint64 room_id = 1;
+  uint64 match = 2;
+  string module_id = 3;
+  uint32 rules_version = 4;
+  RoomMode mode = 5;
+  string season = 6;
+  repeated uint64 players = 7;
+  uint64 started_ms = 8;
+  uint64 duration_ms = 9;
+  uint64 expires_ms = 10;
+  repeated ReplayFrame frames = 11;
+  uint64 next_frame = 12;
+  repeated MatchScore scores = 13;
+}
+message ReplayListRequest {
+  string before_id = 1;
+}
+message ReplayInfo {
+  string replay_id = 1;
+  uint64 room_id = 2;
+  uint64 match = 3;
+  string module_id = 4;
+  uint32 rules_version = 5;
+  RoomMode mode = 6;
+  string season = 7;
+  uint64 started_ms = 8;
+  uint64 duration_ms = 9;
+  uint64 expires_ms = 10;
+  uint64 frame_count = 11;
+}
+message ReplayList {
+  repeated ReplayInfo items = 1;
+  string next_before_id = 2;
 }

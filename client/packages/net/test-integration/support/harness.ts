@@ -16,6 +16,7 @@ export interface HarnessPorts {
   gatewayB: number;
   control: number;
   nats: number;
+  runId: string;
 }
 
 /**
@@ -64,6 +65,7 @@ export class Harness {
         for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
           const line = buf.slice(0, i).trim();
           buf = buf.slice(i + 1);
+          if (lines.length >= 300) lines.shift();
           lines.push(line);
           if (line.startsWith("DEV_HARNESS_READY ")) {
             ports = JSON.parse(line.slice("DEV_HARNESS_READY ".length)) as HarnessPorts;
@@ -71,7 +73,10 @@ export class Harness {
           }
         }
       });
-      proc.stderr?.on("data", (d: Buffer) => lines.push(`[stderr] ${d.toString("utf8").trimEnd()}`));
+      proc.stderr?.on("data", (d: Buffer) => {
+        if (lines.length >= 300) lines.shift();
+        lines.push(`[stderr] ${d.toString("utf8").trimEnd()}`);
+      });
       proc.on("exit", (code) => reject(new Error(`harness thoát sớm (mã ${code}):\n${lines.join("\n")}`)));
     });
     const timer = setTimeout(
@@ -79,7 +84,13 @@ export class Harness {
       240_000,
     );
     try {
-      return new Harness(proc, await ready);
+      const live = await ready;
+      const harness = new Harness(proc, live);
+      if (!live.runId || testContainers(live.runId).length !== (mode === "standard" ? 1 : 2)) {
+        await harness.stop();
+        throw new Error("Không xác định được container của phiên kiểm thử");
+      }
+      return harness;
     } catch (e) {
       killTree(proc);
       throw e;
@@ -145,6 +156,10 @@ export class Harness {
 
   async enableHosted() {
     await this.call("/round/hosted");
+  }
+
+  async teams(enabled: boolean) {
+    await this.call("/round/teams", { enabled });
   }
 
   async startSeason() {
@@ -235,7 +250,7 @@ export class Harness {
     return JSON.parse(await this.call("/round/ledger"));
   }
 
-  /** Đóng stdin để harness tự dừng, chờ thoát, rồi kiểm không còn container nào mang nhãn bzn.testcontainers. */
+  /** Đóng stdin để harness tự dừng, chờ thoát, rồi kiểm riêng mọi container của phiên này. */
   async stop(): Promise<void> {
     if (this.proc.exitCode === null && this.proc.signalCode === null) {
       const exited = new Promise<void>((resolve) => this.proc.once("exit", () => resolve()));
@@ -247,7 +262,7 @@ export class Harness {
         clearTimeout(timeout);
       }
     }
-    assertNoContainersLeft();
+    assertNoContainersLeft(this.ports.runId);
   }
 }
 
@@ -259,11 +274,16 @@ function killTree(proc: ChildProcess): void {
   }
 }
 
-export function assertNoContainersLeft(): void {
-  const out = execFileSync("docker", ["ps", "-a", "--filter", "label=bzn.testcontainers=true", "-q"], {
-    encoding: "utf8",
-  }).trim();
-  if (out !== "") throw new Error(`container sót lại: ${out}`);
+function testContainers(runId?: string) {
+  const args = ["ps", "-a", "--filter", "label=bzn.testcontainers=true", "-q"];
+  if (runId) args.push("--filter", `label=bzn.test.run=${runId}`);
+  const ids = execFileSync("docker", args, { encoding: "utf8" }).trim();
+  return ids ? ids.split("\n") : [];
+}
+
+export function assertNoContainersLeft(runId?: string): void {
+  const remaining = testContainers(runId);
+  if (remaining.length) throw new Error(`Container sót lại ${remaining.join(", ")}`);
 }
 
 /** Cổng giả lập mạng chập chờn trên socket THẬT: chặn nối tới một URL, hoặc đóng socket hiện tại từ phía client. */

@@ -110,7 +110,7 @@ COMMIT;
 ```
 
 - Đối số thứ hai tính bằng giây, từ 1 đến 86.400. Giá trị mặc định là 300. Thay đổi `hosted_room.idle_seconds` áp dụng khi gia hạn lần tới. Thời gian tính trên máy chủ. Ghế trống và phòng trống là hai trạng thái khác nhau.
-- Với phòng xếp hạng, dùng `SELECT bzn_enable_hosted(802,300,'S1')` khi cấp một phòng trống khác có luật `StateRules.Scored`. Chỉ tài khoản được tham dự. Phòng công khai, tắt mời đích danh và liên kết. Bảng xếp hạng cộng điểm do luật trả về, tách theo mã trò, phiên bản luật và mùa. Đọc 50 vị trí đầu bằng `standings()`. Việc ghép theo trình độ còn nằm trong kế hoạch.
+- Với phòng xếp hạng, dùng `SELECT bzn_enable_hosted(802,300,'S1')` khi cấp một phòng trống khác có luật `StateRules.Scored`. Chỉ tài khoản được tham dự. Phòng công khai, tắt mời đích danh và liên kết. Bảng xếp hạng cộng điểm do luật trả về, tách theo mã trò, phiên bản luật và mùa. Đọc 50 vị trí đầu bằng `standings()`. Hàng chờ dùng điểm Elo riêng để ghép đối thủ.
 - Bàn tiền cần cấu hình `duel_table` hai ghế và bộ luật `TableRules` trước khi bật. Dùng `SeatClient` và `TableKit` xác nhận mức tham gia, giữ ghế và mua chỗ. Khi đủ hai khoản ký quỹ, máy chủ bắt đầu trận. Không đặt mùa cho bàn tiền.
 - Phiên khách tắt mặc định. Để thử, bật `BZN_ID_ALLOW_GUESTS=true` ở dịch vụ định danh. Gọi `await identity.guest()` trên một `WebIdentity` riêng trước khi tạo kết nối. Dùng `getToken: identity.getToken`. Máy chủ cấp mã dùng trong một giờ, không tạo ví và không đặt cookie. Hết phiên phải xin phiên mới. Với ứng dụng chỉ chơi vui, đặt `wallet: false` trong `ConnectionOptions` để tài khoản thường cũng bỏ đồng bộ số dư. Cấu hình này chỉ thay đổi đồng bộ tự động và đọc số dư. Quyền truy cập do máy chủ quyết định.
 - Các số tài khoản từ 2 mũ 62 trở lên trong miền số nguyên 64 bit có dấu được dành cho khách. Kiểm tra nguồn cấp danh tính bên ngoài trước khi tích hợp. Giới hạn tần suất cấp phiên ở lớp tiếp nhận yêu cầu khi mở dịch vụ ra mạng.
@@ -156,6 +156,82 @@ Liên kết dùng một lần trong 15 phút. Khóa nằm sau dấu `#` và cơ 
 | Quay lại sau khi hết hạn | Người trong danh sách trận đang chơi có thể gọi `enter(nickname)` để nhận lần tham gia mới. Lệnh này không tự lấy lại quyền chủ. Khi tất cả người chơi rời trận không tiền, hệ thống chờ thêm một chu kỳ rồi đánh dấu bỏ dở. Bàn tiền tiếp tục theo hạn của luật và đường quyết toán. |
 
 Xem [quy tắc chi tiết](agile/architecture/decisions/0062-hosted-rooms.md) và [các kịch bản đã chạy](agile/sprints/ENGINE-HOSTED-2026-12-16.md).
+
+## Ghép đối thủ theo trình độ
+
+Chạy di chuyển dữ liệu V24 trước khi khởi động các dịch vụ mới. Trong danh mục, chọn một phòng xếp hạng hai ghế của trò có `StateRules.Scored`. Mã này xác định trò, phiên bản luật và mùa. Máy chủ sẽ tìm một phòng trống phù hợp. Hai người cần tài khoản, không cần ví. Dùng `RankedQueue` từ `@bzn/net` hoặc `app.rankedQueue(referenceRoom)`.
+
+```ts
+const queue = new RankedQueue(connection, referenceRoom)
+const ticket = await queue.find("An")
+const offer = await queue.wait(ticket, signal)
+if (!signal.aborted && offer.phase === QueuePhase.OFFERED) {
+  if (await askPlayer(offer.expiresMs)) {
+    const result = await queue.wait(await queue.accept(offer), signal)
+    if (!signal.aborted && result.phase === QueuePhase.MATCHED) {
+      const room = await queue.join(result)
+      render(await room.view())
+    }
+  } else {
+    await queue.cancel(offer)
+  }
+}
+```
+
+`askPlayer` và `render` là hàm do ứng dụng cung cấp. Dùng `poll(ticket)` nếu ứng dụng tự đặt lịch. `wait` hỏi mỗi giây khi đang đợi đối thủ hoặc đợi cấp phòng. Dừng chờ trên máy khách không hủy vé. Phải gọi `cancel` khi người chơi muốn rút.
+
+| Trạng thái | Ứng dụng cần làm |
+| --- | --- |
+| `WAITING` | Chờ tối đa 120 giây. Khoảng ghép ban đầu là 100 điểm, tăng 50 mỗi 15 giây đến 400. Cả hai phải ở trong khoảng của nhau. |
+| `OFFERED` | Hiển thị đồng hồ theo `expiresMs`. Gửi đúng mã vé và lời ghép trong 20 giây. Một người từ chối sẽ hủy cả lời ghép. |
+| `CONFIRMED` | Đã nhận lời. Tiếp tục hỏi trong hạn nếu bên kia chưa nhận hoặc chưa có phòng trống. |
+| `MATCHED` | Gọi `join` kể cả sau khi kết nối lại. Nếu đã hết hạn thành viên giữa trận, truyền thêm biệt danh vào `join(ticket, nickname)` để xin vào lại. |
+| `CANCELLED`, `EXPIRED`, `CLOSED` | Kết thúc chờ. Chỉ gọi `find` lại khi người chơi muốn tìm trận mới. |
+
+Gọi lại `find` với cùng tài khoản và mùa khi mất phản hồi sẽ trả vé còn hiệu lực. Phòng ghép khóa lời mời, không cho người thứ ba vào. Không thể mở trận xếp hạng thủ công nếu đang chờ ghép. Dùng phiếu dừng hoặc chơi lại như thường lệ. Elo là điểm dùng để ghép đối thủ, khởi đầu 1.500 và hệ số điều chỉnh 32. Đọc `rating` trên vé khi trận kết thúc. Điểm trong `standings()` là tổng điểm theo luật của trò.
+
+## Chat đội
+
+Khi phòng trống, quản trị viên gọi `SELECT bzn_competition_settings(801,2,7)` để cấp hai đội và giữ bản phát lại bảy ngày. Số đội bằng 0 sẽ tắt kênh đội. Số ngày bằng 0 tắt ghi ảnh cho các trận mới. Xem `teamCount` và `replayDays` ở sảnh hoặc trong phòng. Chọn 2–32 đội trong sức chứa, cần đủ người khi bắt đầu. Bàn tiền chỉ cho phép 0 đội.
+
+Ví dụ bốn ghế được chia lần lượt vào hai đội. Ghế thứ nhất cùng đội với ghế thứ ba. Nếu trò tự chia phe, triển khai `StateRules.TeamRoster.teams` trên máy chủ để trả đúng một số đội từ 1 đến số đội đã chọn cho từng người. Engine từ chối mở trận nếu thừa hoặc thiếu người, có đội trống hoặc sai số đội.
+
+```ts
+const view = await room.view()
+if (view.current?.myTeam) {
+  const match = BigInt(view.current.match)
+  const stop = room.watchTeam(match, onTeamEvent)
+  const recent = await room.teamHistory(match)
+  const sent = await room.teamChat(match, "Mình giữ lượt sau")
+  // Khi người gửi bấm thu hồi
+  if (sent.message) await room.removeTeamMessage(match, BigInt(sent.message.messageId))
+  // Gọi stop() khi rời màn hình, đổi trận hoặc chơi lại
+}
+```
+
+`current.teammates` chỉ có mã đồng đội của người xem. Theo dõi sự kiện trước khi tải lịch sử và gộp theo `messageId` trong cùng trận. Dấu `removed` có hiệu lực kể cả khi lịch sử cũ đến sau. Mỗi tài khoản gửi tối đa một tin mỗi giây tính chung các kênh. Quản trị viên cùng đội có thể gỡ tin. Lệnh tắt tiếng của phòng áp dụng cho cả kênh đội. Lịch sử giữ tối đa 50 tin mỗi đội và được xóa khi trận kết thúc.
+
+## Phát lại trận
+
+Dùng `HostedRoom.replays(connection)` hoặc `app.replays()` để tìm trận đã hoàn tất của tài khoản hiện tại, kể cả sau khi rời phòng. Mỗi trang tối đa 20 trận. Truyền `nextBeforeId` nếu còn trang tiếp theo. Các trường `moduleId`, `rulesVersion`, `mode` và `season` giúp chọn bộ hiển thị. Người xem không được truy cập bản phát lại của người khác.
+
+```ts
+const page = await HostedRoom.replays(connection)
+const item = page.items[0]
+if (item) {
+  const room = new HostedRoom(connection, BigInt(item.roomId))
+  const match = BigInt(item.match)
+  const controller = new AbortController()
+  // Nối nút dừng với controller.abort()
+  await room.playback(match, drawFrame, { speed: 2, fromFrame: BigInt(0), signal: controller.signal })
+}
+```
+
+- `replay(match, fromFrame)` đọc tối đa ba khung, kèm điểm ở trang cuối. `nextFrame` bằng 0 khi hết. `frames` là bộ duyệt bất đồng bộ, có thể ngừng đọc rồi gọi `next()` để tiếp tục. `playback` cho phép tua đến khung bất kỳ và chạy ở tốc độ 0,25–16 lần. Ứng dụng tự dựng hình từ trạng thái do bộ luật công bố.
+- Trận không tiền có ảnh đầu, các lần đổi trạng thái và kết quả cuối. Bàn tiền có ba mốc chơi, quyết toán, hoàn tất. Chỉ hiển thị `myChoice` khi đã vào bước quyết toán và `myChange` ở mốc cuối. Không gửi lựa chọn đối thủ, tin nhắn, lệnh thô hoặc dữ liệu ví trong ảnh chung.
+- Chỉ phát trận kết thúc tự nhiên khi còn hạn lưu 1–90 ngày. Trận bị dừng, thay thế, bỏ hoang, quá chỉ số khung 4.096 hoặc có trước V24 không có bản phát lại. Xem lịch sử tóm tắt của phòng bằng `history`. Quyền được kiểm tra lại mỗi lần đọc.
+
+Xem [quyết định kiến trúc](agile/architecture/decisions/0063-ranked-team-replay.md) và [hướng dẫn chạy bền](../tools/bench/engine-local/README.md).
 
 ## Kiểm tra sau thay đổi
 

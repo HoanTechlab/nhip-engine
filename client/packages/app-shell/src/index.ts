@@ -10,6 +10,7 @@ import {
   type ListedRoom,
   Lobby,
   type LobbySnapshot,
+  RankedQueue,
   RoundKit,
   SeatClient,
   StateRoom,
@@ -236,6 +237,18 @@ export class AppShell {
     if (this.closed) return;
     await this.connection.onForeground();
     if (this.session.online.get()) await this.refresh();
+  }
+
+  rankedQueue(referenceRoom: bigint) {
+    return new RankedQueue(this.connection, referenceRoom);
+  }
+
+  replays(beforeId = "") {
+    return HostedRoom.replays(this.connection, beforeId);
+  }
+
+  replay(roomId: bigint, match: bigint, fromFrame = BigInt(0)) {
+    return new HostedRoom(this.connection, roomId).replay(match, fromFrame);
   }
 
   onInvitation(receive: (invitation: RoomInvitation) => void) {

@@ -5,10 +5,11 @@
 
 | Hạng mục lõi | Bản tích hợp | Kết quả và việc còn lại |
 | --- | --- | --- |
-| K2–K6 · Phòng có chủ | [ADR-0062](../architecture/decisions/0062-hosted-rooms.md) | [Phiên khách, lời mời, tự đổi chủ, trận, biểu quyết, điểm mùa và bàn tiền](../sprints/ENGINE-HOSTED-2026-12-16.md). Còn ghép theo trình độ, chat đội, chính sách phát lại và tải bền riêng cho phòng có chủ. |
+| K2–K7 · Ghép theo trình độ, chat đội và phát lại | [ADR-0063](../architecture/decisions/0063-ranked-team-replay.md) | [Kiểm thử quyền, tranh chấp, sổ ví và chạy bền](../sprints/ENGINE-COMPETITION-2026-12-16.md). [Cách tích hợp](../../LOBBY.md#ghép-đối-thủ-theo-trình-độ). |
+| K2–K6 · Phòng có chủ | [ADR-0062](../architecture/decisions/0062-hosted-rooms.md) | [Phiên khách, lời mời, tự đổi chủ, trận, biểu quyết, điểm mùa và bàn tiền](../sprints/ENGINE-HOSTED-2026-12-16.md). Xem phần mở rộng ở ADR-0063. |
 | K2–K7 · Đo chung nhiều phòng | [ADR-0061](../architecture/decisions/0061-multi-room-ingress.md) | [Gom ghi lượt, kiểm quyền theo lô, sảnh và chat](../sprints/ENGINE-MULTIROOM-2026-12-16.md). Kiểm riêng lỗi nhận lệnh, sai sổ, giao tin và trễ lịch. Tiếp tục đo bền trên hạ tầng đích. |
 | K1 · Đo tải | `d87389c`, `6f4ed76`, `896e5d5` | Kiểm từng cửa sổ, cơ cấu 70/30 cho hai loại tiền, biên nhận và cả phần hoàn tất sau thời hạn. Chờ hai giờ trên Q1 |
-| K3a · Chat | `35342cb`, `25e2177`, `b78f9b9` | Có hai kênh, lịch sử, tắt tiếng, thu hồi, cấp quyền độc lập. Cách ly khi một kênh chờ khóa. Thư viện chờ đúng phòng kết nối lại và bỏ tin đến muộn sau khi thu hồi. Đã kiểm trên ba trình duyệt. Cần đo phát rộng trên cụm đích |
+| K3a · Chat | `35342cb`, `25e2177`, `b78f9b9` | Có kênh sảnh, phòng và đội, lịch sử, tắt tiếng, thu hồi, cấp quyền độc lập. Cách ly khi một kênh chờ khóa. Thư viện chờ đúng phòng kết nối lại và bỏ tin đến muộn sau khi thu hồi. Đã kiểm trên ba trình duyệt. Cần đo phát rộng trên cụm đích |
 | K2 · Phòng | `d747218` | Đã mô phỏng 100.000 vé, kiểm ghi lô có rào. Chờ L2 thật |
 | K3 · Sảnh | `08e7c22`, `25e2177` | Đã thử giữ nhanh, hết chỗ, gọi lặp, vào lại qua cổng khác và đặt phòng khi phòng khác chờ khóa |
 | K4 · Vận hành | `d93070d`, `b99d2a8`, `dde1dc5` | Tự trả chủ khi đã chốt hết, đóng và nhận vé ván mới khi mở lại, thu hồi thử 1.000 tài khoản ở kho phòng theo 0049. Chờ đo trên nhiều cổng |

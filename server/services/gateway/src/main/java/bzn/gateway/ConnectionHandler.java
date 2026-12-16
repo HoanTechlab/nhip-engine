@@ -231,7 +231,9 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                  SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE, SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE,
                  SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE, SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE,
                  SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE, SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE,
-                 SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE -> true;
+                 SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE,
+                 SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE,
+                 SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE, SystemOp.SYSTEM_OP_REPLAY_LIST_VALUE -> true;
             default -> false;
         };
     }
@@ -246,7 +248,16 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             case SystemOp.SYSTEM_OP_AUTH_VALUE -> onAuth(env);
             case SystemOp.SYSTEM_OP_RESUME_VALUE -> onResume(env);
             case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> onRoomJoin(env, t0);
-            case SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE -> forward(env, Subjects.LOBBY, false, t0, null);
+            case SystemOp.SYSTEM_OP_MATCHMAKING_VALUE, SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE -> forward(env, Subjects.LOBBY, false, t0, null);
+            case SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE, SystemOp.SYSTEM_OP_REPLAY_LIST_VALUE -> forward(env, Subjects.LOBBY, true, t0, null);
+            case SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE -> {
+                if (session.membership(env.getRoom()) == null) {
+                    send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_PERMISSION_DENIED,
+                            "join room first", 0));
+                } else {
+                    forward(env, Subjects.LOBBY, env.getOp() == SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE, t0, null);
+                }
+            }
             case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE ->
                     forward(env, Subjects.LOBBY, true, t0, ok -> {
                         if (ok != null) session.watchLobby();

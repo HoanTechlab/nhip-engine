@@ -201,6 +201,198 @@ class JournalSchemaTest {
                 """.formatted(room));
     }
 
+    private static void ranked(Statement s, int room, String season) throws SQLException {
+        hosted(s, room);
+        s.execute("""
+                DELETE FROM hosted_member WHERE room_id=%1$d;
+                UPDATE hosted_room SET season='%2$s',host_id=NULL WHERE room_id=%1$d;
+                UPDATE room_seating SET capacity=2 WHERE room_id=%1$d
+                """.formatted(room, season));
+    }
+
+    private static long queue(Statement s, int room, int user, String operation) throws SQLException {
+        return scalar(s, """
+                SELECT bzn_queue(%1$d,%2$d,100,'%3$s','Bạn',
+                    (SELECT ticket_id FROM ranked_ticket WHERE user_id=%2$d),
+                    (SELECT offer_id FROM ranked_ticket WHERE user_id=%2$d))
+                """.formatted(room, user, operation));
+    }
+
+    @Test
+    void skillSearchRequiresOverlapAndSelectsClosestThenExpiresBothOffers() throws Exception {
+        try (var c = connect(); var s = c.createStatement()) {
+            ranked(s, 95804, "wide");
+            s.execute("""
+                    INSERT INTO ranked_skill VALUES
+                    ('test-counter',1,'wide',5511,1500,0), ('test-counter',1,'wide',5512,1750,0),
+                    ('test-counter',1,'wide',5513,1290,0)
+                    """);
+            for (int i = 5511; i <= 5513; i++) assertThat(queue(s, 95804, i, "FIND")).isZero();
+            // Chỉ một phía đã chờ đủ lâu.
+            s.execute("UPDATE ranked_ticket SET entered_at=now()-interval '100 seconds' WHERE user_id=5511");
+            assertThat(queue(s, 95804, 5511, "POLL")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_ticket WHERE season='wide' AND phase='WAITING'"))
+                    .isEqualTo(3);
+            s.execute("UPDATE ranked_ticket SET entered_at=now()-interval '105 seconds' WHERE season='wide'");
+            assertThat(queue(s, 95804, 5511, "POLL")).isZero();
+            assertThat(scalar(s, "SELECT user_id FROM ranked_ticket WHERE season='wide' AND phase='WAITING'"))
+                    .isEqualTo(5512);
+            assertThat(queue(s, 95804, 5511, "ACCEPT")).isZero();
+            s.execute("UPDATE ranked_ticket SET expires_at=now()-interval '1 second' WHERE season='wide'");
+            assertThat(queue(s, 95804, 5513, "ACCEPT")).isZero();
+            assertThat(queue(s, 95804, 5511, "POLL")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_ticket WHERE season='wide' AND phase='EXPIRED'"))
+                    .isEqualTo(2);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE room_id=95804")).isZero();
+            s.execute("UPDATE ranked_ticket SET expires_at=now()-interval '2 days' WHERE season='wide'");
+            s.execute("SELECT bzn_prune_playback()");
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_ticket WHERE season='wide'")).isZero();
+        }
+    }
+
+    @Test
+    void noCapacityKeepsBothTicketsAndRevocationPreventsLateAllocation() throws Exception {
+        try (var c = connect(); var s = c.createStatement()) {
+            ranked(s, 95805, "busy");
+            assertThat(queue(s, 95805, 5521, "FIND")).isZero();
+            assertThat(queue(s, 95805, 5522, "FIND")).isZero();
+            s.execute("UPDATE hosted_room SET host_id=7 WHERE room_id=95805");
+            assertThat(queue(s, 95805, 5521, "ACCEPT")).isZero();
+            assertThat(queue(s, 95805, 5522, "ACCEPT")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_ticket WHERE season='busy' AND phase='CONFIRMED'"))
+                    .isEqualTo(2);
+            s.execute("SELECT bzn_control_player(5521,'SUSPEND','Kiểm tra vé đã nhận')");
+            s.execute("UPDATE hosted_room SET host_id=NULL WHERE room_id=95805");
+            assertThat(queue(s, 95805, 5522, "POLL")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_ticket WHERE season='busy' AND phase='EXPIRED'"))
+                    .isEqualTo(2);
+            assertThat(scalar(s, "SELECT count(*) FROM lobby_seat WHERE room_id=95805")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_skill WHERE season='busy' AND played<>0")).isZero();
+        }
+    }
+
+    @Test
+    void firstSearchAcrossSeasonsAndManualRankedEntryAreMutuallyExclusive() throws Exception {
+        try (var c = connect(); var s = c.createStatement()) {
+            ranked(s, 95806, "sA");
+            ranked(s, 95807, "sB");
+            hosted(s, 95808);
+            hosted(s, 95809);
+            s.execute("UPDATE hosted_room SET season='manual' WHERE room_id IN (95808,95809)");
+            c.setAutoCommit(false);
+            assertThat(queue(s, 95806, 1, "FIND")).isZero();
+            var other = CompletableFuture.supplyAsync(() -> {
+                try (var second = connect(); var task = second.createStatement()) {
+                    return queue(task, 95807, 1, "FIND");
+                } catch (SQLException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            c.commit();
+            c.setAutoCommit(true);
+            assertThat(other.get(5, TimeUnit.SECONDS)).isEqualTo(13);
+            assertThatThrownBy(() -> s.execute("SELECT bzn_hosted_begin(95808,1,ARRAY[1,2]::bigint[])"))
+                    .isInstanceOf(SQLException.class).hasMessageContaining("already in ranked");
+            assertThat(queue(s, 95806, 1, "CANCEL")).isZero();
+            s.execute("SELECT bzn_hosted_begin(95808,1,ARRAY[1,2]::bigint[])");
+            assertThat(queue(s, 95807, 1, "FIND")).isEqualTo(13);
+            assertThatThrownBy(() -> s.execute("SELECT bzn_hosted_begin(95809,1,ARRAY[2,3]::bigint[])"))
+                    .isInstanceOf(SQLException.class).hasMessageContaining("already in ranked");
+            s.execute("SELECT bzn_hosted_end(95808,1,'FINISHED'); SELECT bzn_apply_rating(95808,1)");
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_skill WHERE season='manual'")).isZero();
+            assertThat(queue(s, 95807, 1, "FIND")).isZero();
+            assertThat(queue(s, 95807, 1, "CANCEL")).isZero();
+        }
+    }
+
+    @Test
+    void playbackDropsExpiredDisabledAbortedAndOversizedGamesWithoutAffectingState() throws Exception {
+        try (var c = connect(); var s = c.createStatement()) {
+            hosted(s, 95810);
+            assertThatThrownBy(() -> s.execute("SELECT bzn_competition_settings(95810,2,2)"))
+                    .isInstanceOf(SQLException.class).hasMessageContaining("busy");
+            s.execute("""
+                    UPDATE hosted_room SET host_id=NULL WHERE room_id=95810;
+                    SELECT bzn_competition_settings(95810,2,2);
+                    SELECT bzn_hosted_begin(95810,1,ARRAY[1,2,3]::bigint[]);
+                    INSERT INTO hosted_team_message(room_id,match_no,team,user_id,body) VALUES(95810,1,1,1,'test');
+                    SELECT bzn_match_update(95810,1,0,1,'a','b',true)
+                    """);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_team_message WHERE room_id=95810")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_team WHERE room_id=95810")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_frame WHERE room_id=95810")).isEqualTo(3);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_frame WHERE room_id=95810 AND public_state='b'")).isZero();
+            assertThat(scalar(s, "SELECT replay_days FROM hosted_match WHERE room_id=95810 AND replay_until>now()"))
+                    .isEqualTo(2);
+            s.execute("""
+                    UPDATE hosted_match SET replay_until=now()-interval '1 second' WHERE room_id=95810;
+                    SELECT bzn_prune_playback();
+                    SELECT bzn_hosted_begin(95810,2,ARRAY[1,2]::bigint[]);
+                    SELECT bzn_hosted_end(95810,2,'STOPPED');
+                    SELECT bzn_hosted_begin(95810,3,ARRAY[1,2]::bigint[]);
+                    UPDATE hosted_match SET version=4096 WHERE room_id=95810 AND match_no=3;
+                    SELECT bzn_match_update(95810,3,4096,1,'end','secret',true);
+                    SELECT bzn_competition_settings(95810,0,0);
+                    SELECT bzn_hosted_begin(95810,4,ARRAY[1,2]::bigint[]);
+                    SELECT bzn_match_update(95810,4,0,2,'end','secret',true)
+                    """);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE room_id=95810 AND stage='FINISHED'"))
+                    .isEqualTo(3);
+            assertThat(scalar(s, "SELECT count(replay_until) FROM hosted_match WHERE room_id=95810")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_frame WHERE room_id=95810")).isZero();
+        }
+    }
+
+    @Test
+    void simultaneousSearchAndAcceptanceCreatesEachPairOnlyOnce() throws Exception {
+        try (var c = connect(); var s = c.createStatement();
+                var pool = java.util.concurrent.Executors.newFixedThreadPool(6)) {
+            for (int i = 0; i < 8; i++) ranked(s, 95820+i, "concurrent");
+            for (String op : List.of("FIND", "ACCEPT", "ACCEPT")) {
+                var results = new ArrayList<java.util.concurrent.Future<Long>>();
+                for (int i = 0; i < 16; i++) {
+                    final int player = 5580+i;
+                    results.add(pool.submit(() -> {
+                        try (var db = connect(); var task = db.createStatement()) {
+                            return queue(task, 95820, player, op);
+                        }
+                    }));
+                }
+                for (var pending : results) assertThat(pending.get(15, TimeUnit.SECONDS)).isZero();
+            }
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE season='concurrent'")).isEqualTo(8);
+            assertThat(scalar(s, "SELECT count(DISTINCT user_id) FROM lobby_seat "
+                    + "WHERE room_id BETWEEN 95820 AND 95827 AND released_ms IS NULL")).isEqualTo(16);
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_ticket WHERE season='concurrent' AND phase='MATCHED'"))
+                    .isEqualTo(16);
+        }
+    }
+
+    @Test
+    void expirySweepSignalsRemainingWorkWithoutDeletingLiveFrames() throws Exception {
+        try (var c = connect(); var s = c.createStatement()) {
+            hosted(s, 95811);
+            s.execute("""
+                    DO $$
+                    BEGIN
+                        FOR i IN 1..130 LOOP
+                            PERFORM bzn_hosted_begin(95811,i,ARRAY[1,2]::bigint[]);
+                            PERFORM bzn_hosted_end(95811,i,'FINISHED');
+                        END LOOP;
+                    END
+                    $$;
+                    UPDATE hosted_match SET replay_until=now()-interval '1 second'
+                     WHERE room_id=95811 AND match_no<130
+                    """);
+            assertThat(scalar(s, "SELECT bzn_prune_playback()::int")).isOne();
+            assertThat(scalar(s, "SELECT count(replay_id) FROM hosted_match WHERE room_id=95811")).isEqualTo(2);
+            assertThat(scalar(s, "SELECT bzn_prune_playback()::int")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_frame WHERE room_id=95811")).isEqualTo(2);
+            assertThat(scalar(s, "SELECT match_no FROM hosted_match WHERE room_id=95811 AND replay_id IS NOT NULL"))
+                    .isEqualTo(130);
+        }
+    }
+
     @Test
     void concurrentSweepsIgnoreExpiredHostsAndRecheckExtendedDeadlines() throws Exception {
         try (var c = connect(); var s = c.createStatement()) {

@@ -83,7 +83,7 @@ final class ManagedChat {
         }
     }
 
-    private static String clean(String raw, int limit) {
+    static String clean(String raw, int limit) {
         String text = Normalizer.normalize(raw, Normalizer.Form.NFKC).strip();
         if (text.isBlank() || text.codePointCount(0, text.length()) > limit || raw.codePoints().anyMatch(x ->
                 Character.isISOControl(x) || Character.getType(x) == Character.FORMAT || x == 0x2028 || x == 0x2029)) {
