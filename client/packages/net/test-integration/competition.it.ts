@@ -145,8 +145,9 @@ it("ghép chéo cổng theo mùa, hủy, chống xác nhận cũ, ghi Elo một 
   expect(a.offerId).not.toBe(offer.offerId);
   await expect(second.accept(offer)).rejects.toMatchObject({ code: ErrorCode.STALE_STATE });
   const both = await Promise.all([first.accept(a), second.accept(b)]);
-  expect(both.map((t) => t.phase).sort()).toEqual([QueuePhase.CONFIRMED, QueuePhase.MATCHED].sort());
-  const assigned = await second.accept(b);
+  expect(both.some((t) => t.phase === QueuePhase.CONFIRMED)).toBe(true);
+  for (const ticket of both) expect([QueuePhase.CONFIRMED, QueuePhase.MATCHED]).toContain(ticket.phase);
+  const assigned = await second.wait(await second.accept(b), AbortSignal.timeout(22_000));
   expect(assigned.phase).toBe(QueuePhase.MATCHED);
   await expect(first.accept({ ...a, offerId: offer.offerId })).rejects.toMatchObject({ code: ErrorCode.STALE_STATE });
   const one = await first.join(a),

@@ -344,6 +344,30 @@ class JournalSchemaTest {
     }
 
     @Test
+    void shortRoomLockKeepsBothAcceptancesUntilPollCanAllocateTheSamePair() throws Exception {
+        try (var c = connect(); var s = c.createStatement();
+                var other = connect(); var publication = other.createStatement()) {
+            ranked(s, 95812, "publishing");
+            assertThat(queue(s, 95812, 5531, "FIND")).isZero();
+            assertThat(queue(s, 95812, 5532, "FIND")).isZero();
+            assertThat(queue(s, 95812, 5531, "ACCEPT")).isZero();
+            other.setAutoCommit(false);
+            publication.execute("UPDATE hosted_room SET published=revision WHERE room_id=95812");
+            assertThat(queue(s, 95812, 5532, "ACCEPT")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_ticket WHERE season='publishing' "
+                    + "AND phase='CONFIRMED' AND assigned_room IS NULL")).isEqualTo(2);
+            assertThat(scalar(s, "SELECT count(*) FROM lobby_seat WHERE room_id=95812")).isZero();
+            other.commit();
+            assertThat(queue(s, 95812, 5532, "POLL")).isZero();
+            assertThat(queue(s, 95812, 5531, "POLL")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM ranked_ticket t JOIN ranked_pair p USING(offer_id) "
+                    + "WHERE t.phase='MATCHED' AND t.assigned_room=95812 AND p.room_id=95812")).isEqualTo(2);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE room_id=95812")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM lobby_seat WHERE room_id=95812")).isEqualTo(2);
+        }
+    }
+
+    @Test
     void simultaneousSearchAndAcceptanceCreatesEachPairOnlyOnce() throws Exception {
         try (var c = connect(); var s = c.createStatement();
                 var pool = java.util.concurrent.Executors.newFixedThreadPool(6)) {
