@@ -1,0 +1,24 @@
+{
+  "name": "@bzn/voice",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thoại WebRTC cho phòng của engine, không phụ thuộc game hoặc giao diện",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@bzn/net": "workspace:*",
+    "@bzn/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

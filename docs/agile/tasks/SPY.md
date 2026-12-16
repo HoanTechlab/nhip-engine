@@ -23,7 +23,7 @@ Một nhóm có thể mở phòng, suy luận qua mô tả, nghi ngờ nhau và 
 
 ## Phạm vi sau buổi thử
 
-Thu phản hồi về độ gần của cặp từ, mức dễ đoán của máy và thời lượng. Trước khi mở Internet cần thay tài khoản thử, cấu hình hạ tầng thật, kiểm duyệt nội dung tự do, đo tải và kiểm lại trải nghiệm nhiều thiết bị. Trò chuyện thoại và ghép hạng chưa thuộc bản này.
+Thu phản hồi về độ gần của cặp từ, mức dễ đoán của máy và thời lượng. Trước khi mở Internet cần thay tài khoản thử, cấu hình hạ tầng thật, kiểm duyệt nội dung tự do, đo tải và kiểm lại trải nghiệm nhiều thiết bị. Bản đầu chưa có thoại và ghép hạng. Phần thoại được bổ sung trong đợt tiếp theo ở cuối tài liệu.
 
 ## Nghiệm thu bản thử ngày 16/12/2026
 
@@ -40,3 +40,21 @@ GD-1 đến GD-4 đã chạy trên máy phát triển. [Hướng dẫn chạy v�
 Hai lỗi cần lưu ý khi mở rộng trò tương tự. Thay toàn bộ biểu mẫu mỗi khi có phiếu có thể làm mất thao tác lúc người dùng đang bấm. Giao diện nay giữ biểu mẫu trong cùng lượt và chỉ cập nhật bộ đếm khi người khác bỏ phiếu. Bộ lọc bỏ dấu từng chặn nhầm “chơi” khi từ bí mật là “chó”. Đã chuyển sang so khớp theo cụm trọn chữ và kiểm tra cả cách chèn dấu giữa các ký tự.
 
 Kết quả trên xác nhận luồng chơi thử cục bộ. Chưa đo sức tải riêng của Gián điệp hoặc thử với nhóm người ngoài mạng nội bộ. Chưa dùng số liệu này để kết luận trò chơi cân bằng hay đủ điều kiện phát hành công khai.
+
+## Đợt nâng cấp trải nghiệm và thoại ngày 16/12/2026
+
+Mục tiêu là đưa cuộc gọi vào engine để luật khác dùng được, nâng trải nghiệm bàn chơi và tách bản phát hành khỏi máy chủ thử. Xem [quyết định kiến trúc](../architecture/decisions/0065-room-voice.md), [cấu hình thoại](../../VOICE.md) và [quy trình đóng gói web](../../SPY.md).
+
+| Tiêu chí | Kết quả và phạm vi |
+| --- | --- |
+| Giao diện bàn chơi | Nhân vật điểm ảnh vẽ riêng, nút có phản hồi, thẻ kín lật theo thao tác, tự ẩn khi đổi thẻ trình duyệt, gợi ý theo từng ghế, cảnh báo cuối lượt, bầu trực tiếp và lật hai từ cuối trận. Có chế độ giảm chuyển động |
+| Luồng nhiều người | Chromium, Firefox và WebKit đều qua luồng màn hình hẹp, tải lại, chơi lại, dừng, nhóm bốn người và một khán giả, bỏ phiếu đồng thời và đọc kết quả |
+| Quyền trong engine | Thử trên hai cổng kết nối, ván năm người loại một dân, trò có quyền thay đổi theo lượt và trò không bật thoại. Ghế bị loại không gửi hay nhận đề nghị mới. Tín hiệu không gia hạn ghế |
+| Thoại Chromium | Thiết bị giả lập nhận năng lượng âm thanh hai chiều qua kết nối trực tiếp và TURN cục bộ. Từ chối quyền mic vẫn nghe được. Tắt mic, tắt loa, rời, vào lại và bị mời ra đều được kiểm tra |
+| Đủ tám ghế | Dùng `BZN_TEST_VOICE_FULL=1`. Kiểm tra đường truyền đang dùng từ `selectedCandidatePairId`. Cả tám ghế cùng có bảy kết nối và bảy luồng nhận có âm thanh sau khi mở ván. Dọn hết kết nối và mic khi rời thoại |
+| Kiểm tra bổ sung | Firefox nhận đúng hai âm thử xấp xỉ 500 và 1.100 Hz. WebKit nhận đúng âm từ Chromium, chiều phát từ WebKit không xác nhận được tần số. Phép thử WebRTC trực tiếp không qua engine cho cùng sai lệch trên trình duyệt tự động. Cần kiểm tra trên Safari và iPhone thật |
+| Phân phối | Gói SDK cài và biên dịch được ở dự án độc lập. Bản web phát hành không có đường dẫn cấp phiên thử, tạo máy hoặc khóa thử. Đã thử mở phòng và vào thoại với gateway Java và phản hồi định danh mô phỏng. Chưa nghiệm thu đăng nhập thật trên tên miền công khai |
+
+Hai ca chuyển chủ phòng ở tầng dịch vụ gặp lỗi thời gian khi chạy đồng thời nhiều bộ kiểm. Bộ Java chạy lại thành công, giữ nguyên các ngưỡng. Một lần biên dịch lại thay tệp JAR của tiến trình thử đang chạy, khiến lớp chat đội không nạp được khi mở trận. Mỗi lần khởi động máy chủ thử nay giữ riêng các JAR trong dự án.
+
+Chưa dùng kết quả một phòng để cam kết tải thương mại. Cần thử nhiều phòng liên mạng trong thời gian dài, đo âm thanh với thiết bị thật, đánh giá chi phí TURN, quản lý khiếu nại và diễn tập vận hành trước mở rộng.

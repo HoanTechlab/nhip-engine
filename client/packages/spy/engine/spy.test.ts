@@ -1,5 +1,5 @@
-import { HostedRoom } from "@bzn/net";
-import { ErrorCode, RoomRole } from "@bzn/protocol";
+import { createActionId, HostedRoom } from "@bzn/net";
+import { ErrorCode, RoomRole, VoiceKind, type VoiceSignal } from "@bzn/protocol";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { Harness, makeClient } from "../../net/test-integration/support/harness.js";
 import { boardOf, handOf, move, Outcome, Phase } from "../src/game.js";
@@ -37,7 +37,39 @@ it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả v�
         await expect(host.start(opening.lastMatch)).rejects.toMatchObject({ code: ErrorCode.INVALID_ARGUMENT });
     }
     await viewer.room.enter("Xem", RoomRole.OBSERVER);
+    const callId = createActionId(find(21n).conn.serverNow());
+    const join = { kind: VoiceKind.JOIN, callId, muted: true };
+    const received: VoiceSignal[] = [];
+    const leaked: VoiceSignal[] = [];
+    const off = find(22n).room.watchVoice((event) => received.push(event));
+    const watch = viewer.room.watchVoice((event) => leaked.push(event));
+    const access = await host.signalVoice(join);
+    expect(access.localOnly).toBe(true);
+    expect(access.players.sort()).toEqual(ids.slice(0, 4));
+    await expect(viewer.room.signalVoice(join)).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    await expect.poll(() => received.length).toBe(1);
+    expect(received[0]).toMatchObject({ peer: 21n, callId, muted: true, kind: VoiceKind.JOIN });
+    const extra = find(23n).room.watchVoice((event) => leaked.push(event));
+    const offer = {
+      kind: VoiceKind.OFFER,
+      callId,
+      peer: 22n,
+      peerCallId: createActionId(Date.now()),
+      exchangeId: createActionId(Date.now()),
+      sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+    };
+    await expect(host.signalVoice({ ...offer, peer: 25n })).rejects.toMatchObject({
+      code: ErrorCode.PERMISSION_DENIED,
+    });
+    await host.signalVoice(offer);
+    await expect.poll(() => received.length).toBe(2);
+    expect(received[1]).toMatchObject({ peer: 21n, exchangeId: offer.exchangeId, sdp: offer.sdp });
     let view = await host.start(opening.lastMatch);
+    expect(leaked).toEqual([]);
+    off();
+    extra();
+    watch();
+    expect((await host.signalVoice({ ...join, kind: VoiceKind.PRESENCE })).players.sort()).toEqual(ids.slice(0, 4));
     if (!view.current) throw new Error("Thiếu ván");
     expect(view.current.moduleId).toBe("spy");
     expect(view.wallet).toBe(false);
@@ -96,6 +128,67 @@ it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả v�
   } finally {
     for (const p of players) {
       await p.room.leave().catch(() => {});
+      p.conn.stop();
+    }
+  }
+});
+
+it("mất quyền thoại từ lúc bị loại và không gia hạn ghế chỉ vì cuộc gọi còn mở", async () => {
+  const team = [31n, 32n, 33n, 34n, 35n].map((id) => {
+    const { conn } = makeClient(h, Number(id), [h.url(id % 2n ? "A" : "B")], { wallet: false });
+    conn.start();
+    return { id, conn, room: new HostedRoom(conn, 6101n) };
+  });
+  const host = team[0];
+  if (!host) throw new Error("Thiếu chủ phòng");
+  try {
+    await Promise.all(team.map((p) => p.conn.whenReady()));
+    const opening = await host.room.create("An");
+    for (const [seat, p] of team.entries()) {
+      if (p !== host) await p.room.enter(`Bạn ${p.id}`);
+      await p.room.takeSeat(seat);
+      await p.room.ready();
+    }
+    let view = await host.room.start(opening.lastMatch);
+    const words = await Promise.all(team.map(async (p) => handOf(await p.room.view())?.word));
+    const loser = team[words.findIndex((w) => w && words.filter((x) => x === w).length === 4)];
+    if (!loser) throw new Error("Thiếu dân");
+    const presence = { kind: VoiceKind.PRESENCE, callId: createActionId(loser.conn.serverNow()), muted: true };
+    const before = (await loser.room.view()).members.find((m) => m.userId === loser.id)?.idleDeadlineMs;
+    expect((await loser.room.signalVoice(presence)).players.length).toBe(5);
+    expect((await loser.room.view()).members.find((m) => m.userId === loser.id)?.idleDeadlineMs).toBe(before);
+    for (let i = 0; i < team.length; i++) {
+      const match = view.current;
+      const player = team.find((p) => p.id === match?.turnPlayer);
+      if (!match || !player) throw new Error("Thiếu lượt");
+      view = await move(player.room, player.conn, match, { pass: true });
+    }
+    const ballot = view.current;
+    if (!ballot) throw new Error("Thiếu phiếu");
+    await Promise.all(
+      team.map((p) => move(p.room, p.conn, ballot, { vote: p === loser ? (p.id === 31n ? 32n : 31n) : loser.id })),
+    );
+    const eliminated = await loser.room.view();
+    expect(eliminated.current).toBeDefined();
+    expect(eliminated.voicePlayers).toEqual([]);
+    await expect(loser.room.signalVoice(presence)).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    const survivor = team.find((p) => p !== loser);
+    if (!survivor) throw new Error("Thiếu ghế");
+    const remaining = await survivor.room.view();
+    expect(remaining.voicePlayers).toHaveLength(4);
+    expect(remaining.voicePlayers).not.toContain(loser.id);
+    await expect(
+      survivor.room.signalVoice({
+        kind: VoiceKind.OFFER,
+        callId: createActionId(survivor.conn.serverNow()),
+        peer: loser.id,
+        peerCallId: presence.callId,
+        exchangeId: createActionId(survivor.conn.serverNow()),
+        sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+  } finally {
+    for (const p of team) {
       p.conn.stop();
     }
   }

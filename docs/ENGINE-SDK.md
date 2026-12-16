@@ -1,9 +1,11 @@
 # Bộ công cụ thử bitzero-next
 
 Bản nội bộ cho JDK 25 và Node 24.11 trở lên. Dùng Bash, GNU tar, pnpm 12.26 và TypeScript 7.0.2.
-Bản đóng gói tách thư viện công khai viết luật, chương trình máy chủ cụm và bảy thư viện máy khách.
+Bản đóng gói tách thư viện công khai viết luật, chương trình máy chủ cụm và tám thư viện máy khách.
 Danh mục `manifest.json` ghi tên, phiên bản, phụ thuộc trực tiếp và dải giao thức. Đối chiếu danh mục
 với nguồn tin cậy trước khi chạy mã. Băm kiểm nội dung trong gói chưa thay thế chữ ký phát hành.
+
+Gói `@bzn/voice` cung cấp [thoại trong phòng](VOICE.md). Ứng dụng web nhận trạng thái từ engine, tự chọn cách hiển thị, còn thư viện quản lý WebRTC, mic và loa.
 
 ## Thử với thư mục vừa giải nén
 

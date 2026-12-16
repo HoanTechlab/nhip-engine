@@ -30,7 +30,7 @@ import java.util.Map;
 import java.util.function.IntUnaryOperator;
 
 /** Không giữ trạng thái của trận ở đối tượng luật. Mỗi lệnh chỉ sửa bản sao dữ liệu đã lưu. */
-final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRules.Scored {
+final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRules.Scored, StateRules.Voice {
     private static final int DESCRIBE = 1, VOTE = 2, PASS = 3;
     private final List<List<String>> pairs;
     private final IntUnaryOperator random;
@@ -72,6 +72,8 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
     private static void require(boolean valid) {
         if (!valid) throw new IllegalArgumentException("Lệnh Gián điệp không hợp lệ");
     }
+
+    @Override public List<Long> speakers(byte[] state) { return read(state).getBoard().getActiveList(); }
 
     @Override public boolean finished(byte[] state) { return read(state).getBoard().hasReveal(); }
 

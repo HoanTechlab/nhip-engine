@@ -364,6 +364,8 @@ message RoomView {
   repeated MatchScore standings = 18;
   uint32 team_count = 19;
   uint32 replay_days = 20;
+  // Danh sách ghế có quyền thoại theo luật. Rỗng khi chính người nhận không có quyền.
+  repeated uint64 voice_players = 21;
 }
 message RoomMembership {
   string membership_id = 1;
@@ -490,4 +492,32 @@ message LiveFrame {
   uint64 version = 3;
   bytes public_state = 4;
   bool finished = 5;
+}
+
+// Tín hiệu WebRTC tức thời. Máy chủ thay peer bằng người gửi đã xác thực khi phát sự kiện.
+enum VoiceKind {
+  VOICE_KIND_UNSPECIFIED = 0;
+  VOICE_KIND_JOIN = 1;
+  VOICE_KIND_PRESENCE = 2;
+  VOICE_KIND_OFFER = 3;
+  VOICE_KIND_ANSWER = 4;
+  VOICE_KIND_LEAVE = 5;
+}
+
+message VoiceSignal {
+  VoiceKind kind = 1;
+  string call_id = 2;
+  uint64 peer = 3;
+  string peer_call_id = 4;
+  string exchange_id = 5;
+  string sdp = 6;
+  bool muted = 7;
+}
+
+message VoiceAccess {
+  repeated uint64 players = 1;
+  repeated string urls = 2;
+  string username = 3;
+  string credential = 4;
+  bool local_only = 5;
 }

@@ -60,7 +60,8 @@ public final class EventRouter {
         boolean live;
         try {
             Envelope event = Envelope.parseFrom(msg.getData());
-            live = event.getOp() == SystemOp.SYSTEM_OP_LIVE_FRAME_VALUE;
+            live = event.getOp() == SystemOp.SYSTEM_OP_LIVE_FRAME_VALUE
+                    || event.getOp() == SystemOp.SYSTEM_OP_VOICE_EVENT_VALUE;
             if ((live || event.getOp() == SystemOp.SYSTEM_OP_TEAM_EVENT_VALUE) && (!subject.startsWith("room.")
                     || event.getRoom() != id || msg.getHeaders() == null
                     || msg.getHeaders().getFirst(NatsHeaders.AUDIENCE) == null)) return;

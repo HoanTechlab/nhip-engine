@@ -302,6 +302,9 @@ importers:
       '@bzn/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@bzn/voice':
+        specifier: workspace:*
+        version: link:../voice
     devDependencies:
       '@bufbuild/buf':
         specifier: 1.75.0
@@ -343,6 +346,28 @@ importers:
         specifier: workspace:*
         version: link:../protocol
     devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
+
+  client/packages/voice:
+    dependencies:
+      '@bzn/net':
+        specifier: workspace:*
+        version: link:../net
+      '@bzn/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+    devDependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.17.0
+        version: 2.17.0
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11

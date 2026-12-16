@@ -1,6 +1,8 @@
 import type { Connection, HostedRoom } from "@bzn/net";
 import { type RoomMatch, RoomOperation, RoomRole, type RoomView } from "@bzn/protocol";
+import { avatar } from "./art.js";
 import { type Board, boardOf, choices, freeSeat, handOf, move, Outcome, Phase, seats } from "./game.js";
+import { newCard, showCard } from "./secret.js";
 
 type Action = () => Promise<unknown>;
 interface Screen {
@@ -12,7 +14,7 @@ interface Screen {
   names: Map<bigint, string>;
   result: RoomMatch | undefined;
   run: (action: Action) => Promise<void>;
-  bot: Action;
+  bot: Action | undefined;
   replay: Action;
   leave: Action;
   solo: boolean;
@@ -32,8 +34,15 @@ const wrap = (css: string, ...items: (HTMLElement | string)[]) => {
 const label = (text: string) => node("div", text, "eyebrow");
 const note = (text: string) => node("p", text, "note");
 const title = (text: string) => node("h3", text);
-const avatar = (id: bigint, name: string) =>
-  node("span", Array.from(name)[0]?.toUpperCase() ?? "?", `avatar color${Number(id % 5n)}`);
+function portrait(s: Screen, id: bigint) {
+  return avatar(s.view.members.find((m) => m.userId === id && m.seated)?.seat ?? Number(id % 8n));
+}
+function micBadge(s: Screen, id: bigint) {
+  const badge = id === s.me ? node("span", "", "voice-badge") : node("button", "", "voice-badge");
+  badge.dataset.speaker = String(id);
+  badge.hidden = true;
+  return badge;
+}
 const stage = (b: Board) => (b.phase === Phase.CLUE ? "Mô tả" : b.phase === Phase.RUNOFF ? "Bầu phụ" : "Bỏ phiếu");
 function action(s: Screen, text: string, task: Action, css = "") {
   const b = node("button", text, css);
@@ -65,12 +74,15 @@ function roster(s: Screen, board?: Board) {
         : speaker
           ? "Đang mô tả"
           : "Đang chơi";
-    const status = [id === view.host ? "Chủ phòng" : "", id >= 10000n ? "Máy" : "", state].filter(Boolean).join(" · ");
+    const status = [id === view.host ? "Chủ phòng" : "", s.bot && id >= 10000n ? "Máy" : "", state]
+      .filter(Boolean)
+      .join(" · ");
     const row = wrap(
       `member${speaker ? " speaking" : ""}${active === false ? " out" : ""}`,
-      avatar(id, m.nickname),
+      portrait(s, id),
       wrap("who", node("strong", person(s, id)), node("small", status)),
     );
+    if (!playing) row.querySelector(".who")?.append(micBadge(s, id));
     if (view.host === me && id !== me && !s.solo) {
       const b = playing
         ? action(
@@ -89,7 +101,7 @@ function roster(s: Screen, board?: Board) {
     list.append(
       wrap(
         "member guest",
-        avatar(m.userId, m.nickname),
+        portrait(s, m.userId),
         wrap(
           "who",
           node("strong", person(s, m.userId)),
@@ -112,6 +124,7 @@ function lobby(s: Screen) {
     const board = boardOf(result);
     const end = board.reveal;
     if (end) {
+      waiting.classList.add("result");
       const winner =
         end.outcome === Outcome.CITIZENS
           ? "Phe dân thắng"
@@ -141,7 +154,7 @@ function lobby(s: Screen) {
       node(
         "p",
         me === view.host
-          ? "Chia sẻ mã phòng với bạn bè. Bạn có thể thêm máy để đủ người bắt đầu."
+          ? "Gửi liên kết phòng cho bạn bè. Khi có đủ 4 người, tất cả hãy chọn sẵn sàng."
           : "Mỗi người ngồi ghế cần xác nhận sẵn sàng trước khi chủ phòng mở ván.",
       ),
     );
@@ -163,7 +176,8 @@ function lobby(s: Screen) {
     if (seat !== undefined) buttons.append(action(s, "Ngồi vào ghế", () => room.takeSeat(seat), "primary"));
   } else waiting.append(note("Bạn là khán giả. Chỉ người tham gia ván mới xem được kết quả."));
   if (me === view.host) {
-    if (group.length < view.capacity && (!s.solo || group.length < 4)) buttons.append(action(s, "+ Thêm máy", s.bot));
+    if (s.bot && group.length < view.capacity && (!s.solo || group.length < 4))
+      buttons.append(action(s, "+ Thêm máy", s.bot));
     if (!s.solo || group.length !== 4 || mine?.ready) {
       const begin = action(s, "Bắt đầu", () => room.start(view.lastMatch), "primary");
       begin.disabled = ready < 4 || ready !== group.length;
@@ -189,7 +203,7 @@ function evidence(s: Screen, board: Board) {
       group.append(
         wrap(
           "clue",
-          avatar(clue.player, s.names.get(clue.player) ?? "?"),
+          portrait(s, clue.player),
           wrap(
             "who",
             node("small", person(s, clue.player)),
@@ -226,10 +240,10 @@ function input(s: Screen, board: Board, match: RoomMatch) {
     );
     return box;
   }
-  const secret = node("details", "", "secret");
-  secret.id = "secret";
-  secret.append(node("summary", "Từ bí mật của bạn"), node("strong", hand.word));
-  box.append(secret);
+  const open = node("button", "Xem từ", "small see-word");
+  open.type = "button";
+  open.onclick = showCard;
+  box.append(open);
   if (!board.active.includes(me)) {
     box.append(title("Bạn đã bị loại"), note("Tiếp tục quan sát. Bạn vẫn nhận điểm nếu phe mình thắng."));
     return box;
@@ -284,26 +298,76 @@ function input(s: Screen, board: Board, match: RoomMatch) {
       const form = node("form", "", "poll");
       const submit = node("button", "Chốt phiếu", "primary");
       submit.type = "submit";
-      for (const id of choices(board, me)) {
-        const option = node("label");
-        const radio = node("input");
-        radio.type = "radio";
-        radio.name = "target";
-        radio.value = String(id);
-        radio.required = true;
-        option.append(radio, person(s, id));
-        form.append(option);
-      }
+      form.id = "ballot";
+      submit.disabled = true;
+      form.append(note("Chọn một thẻ người chơi để bầu."));
       form.append(submit);
       form.onsubmit = (e) => {
         e.preventDefault();
-        const vote = BigInt(String(new FormData(form).get("target")));
+        const choice = new FormData(form).get("target");
+        if (!choice) return;
+        const vote = BigInt(String(choice));
+        if (!choices(board, me).includes(vote)) return;
         void s.run(() => move(room, conn, match, { vote }));
       };
       box.append(form);
     }
   }
   return box;
+}
+
+function tiles(s: Screen, board: Board, match: RoomMatch, animate: boolean) {
+  const grid = wrap(`tiles size-${match.players.length}`);
+  const hand = handOf(s.view);
+  const targets = hand && !hand.votedFor ? choices(board, s.me) : [];
+  const newest = board.clues.at(-1);
+  for (const id of match.players) {
+    const live = board.active.includes(id);
+    const turn = id === match.turnPlayer;
+    const name = person(s, id);
+    const card = wrap("tile");
+    card.classList.toggle("own", id === s.me);
+    card.classList.toggle("speaking", turn);
+    card.classList.toggle("out", !live);
+    const info = wrap("identity", portrait(s, id), node("strong", name), micBadge(s, id));
+    card.append(info);
+    const clues = board.clues.filter((c) => c.player === id);
+    for (const c of clues) {
+      const latest = c === newest && animate;
+      card.append(
+        wrap(
+          `hint${latest ? " fresh" : ""}`,
+          node("b", `V${c.round}`),
+          node("span", c.text || "Bỏ lượt", c.text ? "" : "muted"),
+        ),
+      );
+    }
+    if (!live) {
+      card.append(node("span", "BỊ LOẠI", "stamp"));
+    } else if (turn) {
+      card.append(wrap("typing", node("i"), node("i"), node("i")));
+    } else if (!clues.length && board.phase === Phase.CLUE) card.append(node("small", "Chưa có gợi ý", "empty"));
+    if (targets.includes(id)) {
+      const choice = node("label", "", "pick");
+      const radio = node("input");
+      radio.type = "radio";
+      radio.name = "target";
+      radio.value = String(id);
+      radio.setAttribute("form", "ballot");
+      radio.setAttribute("aria-label", name);
+      radio.required = true;
+      radio.onchange = () => {
+        const button = document.querySelector<HTMLButtonElement>("#ballot button");
+        if (button) button.disabled = false;
+        const status = document.querySelector("#ballot .note");
+        if (status) status.textContent = `Bạn chọn ${name}`;
+      };
+      choice.append(radio, node("span", "Bầu"));
+      card.append(choice);
+    } else if (hand?.votedFor === id) card.append(node("span", "Đã chọn", "voted"));
+    grid.append(card);
+  }
+  return grid;
 }
 
 function ballot(s: Screen, match: RoomMatch) {
@@ -338,7 +402,12 @@ function ballot(s: Screen, match: RoomMatch) {
 export function tick(room: HostedRoom, view: RoomView, now: number) {
   const clock = document.getElementById("clock");
   if (view.current && clock) {
-    const seconds = Math.ceil((room.remainingMs(view.current) ?? 0) / 1000);
+    const ms = Math.max(0, room.remainingMs(view.current) ?? 0);
+    const seconds = Math.ceil(ms / 1000);
+    const line = document.querySelector<HTMLProgressElement>("#time-left");
+    if (line) line.value = ms;
+    const secret = document.querySelector(".card-timer");
+    if (secret) secret.textContent = `Lượt hiện tại còn ${seconds} giây`;
     clock.textContent = `${seconds}s`;
     clock.classList.toggle("urgent", seconds <= 7);
     const form = document.querySelector<HTMLFormElement>(".control form");
@@ -368,7 +437,10 @@ export function display(s: Screen) {
     return;
   }
   table.dataset.voted = voted;
-  const secret = table.dataset.match === marker && table.querySelector<HTMLDetailsElement>("#secret")?.open;
+  const prev = table.dataset.match === marker;
+  const rosterOpen = table.querySelector<HTMLDetailsElement>(".room-tools")?.open;
+  const prevRound = table.dataset.round;
+  const prevClues = Number(table.dataset.clues);
   table.dataset.turn = turn;
   table.dataset.match = marker;
   const bar = wrap("strip");
@@ -381,7 +453,7 @@ export function display(s: Screen) {
         const url = new URL(location.href);
         url.hash = `room=${room.roomId}`;
         await navigator.clipboard.writeText(url.href);
-        s.message("Đã sao chép link phòng. Mở ở một thẻ mới trên máy này.");
+        s.message("Đã sao chép liên kết phòng.");
       },
       "bare small",
     );
@@ -396,11 +468,51 @@ export function display(s: Screen) {
     const board = boardOf(match);
     const clock = node("span", "", "clock");
     clock.id = "clock";
-    const feed = wrap("panel feed", wrap("row", title(stage(board)), clock), evidence(s, board));
+    const hand = handOf(view);
+    const header = wrap(
+      "phase",
+      label(`VÒNG ${board.round}`),
+      title(
+        board.phase === Phase.CLUE
+          ? me === match.turnPlayer
+            ? "Đến lượt bạn"
+            : `${person(s, match.turnPlayer)} đang mô tả`
+          : stage(board),
+      ),
+      clock,
+    );
+    header.querySelector("h3")?.setAttribute("aria-live", "polite");
+    const progress = node("progress");
+    progress.id = "time-left";
+    progress.max = board.phase === Phase.CLUE ? 40000 : board.phase === Phase.VOTE ? 25000 : 15000;
+    progress.setAttribute("aria-label", "Thời gian còn lại");
+    const deck = tiles(s, board, match, !prev || board.clues.length > prevClues);
     const controls = input(s, board, match);
-    table.append(wrap("grid", roster(s, board), feed, controls), ballot(s, match));
-    const hand = table.querySelector<HTMLDetailsElement>("#secret");
-    if (hand && secret) hand.open = true;
-  } else table.append(lobby(s));
+    const history = node("details", "", "summary");
+    history.append(node("summary", "Diễn biến và kết quả bỏ phiếu"), evidence(s, board));
+    const tools = node("details", "", "room-tools");
+    tools.open = !!rosterOpen;
+    tools.append(node("summary", view.host === me ? "Quản lý phòng" : "Thành viên"), roster(s, board));
+    table.append(header, progress, deck, controls);
+    if (board.tallies.length) {
+      const tally = board.tallies.at(-1);
+      if (tally?.eliminated) {
+        const notice = wrap("expelled", node("strong", `${person(s, tally.eliminated)} đã bị loại`));
+        if (prev && prevRound !== String(board.round)) notice.classList.add("reveal");
+        table.append(notice);
+      }
+    }
+    table.append(ballot(s, match), wrap("extras", history, tools));
+    table.dataset.round = String(board.round);
+    table.dataset.clues = String(board.clues.length);
+    newCard(marker, hand?.word);
+  } else {
+    newCard(marker);
+    table.append(lobby(s));
+    if (s.result && table.dataset.result !== String(s.result.match)) {
+      table.dataset.result = String(s.result.match);
+      table.querySelector(".result")?.classList.add("reveal");
+    }
+  }
   tick(room, view, s.conn.serverNow());
 }

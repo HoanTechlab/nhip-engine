@@ -1,9 +1,14 @@
 import { equals } from "@bufbuild/protobuf";
-import { Connection, GatewayError, HostedRoom } from "@bzn/net";
+import { Connection, GatewayError, HostedRoom, IdentityError, WebIdentity } from "@bzn/net";
 import { ErrorCode, type RoomMatch, RoomRole, type RoomView, RoomViewSchema } from "@bzn/protocol";
+import { snow } from "./art.js";
 import { freeSeat, seats } from "./game.js";
+import { clearCard, hideCard } from "./secret.js";
 import { display, tick } from "./table.js";
+import { voiceControls } from "./voice.js";
 
+snow();
+window.addEventListener("pagehide", hideCard);
 function el<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
 }
@@ -13,6 +18,7 @@ const home = el("home"),
   notice = el("notice");
 const nameInput = el<HTMLInputElement>("nickname"),
   code = el<HTMLInputElement>("code");
+const trial = import.meta.env.MODE === "trial";
 const key = () => sessionStorage.getItem("spy-key") ?? "";
 const demo = (url: string, headers: Record<string, string> = {}) =>
   fetch(url, { method: "POST", headers: { "x-trial-key": key(), ...headers } });
@@ -60,22 +66,48 @@ function joining(enable: boolean) {
 function lockHome(locked: boolean) {
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-needs-server]")) b.disabled = locked;
 }
+if (trial) {
+  const solo = document.createElement("button");
+  solo.id = "solo";
+  solo.type = "button";
+  solo.setAttribute("data-needs-server", "");
+  solo.textContent = "Chơi với máy";
+  el("modes").append(solo);
+}
 lockHome(true);
 el("guide").onclick = () => el<HTMLDialogElement>("manual").showModal();
 el("show-code").onclick = () => joining(true);
 el("back").onclick = () => joining(false);
 nameInput.value = sessionStorage.getItem("spy-name") ?? nameInput.value;
 
-async function start() {
+async function connect() {
+  if (!trial) {
+    const id = new WebIdentity();
+    const firstRoom = Number(import.meta.env.VITE_SPY_FIRST_ROOM ?? 6100);
+    const rooms = Number(import.meta.env.VITE_SPY_ROOMS ?? 16);
+    if (
+      !Number.isInteger(firstRoom) ||
+      firstRoom < 1000 ||
+      !Number.isInteger(rooms) ||
+      rooms < 1 ||
+      firstRoom + rooms > 10000
+    )
+      throw new Feedback("Dải mã phòng chưa hợp lệ.");
+    if (location.protocol !== "https:") throw new Feedback("Cần HTTPS để chơi trực tuyến.");
+    try {
+      await id.getToken();
+    } catch (e) {
+      if (!(e instanceof IdentityError) || e.status !== 401) throw e;
+      await id.guest();
+    }
+    return { firstRoom, rooms, urls: [`wss://${location.host}/ws`], getToken: id.getToken };
+  }
   const init = await session();
   let first: string | undefined = init.token;
-  const me = BigInt(init.id);
-  const conn = new Connection({
+  return {
+    firstRoom: 6100,
+    rooms: init.rooms,
     urls: init.urls,
-    wallet: false,
-    environment: "spy-trial",
-    clientVersion: "spy-1",
-    platform: "web",
     getToken: async () => {
       if (first) {
         const token = first;
@@ -86,7 +118,21 @@ async function start() {
       if (s.id !== init.id) throw new Feedback("Phiên đã thay đổi. Mở lại trang để chơi.");
       return s.token;
     },
+  };
+}
+
+async function start() {
+  const init = await connect();
+  let me = 0n;
+  const conn = new Connection({
+    urls: init.urls,
+    wallet: false,
+    environment: trial ? "spy-trial" : "spy",
+    clientVersion: "spy-2",
+    platform: "web",
+    getToken: init.getToken,
   });
+  const voice = voiceControls(conn, message);
   let room: HostedRoom | undefined, view: RoomView | undefined, result: RoomMatch | undefined;
   let off: (() => void) | undefined;
   let busy = false,
@@ -96,9 +142,28 @@ async function start() {
   const names = new Map<bigint, string>();
   const redraw = () => {
     if (!room || !view) return;
-    display({ table, me, room, view, conn, names, result, run, bot, replay, leave, solo, message });
+    display({
+      table,
+      me,
+      room,
+      view,
+      conn,
+      names,
+      result,
+      run,
+      bot: trial ? bot : undefined,
+      replay,
+      leave,
+      solo,
+      message,
+    });
+    if (!solo) voice.sync(room, me, view);
   };
   const reset = () => {
+    clearCard();
+    delete table.dataset.match;
+    delete table.dataset.turn;
+    voice.clear();
     off?.();
     off = undefined;
     room = undefined;
@@ -114,6 +179,7 @@ async function start() {
     joining(false);
   };
   async function leave() {
+    voice.hangup();
     const current = room;
     if (current) await current.leave();
     reset();
@@ -207,14 +273,14 @@ async function start() {
   async function createRoom(name: string, privateRoom: boolean) {
     const first = Math.floor(Math.random() * init.rooms);
     for (let i = 0; i < init.rooms; i++) {
-      const r = new HostedRoom(conn, BigInt(6100 + ((first + i) % init.rooms)));
+      const r = new HostedRoom(conn, BigInt(init.firstRoom + ((first + i) % init.rooms)));
       try {
         return { room: r, snapshot: await r.create(name, privateRoom) };
       } catch (e) {
         if (!(e instanceof GatewayError && e.code === ErrorCode.STALE_STATE)) throw e;
       }
     }
-    throw new Feedback("Các phòng thử đều đang bận. Vui lòng vào một phòng đã có.");
+    throw new Feedback("Các phòng đều đang bận. Vui lòng vào một phòng đã có.");
   }
   async function open(mode: "solo" | "group" | "join" | "resume") {
     const name = nameInput.value.trim().normalize("NFC");
@@ -223,7 +289,7 @@ async function start() {
       throw new Feedback("Nhập biệt danh ngắn từ 1 đến 16 ký tự.");
     }
     sessionStorage.setItem("spy-name", name);
-    solo = mode === "solo" || (mode === "resume" && sessionStorage.getItem("spy-mode") === "solo");
+    solo = trial && (mode === "solo" || (mode === "resume" && sessionStorage.getItem("spy-mode") === "solo"));
     const observer =
       mode === "resume"
         ? sessionStorage.getItem("spy-mode") === "watch"
@@ -231,7 +297,7 @@ async function start() {
     let joined: RoomView;
     if (mode === "join" || mode === "resume") {
       const number = Number(code.value);
-      if (!Number.isInteger(number) || number < 6100 || number >= 6100 + init.rooms)
+      if (!Number.isInteger(number) || number < init.firstRoom || number >= init.firstRoom + init.rooms)
         throw new Feedback("Mã phòng không đúng. Hãy nhập 4 số từ chủ phòng.");
       const r = new HostedRoom(conn, BigInt(number));
       joined = await r.enter(name, observer ? RoomRole.OBSERVER : RoomRole.PLAYER);
@@ -261,19 +327,27 @@ async function start() {
         }
       }
     }
-    if (mode === "solo") {
+    if (trial && mode === "solo") {
       for (let i = 0; i < 3; i++) await bot();
       await room.ready();
       await room.start(joined.lastMatch);
     }
   }
 
+  conn.on("authenticated", ({ userId }) => {
+    if (me && me !== userId) reset();
+    me = userId;
+  });
   conn.on("state", ({ state }) => {
     const ready = state === "ready";
     online.textContent = ready ? "Đã kết nối" : state === "stopped" ? "Đã ngắt" : "Đang kết nối…";
     online.classList.toggle("ok", ready);
     lockHome(!ready || busy);
-    if (ready) void refresh();
+    if (!ready) hideCard();
+    if (ready) {
+      if (room && view && !solo) voice.sync(room, me, view);
+      void refresh();
+    }
   });
   conn.on("roomRemoved", (e) => {
     if (room?.roomId === e.room && (!view || view.membershipId === e.membershipId)) {
@@ -284,7 +358,7 @@ async function start() {
   });
   conn.start();
   await conn.whenReady();
-  el("solo").onclick = () => run(() => open("solo"));
+  if (trial) el("solo").onclick = () => run(() => open("solo"));
   el("create").onclick = () => run(() => open("group"));
   el("join-form").onsubmit = (e) => {
     e.preventDefault();
@@ -313,7 +387,7 @@ async function start() {
     if (room && view) tick(room, view, conn.serverNow());
   }, 250);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) el<HTMLDetailsElement>("secret")?.removeAttribute("open");
+    if (document.hidden) hideCard();
     else void refresh();
   });
 }

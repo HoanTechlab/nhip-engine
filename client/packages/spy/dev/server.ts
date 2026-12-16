@@ -7,7 +7,7 @@ import { Harness } from "../../net/test-integration/support/harness.js";
 import { TrialBots } from "./bots.js";
 
 const count = 16;
-const root = fileURLToPath(new URL("../dist/", import.meta.url));
+const root = fileURLToPath(new URL("./dist/", import.meta.url));
 const types: Record<string, string> = {
   html: "text/html; charset=utf-8",
   js: "text/javascript",
@@ -28,6 +28,7 @@ export async function serve() {
     const host = `127.0.0.1:${req.socket.localPort}`;
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Permissions-Policy", "microphone=(self), camera=(), display-capture=()");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader(
       "Content-Security-Policy",

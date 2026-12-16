@@ -3,11 +3,12 @@ import { GameSessions } from "@bzn/game-sdk";
 import { StateRoom, PROTOCOL_VERSION, InstantKit, RoundKit, TableKit, createActionId, type Connection } from "@bzn/net";
 import { SessionSecrets } from "@bzn/platform";
 import { Currency, StateOp, type RoundView } from "@bzn/protocol";
+import { RoomCall, type CallState, type VoiceIssue } from "@bzn/voice";
 import { BalanceStore } from "@bzn/state";
 import * as ui from "@bzn/ui-kit";
 
 if (PROTOCOL_VERSION !== 2 || StateOp.COMMAND !== 4001 || !AppShell || !BalanceStore ||
-    !InstantKit || !RoundKit || !TableKit || !createActionId || !GameSessions || !SessionSecrets || !Object.keys(ui).length) throw new Error("Thiếu giao diện ứng dụng");
+    !InstantKit || !RoundKit || !TableKit || !createActionId || !RoomCall || !GameSessions || !SessionSecrets || !Object.keys(ui).length) throw new Error("Thiếu giao diện ứng dụng");
 
 export async function toggle(connection:Connection,roomId:bigint,actionId:string, index:number){
   if(!Number.isInteger(index)||index<0||index>7) throw new RangeError("Chỉ số đèn");
@@ -25,4 +26,9 @@ export function buyTicket(room: OpenRoom, displayed: RoundView, selection: numbe
 export function playOnce(room: OpenRoom, amount: bigint, parameters: Uint8Array) {
   if (!room.active || !(room.client instanceof InstantKit)) throw new Error("Cần vào phòng tức thời");
   return room.client.submit({ amount, currency: Currency.VIN, parameters });
+}
+
+// Khởi tạo một lần trên trình duyệt. Khi đổi màn hình, gọi dispose() để giải phóng mic và loa.
+export function voice(connection: Connection, changed: (state: CallState) => void, issue: (reason: VoiceIssue) => void) {
+  return new RoomCall(connection, { changed, issue });
 }

@@ -28,7 +28,7 @@
         <section class="cover">
           <div class="tagline"><i></i>TRÒ CHƠI SUY LUẬN<i></i></div>
           <h1>GIÁN ĐIỆP</h1>
-          <img src="./src/night.svg" alt="Một điệp viên đeo kính quan sát thành phố dưới ánh trăng">
+          <img src="./src/night.svg" alt="Điệp viên mèo dưới trăng bên những mái nhà thành phố">
           <div class="badges">
             <span><svg aria-hidden="true"><use href="#group"/></svg>4–8 người</span>
             <span><svg aria-hidden="true"><use href="#time"/></svg>40 giây / lượt</span>
@@ -41,9 +41,7 @@
           <label for="nickname">Biệt danh</label>
           <div class="field"><svg aria-hidden="true"><use href="#name"/></svg><input type="text" id="nickname" autocomplete="nickname" maxlength="16" placeholder="Nhập tên bạn" value="Bí Ẩn"></div>
           <div id="modes">
-            <button class="primary" type="button" id="solo" data-needs-server><svg aria-hidden="true"><use href="#robot"/></svg>Chơi thử với máy<svg aria-hidden="true"><use href="#next"/></svg></button>
-            <div class="divider">hoặc chơi cùng bạn</div>
-            <div class="duo"><button type="button" id="create" data-needs-server><svg aria-hidden="true"><use href="#plus"/></svg>Tạo phòng</button>
+            <div class="duo"><button type="button" class="primary" id="create" data-needs-server><svg aria-hidden="true"><use href="#plus"/></svg>Tạo phòng</button>
             <button type="button" id="show-code"><svg aria-hidden="true"><use href="#join"/></svg>Vào phòng</button></div>
           </div>
           <form id="join-form" hidden>
@@ -54,9 +52,17 @@
           </form>
         </section>
       </div>
+      <section id="voice" hidden aria-label="Thoại trong phòng">
+        <span class="headset"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 17v-5a9 9 0 1 1 18 0v5M3 12h4v8H5q-2 0-2-2Zm18 0h-4v8h2q2 0 2-2Z"/></svg>Thoại</span>
+        <span id="voice-status" role="status"></span>
+        <button class="small" type="button" id="call">Vào thoại</button>
+        <button class="small" type="button" hidden id="mic">Bật mic</button>
+        <button class="small bare" type="button" hidden id="sound">Tắt loa</button>
+        <button class="small danger" type="button" hidden id="hangup">Rời thoại</button>
+      </section>
       <section id="table" hidden aria-label="Phòng chơi"></section>
     </main>
-    <footer><span class="footer-brand">GIÁN ĐIỆP</span><i></i>Bản chơi thử <b>✦</b> Không dùng tiền</footer>
+    <footer><span class="footer-brand">GIÁN ĐIỆP</span><i></i>MẬT HỘI <b>✦</b> Chơi vui</footer>
     <dialog id="manual">
       <form method="dialog"><button type="submit" class="close" aria-label="Đóng luật chơi">×</button></form>
       <div class="eyebrow">HƯỚNG DẪN NHANH</div><h2>Luật chơi</h2>
@@ -66,7 +72,7 @@
         <li><strong>Bỏ phiếu kín trong 25 giây.</strong> Chọn một người khác. Ai nhiều phiếu nhất bị loại và chỉ được xem. Hòa thì bầu phụ 15 giây. Vẫn hòa thì không ai bị loại.</li>
         <li><strong>Lật bài.</strong> Dân thắng nếu bắt hết gián điệp. Gián điệp thắng khi đông ngang hoặc hơn dân. Hai vòng liền không ai bị loại hoặc hết sáu vòng chưa phân thắng bại thì hòa.</li>
       </ol>
-      <p>Chơi thử với máy sẽ ghép bạn với ba người máy. Khi tạo phòng, bạn cũng có thể mời thêm máy vào các ghế trống.</p>
+      <p>Ngồi vào ghế rồi chọn Vào thoại để nghe. Chỉ bật mic khi muốn nói. Người bị loại và khán giả không vào kênh thoại. Bạn vẫn cần gửi mô tả bằng chữ để hoàn thành lượt.</p>
     </dialog>
     <div id="notice" role="status" hidden></div>
     <script type="module" src="./src/main.ts"></script>

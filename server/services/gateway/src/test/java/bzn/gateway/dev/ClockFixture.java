@@ -55,7 +55,11 @@ final class ClockFixture {
         return ids;
     }
 
-    private static final class TimedCounter implements StateRules.Timed, StateRules.Scored {
+    private static final class TimedCounter implements StateRules.Timed, StateRules.Scored, StateRules.Voice {
+        // Trong trận chỉ người có lượt riêng đầu tiên được vào thoại.
+        @Override public List<Long> speakers(byte[] state) {
+            return state[8] == 1 ? List.of(ByteBuffer.wrap(state).getLong()) : List.of();
+        }
         @Override public byte[] initialState() { return new byte[10]; }
         @Override public byte[] begin(List<Long> players) {
             return ByteBuffer.wrap(initialState()).putLong(players.getFirst()).put((byte) 1).array();

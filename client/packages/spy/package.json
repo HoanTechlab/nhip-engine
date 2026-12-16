@@ -10,12 +10,14 @@
     "test:engine": "pnpm generate && vitest run engine --hookTimeout=300000 --testTimeout=90000",
     "demo": "node demo.mjs",
     "build": "pnpm generate && vite build",
-    "test:browser": "pnpm build && playwright test"
+    "build:trial": "pnpm generate && vite build --mode trial --outDir dev/dist",
+    "test:browser": "pnpm build:trial && playwright test"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
     "@bzn/net": "workspace:*",
-    "@bzn/protocol": "workspace:*"
+    "@bzn/protocol": "workspace:*",
+    "@bzn/voice": "workspace:*"
   },
   "devDependencies": {
     "@bufbuild/buf": "1.75.0",

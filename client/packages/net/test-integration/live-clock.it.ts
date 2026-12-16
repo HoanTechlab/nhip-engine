@@ -1,4 +1,4 @@
-import { ErrorCode, type LiveFrame, RoomRole } from "@bzn/protocol";
+import { ErrorCode, type LiveFrame, RoomRole, VoiceKind } from "@bzn/protocol";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { type Connection, HostedRoom } from "../src/index.js";
 import { Harness, makeClient, waitFor } from "./support/harness.js";
@@ -36,6 +36,15 @@ async function open(id: bigint) {
   await guest.takeSeat(1);
   await host.ready();
   await guest.ready();
+  const call = { kind: VoiceKind.JOIN, callId: actionId(), muted: true };
+  if (id === 5000n) {
+    expect((await guest.view()).voicePlayers).toEqual([21n, 22n]);
+    expect((await host.signalVoice(call)).players.sort()).toEqual([21n, 22n]);
+    await expect(viewer.signalVoice(call)).rejects.toMatchObject(denied);
+  } else {
+    expect((await guest.view()).voicePlayers).toEqual([]);
+    await expect(host.signalVoice(call)).rejects.toMatchObject({ code: ErrorCode.UNAVAILABLE });
+  }
   const match = (await host.start(view.lastMatch)).current;
   if (!match) throw new Error("Thiếu trận");
   return { host, guest, viewer, match };
@@ -46,11 +55,17 @@ it("khóa lượt theo máy chủ, nhận đồng thời, giữ hạn gốc, t�
   try {
     expect(match).toMatchObject({ turn: 1n, turnPlayer: 21n, version: 0n });
     expect(host.remainingMs(match)).toBeGreaterThan(0);
+    const presence = { kind: VoiceKind.PRESENCE, callId: actionId(), muted: true };
+    expect((await host.view()).voicePlayers).toEqual([21n]);
+    expect((await host.signalVoice(presence)).players).toEqual([21n]);
+    await expect(guest.signalVoice(presence)).rejects.toMatchObject(denied);
     await expect(guest.playTurn(match, actionId(), 1, one)).rejects.toMatchObject(denied);
     await expect(host.play(match.match, 0n, actionId(), 1, one)).rejects.toMatchObject(stale);
     await expect(viewer.playTurn(match, actionId(), 1, one)).rejects.toMatchObject(denied);
     const shared = (await host.playTurn(match, actionId(), 1, one)).current;
     if (!shared) throw new Error("Thiếu lượt chung");
+    expect((await host.view()).voicePlayers).toEqual([]);
+    await expect(host.signalVoice(presence)).rejects.toMatchObject(denied);
     expect(shared).toMatchObject({ turn: 2n, turnPlayer: 0n, version: 1n });
     await expect(host.playTurn(match, actionId(), 1, one)).rejects.toMatchObject(stale);
     const id = actionId();

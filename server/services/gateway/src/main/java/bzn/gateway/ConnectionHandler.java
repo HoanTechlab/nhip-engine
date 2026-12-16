@@ -236,7 +236,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                  SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE,
                  SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE,
                  SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE, SystemOp.SYSTEM_OP_REPLAY_LIST_VALUE,
-                 SystemOp.SYSTEM_OP_LIVE_INPUT_VALUE -> true;
+                 SystemOp.SYSTEM_OP_LIVE_INPUT_VALUE, SystemOp.SYSTEM_OP_ROOM_VOICE_VALUE -> true;
             default -> false;
         };
     }
@@ -261,7 +261,8 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                     forwardToRoom(env, false, t0, null);
                 }
             }
-            case SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE -> {
+            case SystemOp.SYSTEM_OP_ROOM_VOICE_VALUE,
+                 SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE -> {
                 if (session.membership(env.getRoom()) == null) {
                     send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_PERMISSION_DENIED,
                             "join room first", 0));

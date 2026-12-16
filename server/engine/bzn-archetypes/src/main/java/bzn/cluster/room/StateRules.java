@@ -23,6 +23,11 @@ public non-sealed interface StateRules extends GameRules {
         boolean finished(byte[] state);
     }
 
+    /** Chỉ trò chơi chủ động bật thoại mới cho phép trao đổi tín hiệu giữa các ghế. */
+    interface Voice extends Match {
+        java.util.List<Long> speakers(byte[] state);
+    }
+
     /** Lượt bắt đầu từ 1. player=0 cho phép mỗi người gửi một lệnh trong cùng lượt. */
     record Turn(long number, long player, int millis) {
         public Turn {

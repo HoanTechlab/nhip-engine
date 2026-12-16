@@ -46,6 +46,7 @@ public final class LobbyRoutes implements AutoCloseable {
     private final Connection nats;
     private final DataSource db;
     private final Clock clock;
+    private final RoomVoice voice;
     private final LobbyPresence presence = new LobbyPresence();
     private final Dispatcher updates;
     private final Dispatcher commands;
@@ -62,8 +63,20 @@ public final class LobbyRoutes implements AutoCloseable {
     }
 
     public LobbyRoutes(Connection nats, DataSource db, Clock clock, java.util.Map<Long, HostedRooms.Binding> matches) {
+        this(nats, db, clock, matches, false);
+    }
+
+    /** Chỉ bộ kiểm thử trên loopback được dùng kết nối thoại trực tiếp. */
+    public static LobbyRoutes localFixture(Connection nats, DataSource db, Clock clock,
+                                            java.util.Map<Long, HostedRooms.Binding> matches) {
+        return new LobbyRoutes(nats, db, clock, matches, true);
+    }
+
+    private LobbyRoutes(Connection nats, DataSource db, Clock clock, java.util.Map<Long, HostedRooms.Binding> matches,
+                        boolean local) {
         this.nats = nats;
-        hosted = new HostedRooms(db, nats, matches);
+        voice = new RoomVoice(matches, clock, local);
+        hosted = new HostedRooms(db, nats, matches, voice.enabled());
         this.db = db;
         this.clock = clock;
         catalog = new LobbyPages(clock, after -> execute(() -> list(after)).toByteArray(), nats::publish);
@@ -105,6 +118,8 @@ public final class LobbyRoutes implements AutoCloseable {
                         submit(inbox, seats, -user, () -> MatchReplay.list(db, message, frame, user));
                 case SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE ->
                         submit(inbox, seats, -user, () -> MatchReplay.page(db, message, frame, user));
+                case SystemOp.SYSTEM_OP_ROOM_VOICE_VALUE ->
+                        submit(inbox, chat, frame.getRoom(), () -> voice.handle(db, nats, message, frame, user));
                 case SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE ->
                         submit(inbox, chat, frame.getRoom(), () -> TeamChat.handle(db, nats, message, frame, user));
                 case SystemOp.SYSTEM_OP_TABLE_VALUE ->
