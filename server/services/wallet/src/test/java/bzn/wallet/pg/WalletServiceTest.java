@@ -507,6 +507,23 @@ class WalletServiceTest {
     }
 
     @Test
+    void zeroTimingWaitsWhenIdleAndStillReleasesExpiredHolds() throws Exception {
+        long user = newPlayer(1_000);
+        svc.close();
+        var defaults = PgWalletService.Config.defaults("expiry-default");
+        var config = defaults.withLanes(1).withPartitions(AccountIds.partition(user)).withTiming(0, 0, 0);
+        assertThat(config.expiryEveryMillis()).isPositive().isEqualTo(defaults.expiryEveryMillis());
+        assertThat(config.withTiming(17, 0, 0).expiryEveryMillis()).isEqualTo(17);
+        assertThatThrownBy(() -> config.withTiming(-1, 0, 0)).isInstanceOf(IllegalArgumentException.class);
+        svc = new PgWalletService(db.ds, config, Clock.system(), null).start();
+        UUID tx = IDS.next();
+        var h = new WalletRequest.Hold(tx, user, VND, GAME, 100, Clock.system().millis() + 50);
+        assertResult(await(svc.submit(h)), WalletStatus.OK, TxState.PENDING);
+        awaitExpiry(tx);
+        assertBalance(user, 1_000, 0);
+    }
+
+    @Test
     void expiryBeforeSettleThenRoomPaysNetWin() throws Exception {
         long u = newPlayer(1_000);
         UUID tx = IDS.next();

@@ -48,14 +48,23 @@ public final class PgWalletService implements WalletService {
     /**
      * @param partitions      phân vùng node này nhận (rỗng = cả 1.024)
      * @param lingerMicros    chờ thêm sau lệnh đầu của lô để gom (0 = gom tự nhiên những gì đang chờ)
+     * @param expiryEveryMillis chu kỳ quét khoản giữ. 0 dùng mặc định, không tắt hoàn tiền khi hết hạn.
      * @param applierEveryMillis chu kỳ bộ áp dụng tài khoản cộng dồn (0 = tắt)
      * @param outboxEveryMillis  chu kỳ chuyển outbox khi rỗng (0 = tắt)
      */
     public record Config(String node, int lanes, int maxBatch, long lingerMicros, int[] partitions,
                          long expiryEveryMillis, long applierEveryMillis, long outboxEveryMillis) {
 
+        private static final long DEFAULT_EXPIRY_MS = 100;
+
+        public Config {
+            // Lane dùng cùng chu kỳ để ngủ khi rảnh. poll(0) chiếm luồng chạy sau khi mất phân vùng cuối.
+            if (expiryEveryMillis < 0) throw new IllegalArgumentException("Chu kỳ quét hết hạn không được âm");
+            if (expiryEveryMillis == 0) expiryEveryMillis = DEFAULT_EXPIRY_MS;
+        }
+
         public static Config defaults(String node) {
-            return new Config(node, 16, 64, 0, new int[0], 100, 100, 50);
+            return new Config(node, 16, 64, 0, new int[0], DEFAULT_EXPIRY_MS, 100, 50);
         }
 
         public Config withLanes(int n) {

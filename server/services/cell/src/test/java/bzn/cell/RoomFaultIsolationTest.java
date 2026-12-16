@@ -212,7 +212,8 @@ class RoomFaultIsolationTest {
         rules.get(room).payoutFailsOnCall.set(0);
         close(a);
         RuntimeNode b = node("payout-b", "payout", journal, rules);
-        until(() -> count(room, BetRoomCodec.BET_SETTLED) == 3, 30);
+        // Chủ mới có thể ghi đủ ba dòng trước khi công bố phòng sau khôi phục.
+        until(() -> count(room, BetRoomCodec.BET_SETTLED) == 3 && phase(b, room) == RoomHost.Phase.SERVING, 30);
         // Kết quả đã ghi được giữ: không rút lại, không đổi.
         int kept = read(b, room, h -> h.ledger().resultValue());
         assertThat(kept).isEqualTo(result);
@@ -362,7 +363,8 @@ class RoomFaultIsolationTest {
         UUID ticket = held(a, room, round, 25, 1);
 
         // Phát trạng thái lỗi ở mọi lần, nhưng ván vẫn chạy hết và chốt đúng tiền.
-        until(() -> transaction(ticket).state() == TxState.POSTED, 30);
+        // Ghi ví và xử lý phản hồi trong phòng là hai bước. Giữ nguyên hạn chung cho cả hai.
+        until(() -> transaction(ticket).state() == TxState.POSTED && phase(a, room) == RoomHost.Phase.SERVING, 30);
         assertThat(published.get()).isGreaterThan(1);
         assertThat(phase(a, room)).isEqualTo(RoomHost.Phase.SERVING);
         assertThat(faulted(room)).isEmpty();
