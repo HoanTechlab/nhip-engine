@@ -36,6 +36,7 @@ export class Harness {
     rooms = 0,
     lanes = 1,
     nodes = 1,
+    clockRooms = 0,
   ): Promise<Harness> {
     if (!Number.isInteger(players) || players < 3 || players > (rooms ? 1024 : 64))
       throw new RangeError("Số người thử sai");
@@ -49,6 +50,7 @@ export class Harness {
     if (mode === "journal") args.push("-PjournalHarness");
     if (mode !== "standard" && players !== 3) args.push(`-ProundPlayers=${players}`);
     if (rooms) args.push(`-PloadRooms=${rooms}`, `-PloadLanes=${lanes}`, `-PloadNodes=${nodes}`);
+    if (clockRooms) args.push(`-PclockRooms=${clockRooms}`);
     const proc = spawn("./gradlew", args, {
       cwd: REPO_ROOT,
       stdio: ["pipe", "pipe", "pipe"],
@@ -89,6 +91,10 @@ export class Harness {
       if (!live.runId || testContainers(live.runId).length !== (mode === "standard" ? 1 : 2)) {
         await harness.stop();
         throw new Error("Không xác định được container của phiên kiểm thử");
+      }
+      if (clockRooms && (await harness.call("/health")) !== "ok") {
+        await harness.stop();
+        throw new Error("Máy chủ điều khiển chưa sẵn sàng");
       }
       return harness;
     } catch (e) {
@@ -152,6 +158,18 @@ export class Harness {
 
   async handoffRound(): Promise<void> {
     await this.call("/round/handoff");
+  }
+
+  async suspendClockPlayer() {
+    await this.call("/round/suspend-clock-player");
+  }
+
+  async loseClockOwner(room: bigint) {
+    await this.call("/round/lose-clock-owner", { room: room.toString() });
+  }
+
+  async clocks(enabled: boolean) {
+    await this.call("/round/clocks", { enabled: String(enabled) });
   }
 
   async enableHosted() {

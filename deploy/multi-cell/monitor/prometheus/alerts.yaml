@@ -15,6 +15,13 @@ groups:
           severity: warning
         annotations:
           summary: "Mất số đo từ {{ $labels.source }} {{ $labels.cell }} {{ $labels.pod }}"
+      - alert: BznMatchClockStalled
+        expr: bzn_match_clock_lag_seconds > 1
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Đồng hồ trận {{ $labels.mode }} chậm trên 1 giây"
       - alert: BznGatewayCellUnavailable
         expr: bzn_lab_gateway_ready_count < 1
         for: 10s

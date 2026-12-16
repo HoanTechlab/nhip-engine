@@ -21,6 +21,7 @@ public final class Session {
     public final long userId;
     public final String traceparent;
     public final RateLimiter limiter;
+    public final RateLimiter liveLimiter;
     private final String resumeTokenText;
     private final byte[] resumeToken;
     private final Clock clock;
@@ -106,6 +107,7 @@ public final class Session {
         this.tokenExpiryMs = tokenExpiryMs;
         this.ring = new EventRing(ringCapacity);
         this.limiter = limiter;
+        this.liveLimiter = new RateLimiter(12, 65, clock.nanos());
         this.clock = clock;
     }
 
@@ -149,6 +151,14 @@ public final class Session {
         if (rooms.contains(room) && (audience == null || membership != null && audience.contains(membership))) {
             emit(event);
         }
+    }
+
+    /** Ảnh đầy đủ kế tiếp tự bù ảnh mất. Không chiếm chỗ trong vòng lưu sự kiện bền. */
+    public synchronized void live(long room, byte[] frame, java.util.Map<String, Long> audience) {
+        var membership = memberships.get(room);
+        if (membership == null || out == null || closed) return;
+        Long revoked = audience.get(membership);
+        if (revoked != null && issuedMs > revoked) out.live(frame);
     }
 
     public synchronized void emit(byte[] baseEvent) {

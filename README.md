@@ -9,6 +9,8 @@ Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm 
 
 [Ghép theo trình độ, chat đội và phát lại](docs/LOBBY.md#ghép-đối-thủ-theo-trình-độ) · [Kết quả chạy bền](docs/agile/sprints/ENGINE-COMPETITION-2026-12-16.md) · [Cách đo và kiểm lại](tools/bench/engine-local/README.md)
 
+[Đồng hồ lượt và mô phỏng thời gian thực](docs/MATCH-CLOCK.md) · [Nghiệm thu năng lực và phục hồi](docs/ENGINE-QUALIFICATION.md)
+
 ## Thử sảnh, bốn phòng và ví
 
 Nếu đã có ZIP cho Dot, làm theo [hướng dẫn chạy riêng](tools/dot/DOT.md). Gói gồm hai người chơi,

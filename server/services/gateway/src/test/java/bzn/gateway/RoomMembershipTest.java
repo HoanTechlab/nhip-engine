@@ -10,6 +10,31 @@ import org.junit.jupiter.api.Test;
 
 class RoomMembershipTest {
     @Test
+    void liveFramesAreTransientAndScopedToCurrentMembership() {
+        var s = new Session("test", 12, "token", null, Long.MAX_VALUE, 2, new RateLimiter(8, 1, 0), Clock.system());
+        var received = new ArrayList<Integer>();
+        var out = new bzn.gateway.session.Outbound() {
+            @Override public void send(byte[] frame) { received.add(frame.length); }
+            @Override public void closeWith(int status, String reason) {}
+            @Override public void close() {}
+        };
+        s.attach(out, new byte[1]);
+        var request = new Object();
+        assertThat(s.beginJoin(8, request, 1)).isTrue();
+        s.finishJoin(8, request, true, "now", () -> {});
+        s.live(8, new byte[2], java.util.Map.of("prior", -1L));
+        s.live(9, new byte[3], java.util.Map.of("now", -1L));
+        s.tokenIssued(105);
+        s.live(8, new byte[7], java.util.Map.of("now", 105L));
+        s.live(8, new byte[4], java.util.Map.of("now", 104L));
+        s.detach(out);
+        s.live(8, new byte[5], java.util.Map.of("now", -1L));
+        assertThat(s.resume(out, "token", 0, seq -> new byte[6])).isTrue();
+        assertThat(s.lastSeq()).isZero();
+        assertThat(received).containsExactly(1, 4, 6);
+    }
+
+    @Test
     void aPriorMembershipCannotReadNewChatOrRemoveARejoinedMember() {
         var s = new Session("test", 12, "token", null, Long.MAX_VALUE, 8, new RateLimiter(8, 1, 0), Clock.system());
         var events = new ArrayList<String>();

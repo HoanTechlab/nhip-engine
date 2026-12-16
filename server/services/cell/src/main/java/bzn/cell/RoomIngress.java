@@ -5,7 +5,10 @@ import bzn.gateway.bus.Subjects;
 import bzn.journal.JournalStore;
 import bzn.journal.JournalStore.Access;
 import bzn.journal.JournalStore.AccessKey;
+import bzn.protocol.client.v1alpha1.Envelope;
+import bzn.protocol.client.v1alpha1.SystemOp;
 import bzn.protocol.common.v1alpha1.ErrorCode;
+import com.google.protobuf.InvalidProtocolBufferException;
 import bzn.runtime.RuntimeNode;
 import io.nats.client.Connection;
 import io.nats.client.Dispatcher;
@@ -38,16 +41,22 @@ public final class RoomIngress implements AutoCloseable {
     private final LongAdder rejected = new LongAdder();
     private final List<Lane> lanes = List.of(new Lane(), new Lane());
 
-    private record Target(long id, RoundRoomRoutes routes, Semaphore slots) {}
+    private record Target(long id, RoundRoomRoutes routes, Semaphore slots, boolean realtime) {}
+    private record Recent(Access access, long received) {}
     private record Pending(Target target, Message message, boolean forwarded, AccessKey key, long received) {}
 
     public RoomIngress(Connection nats, JournalStore journal, Collection<Long> rooms, RuntimeNode runtime,
                        BooleanSupplier region) {
-        this(nats, journal, rooms, runtime, region, Clock.system());
+        this(nats, journal, rooms, runtime, region, null);
+    }
+
+    public RoomIngress(Connection nats, JournalStore journal, Collection<Long> rooms, RuntimeNode runtime,
+                       BooleanSupplier region, MatchLoop matches) {
+        this(nats, journal, rooms, runtime, region, Clock.system(), matches);
     }
 
     RoomIngress(Connection nats, JournalStore journal, Collection<Long> rooms, RuntimeNode runtime,
-                BooleanSupplier region, Clock clock) {
+                BooleanSupplier region, Clock clock, MatchLoop matches) {
         this.clock = clock;
         this.nats = nats;
         this.journal = journal;
@@ -58,7 +67,8 @@ public final class RoomIngress implements AutoCloseable {
             int index = 0;
             for (long id : rooms) {
                 var lane = lanes.get(index++ % lanes.size());
-                var target = new Target(id, RoundRoomRoutes.local(nats, journal, id, runtime), new Semaphore(128));
+                var target = new Target(id, RoundRoomRoutes.local(nats, journal, id, runtime, matches),
+                        new Semaphore(128), matches != null && matches.realtime(id));
                 dispatcher.subscribe(Subjects.roomIn(id), RoundRoomRouter.QUEUE, msg -> accept(lane, target, msg, false));
                 dispatcher.subscribe(RoundRoomRouter.nodeSubject(id, node), msg -> accept(lane, target, msg, true));
             }
@@ -140,7 +150,43 @@ public final class RoomIngress implements AutoCloseable {
         }
     }
 
+    // Chỉ dùng lại đường đến chủ cho mẫu trực tiếp. LiveBatch khóa và kiểm người dùng,
+    // phiên thành viên, hạn, vai trò và thế hệ của chủ trong chính giao dịch áp mẫu.
+    private final java.util.Map<AccessKey, Recent> liveRoutes = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>() {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<AccessKey, Recent> entry) {
+                    return size() > 4096;
+                }
+            });
+
+    private boolean routed(Pending p) {
+        if (!p.target.realtime) return false;
+        var prior = liveRoutes.get(p.key);
+        if (prior == null || p.received - prior.received >= 500_000_000L) return false;
+        try {
+            var frame = Envelope.parseFrom(p.message.getData());
+            if (frame.getOp() != SystemOp.SYSTEM_OP_LIVE_INPUT_VALUE || frame.getRoom() != p.target.id
+                    || !prior.access.membership().equals(HostedRooms.membership(p.message))) return false;
+            dispatch(p, prior.access);
+        } catch (InvalidProtocolBufferException | IllegalArgumentException invalid) {
+            refuse(p.message, ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
+        } catch (RuntimeException failure) {
+            refuse(p.message, ErrorCode.ERROR_CODE_UNAVAILABLE);
+        }
+        return true;
+    }
+
     private void process(List<Pending> batch) {
+        // Giữ nguyên danh sách để luôn trả đủ suất ở finally của Lane.
+        List<Pending> uncached = null;
+        for (int i = 0; i < batch.size(); i++) {
+            var item = batch.get(i);
+            if (routed(item)) {
+                if (uncached == null) uncached = new ArrayList<>(batch.subList(0, i));
+            } else if (uncached != null) uncached.add(item);
+        }
+        if (uncached != null) batch = uncached;
+        if (batch.isEmpty()) return;
         List<Access> checks;
         try {
             queries.increment();
@@ -154,7 +200,11 @@ public final class RoomIngress implements AutoCloseable {
         for (int i = 0; i < batch.size(); i++) {
             var p = batch.get(i);
             try {
-                dispatch(p, checks.get(i));
+                var access = checks.get(i);
+                if (p.target.realtime && access.permitted() && access.membership() != null && access.owner().isPresent()) {
+                    liveRoutes.put(p.key, new Recent(access, p.received));
+                }
+                dispatch(p, access);
             } catch (RuntimeException failure) {
                 LOG.log(System.Logger.Level.WARNING, "Không chuyển được yêu cầu phòng", failure);
                 refuse(p.message, ErrorCode.ERROR_CODE_UNAVAILABLE);

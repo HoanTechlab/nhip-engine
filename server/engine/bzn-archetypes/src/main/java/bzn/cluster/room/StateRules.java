@@ -23,6 +23,36 @@ public non-sealed interface StateRules extends GameRules {
         boolean finished(byte[] state);
     }
 
+    /** Lượt bắt đầu từ 1. player=0 cho phép mỗi người gửi một lệnh trong cùng lượt. */
+    record Turn(long number, long player, int millis) {
+        public Turn {
+            if (number < 1 || player < 0 || millis < 100 || millis > 86_400_000) {
+                throw new IllegalArgumentException("Lượt không hợp lệ");
+            }
+        }
+    }
+
+    /** Hạn do máy chủ đặt khi vào lượt. Hết hạn phải kết thúc hoặc sang lượt kế. */
+    interface Timed extends Match {
+        Turn turn(byte[] state);
+        byte[] timeout(byte[] state);
+    }
+
+    /** Một mẫu điều khiển thay thế mẫu trước của cùng người chơi. */
+    record Input(long player, long sequence, byte[] payload) {}
+
+    /** Mô phỏng bước cố định, trong mỗi bước có thể không có đầu vào. */
+    interface Realtime extends Match {
+        int ticksPerSecond();
+        boolean acceptsInput(byte[] payload);
+        byte[] step(byte[] state, long tick, java.util.List<Input> inputs);
+
+        @Override
+        default Transition apply(byte[] state, long userId, int command, byte[] payload) {
+            throw new IllegalArgumentException("Dùng kênh điều khiển theo nhịp");
+        }
+    }
+
     /** Điểm công khai do bộ luật tính khi kết thúc tự nhiên. Mỗi người chơi phải có đúng một điểm. */
     interface Scored extends Match {
         java.util.Map<Long, Integer> scores(byte[] state, java.util.List<Long> players);

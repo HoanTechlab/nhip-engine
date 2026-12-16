@@ -55,25 +55,27 @@ public final class RoundRoomRoutes implements AutoCloseable {
     private final long roomId;
     private final Map<String, RuntimeNode> nodes;
     private final Dispatcher dispatcher;
+    private final MatchLoop matches;
     // Một suất bao gồm cả tra chủ và chờ trong hộp thư. Phản hồi ví và phục hồi không tranh suất này.
     private final Semaphore admission = new Semaphore(256);
 
     public RoundRoomRoutes(Connection nats, JournalStore journal, long roomId, Map<String, RuntimeNode> nodes) {
-        this(nats, journal, roomId, nodes, Subjects.roomIn(roomId));
+        this(nats, journal, roomId, nodes, Subjects.roomIn(roomId), null);
     }
 
     /** Nhận lệnh ở tiến trình game node riêng, qua {@link RoundRoomRouter}. */
     public static RoundRoomRoutes forNode(Connection nats, JournalStore journal, long roomId, RuntimeNode node) {
         return new RoundRoomRoutes(nats, journal, roomId, Map.of(node.node(), node),
-                RoundRoomRouter.nodeSubject(roomId, node.node()));
+                RoundRoomRouter.nodeSubject(roomId, node.node()), null);
     }
 
-    static RoundRoomRoutes local(Connection nats, JournalStore journal, long roomId, RuntimeNode node) {
-        return new RoundRoomRoutes(nats, journal, roomId, Map.of(node.node(), node), null);
+    static RoundRoomRoutes local(Connection nats, JournalStore journal, long roomId, RuntimeNode node, MatchLoop matches) {
+        return new RoundRoomRoutes(nats, journal, roomId, Map.of(node.node(), node), null, matches);
     }
 
     private RoundRoomRoutes(Connection nats, JournalStore journal, long roomId, Map<String, RuntimeNode> nodes,
-                            String subject) {
+                            String subject, MatchLoop matches) {
+        this.matches = matches;
         this.nats = nats;
         this.journal = journal;
         this.roomId = roomId;
@@ -106,6 +108,12 @@ public final class RoundRoomRoutes implements AutoCloseable {
             var access = observed != null ? observed : journal.access(roomId, user, RequestUser.issued(message));
             if (bzn.core.id.GuestIds.isGuest(user) && access.membership() == null) {
                 error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                return;
+            }
+            if (op == SystemOp.SYSTEM_OP_LIVE_INPUT_VALUE) {
+                var failure = matches == null ? ErrorCode.ERROR_CODE_PERMISSION_DENIED
+                        : matches.offer(message, request, access, user);
+                if (failure != null) error(inbox, failure);
                 return;
             }
             if (access.membership() != null && op != SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE

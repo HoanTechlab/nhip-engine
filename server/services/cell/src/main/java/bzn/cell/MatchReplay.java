@@ -35,7 +35,8 @@ final class MatchReplay {
                 if (!RequestUser.allowed(c, user, message)) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
                 try (var q = query(c, """
                         SELECT replay_id,room_id,match_no,module_id,rules_version,mode,season,
-                               started_at,ended_at,replay_until,version
+                               started_at,ended_at,replay_until,
+                               CASE WHEN tick_hz>0 THEN tick_no*4/tick_hz ELSE version END
                           FROM hosted_match
                          WHERE stage='FINISHED' AND replay_id IS NOT NULL AND replay_until>statement_timestamp()
                            AND players @> ARRAY[?]::bigint[] AND (?::uuid IS NULL OR replay_id<?)

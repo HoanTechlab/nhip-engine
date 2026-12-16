@@ -23,6 +23,8 @@ message StateCommand {
   // Mã lệnh dương và dữ liệu riêng do module định nghĩa.
   int32 command = 3;
   bytes payload = 4;
+  // Chỉ dùng trong trận có đồng hồ. Bắt buộc gửi số lượt đã quan sát.
+  uint64 turn = 5;
 }
 
 message StateReceipt {

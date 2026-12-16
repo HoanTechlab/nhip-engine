@@ -45,6 +45,11 @@ final class ClientConnection implements Outbound {
         send(frame, null);
     }
 
+    @Override
+    public void live(byte[] frame) {
+        if (channel.isWritable()) send(frame);
+    }
+
     /** {@code onWritten} nhận nano giây (đồng hồ gateway) lúc ghi xong ra socket; chỉ gọi khi ghi thành công. */
     void send(byte[] frame, LongConsumer onWritten) {
         if (closing.get() || !channel.isActive()) {

@@ -335,6 +335,13 @@ message RoomMatch {
   // Chỉ hiện với chính người đang thi đấu.
   uint32 my_team = 13;
   repeated uint64 teammates = 14;
+  uint64 turn = 15;
+  uint64 turn_player = 16;
+  uint64 turn_deadline_ms = 17;
+  uint32 tick_hz = 18;
+  uint64 tick = 19;
+  // Chỉ cấp cho chính người chơi khi lấy lại trạng thái.
+  uint64 input_sequence = 20;
 }
 message RoomView {
   uint64 room_id = 1;
@@ -462,4 +469,25 @@ message ReplayInfo {
 message ReplayList {
   repeated ReplayInfo items = 1;
   string next_before_id = 2;
+}
+
+message LiveInput {
+  uint64 match = 1;
+  uint64 sequence = 2;
+  bytes payload = 3;
+}
+
+message LiveAck {
+  uint64 tick = 1;
+  uint64 sequence = 2;
+  // false nếu có mẫu mới hơn trong cùng nhịp.
+  bool applied = 3;
+}
+
+message LiveFrame {
+  uint64 match = 1;
+  uint64 tick = 2;
+  uint64 version = 3;
+  bytes public_state = 4;
+  bool finished = 5;
 }

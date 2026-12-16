@@ -1,5 +1,9 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import {
+  LiveAckSchema,
+  type LiveFrame,
+  LiveFrameSchema,
+  LiveInputSchema,
   RoomOperation as Op,
   QueueAction,
   QueuePhase,
@@ -14,6 +18,7 @@ import {
   RoomControlSchema,
   type RoomInvitation,
   RoomInvitationSchema,
+  type RoomMatch,
   RoomRole,
   RoomViewSchema,
   SystemOp,
@@ -265,6 +270,42 @@ export class HostedRoom {
       await show(frame);
       if (signal?.aborted) return;
     }
+  }
+
+  /** Chỉ đếm ngược để hiển thị. Máy chủ chốt hạn khi giữ khóa phòng. */
+  remainingMs(match: RoomMatch): number | undefined {
+    if (match.stage !== "PLAYING" || BigInt(match.turn) === BigInt(0)) return undefined;
+    return Math.max(0, Math.ceil(Number(match.turnDeadlineMs) - this.connection.serverNow()));
+  }
+
+  playTurn(current: RoomMatch, actionId: string, command: number, payload: Uint8Array) {
+    if (current.stage !== "PLAYING" || BigInt(current.turn) <= BigInt(0)) throw new RangeError("Thiếu lượt");
+    return this.run(Op.PLAY, {
+      match: current.match,
+      play: { actionId, expectedVersion: current.version, turn: current.turn, command, payload },
+    });
+  }
+
+  /** Gửi một mẫu điều khiển hoàn chỉnh. Không tự phát lại mẫu cũ sau khi nối lại. */
+  input(match: bigint, sequence: bigint, payload: Uint8Array) {
+    if (match <= BigInt(0) || sequence <= BigInt(0) || sequence > BigInt("9223372036854775807") || payload.length > 256)
+      throw new RangeError("Mẫu điều khiển không hợp lệ");
+    return this.connection.requestMessage(
+      SystemOp.LIVE_INPUT,
+      LiveInputSchema,
+      { match, sequence, payload },
+      LiveAckSchema,
+      { room: this.roomId },
+    );
+  }
+
+  watchLive(match: bigint, receive: (frame: LiveFrame) => void, afterTick = BigInt(0)) {
+    let last = afterTick;
+    return this.connection.subscribeMessage(SystemOp.LIVE_FRAME, LiveFrameSchema, (frame, env) => {
+      if (BigInt(env.room) !== this.roomId || BigInt(frame.match) !== match || BigInt(frame.tick) <= last) return;
+      last = BigInt(frame.tick);
+      receive(frame);
+    });
   }
 
   play(match: bigint, expectedVersion: bigint, actionId: string, command: number, payload: Uint8Array) {

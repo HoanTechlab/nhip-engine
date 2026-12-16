@@ -4,6 +4,7 @@ import bzn.cell.DuelTable;
 import bzn.cell.EscrowRoutes;
 import bzn.cell.JackpotPublisher;
 import bzn.cell.LobbyRoutes;
+import bzn.cell.MatchLoop;
 import bzn.cell.RoomIngress;
 import bzn.cell.RoundRoomRoutes;
 import bzn.cell.RoundWallet;
@@ -83,6 +84,8 @@ final class RoundFixture implements AutoCloseable {
     private RuntimeNode b;
     private static final long FIRST_LOAD_ROOM = 10_000;
     private final List<Long> loadIds = new ArrayList<>();
+    private final List<MatchLoop> loops = new ArrayList<>();
+    volatile boolean clocksEnabled = true;
     private final List<RoomIngress> loadRoutes = new ArrayList<>();
     private RoundRoomRoutes roomRoutes;
     private RoundRoomRoutes counterRoutes;
@@ -158,8 +161,10 @@ final class RoundFixture implements AutoCloseable {
                 cfg.executeUpdate();
             }
         }
-        lobbyRoutes = new LobbyRoutes(nats, journalDs, clock, Map.of(
-                room + 100, new HostedRooms.Binding("test-counter", null, new CounterMatch())));
+        var matches = new java.util.HashMap<Long, HostedRooms.Binding>();
+        matches.put(room + 100, new HostedRooms.Binding("test-counter", null, new CounterMatch()));
+        var clocks = ClockFixture.create(journalDs, journal, matches);
+        lobbyRoutes = new LobbyRoutes(nats, journalDs, clock, matches);
         walletDs = dataSource(jdbcUrl, user, password, "round_wallet", "round-wallet", 20);
         WalletSchema.migrate(walletDs);
         seedWallet(players);
@@ -197,6 +202,13 @@ final class RoundFixture implements AutoCloseable {
         counterRoutes = new RoundRoomRoutes(nats, journal, room + 100, Map.of(A, a, B, b));
         instantRoutes = new RoundRoomRoutes(nats, journal, room + 200, Map.of(A, a, B, b));
         tableRoutes = new RoundRoomRoutes(nats, journal, room + 300, Map.of(A, a, B, b));
+        if (!clocks.isEmpty()) {
+            for (var runtime : nodes == 2 ? List.of(a, b) : List.of(a)) {
+                var loop = new MatchLoop(journalDs, nats, matches, runtime.node(), () -> clocksEnabled, clock);
+                loops.add(loop);
+                loadRoutes.add(new RoomIngress(nats, journal, clocks, runtime, () -> true, loop));
+            }
+        }
         if (!loadIds.isEmpty()) {
             loadRoutes.add(new RoomIngress(nats, journal, loadIds, a, () -> true));
             if (nodes == 2) loadRoutes.add(new RoomIngress(nats, journal, loadIds, b, () -> true));
@@ -217,6 +229,9 @@ final class RoundFixture implements AutoCloseable {
             awaitRoom(a, 1, true);
             for (long id : new long[] {room + 100, room + 200, room + 300}) awaitServing(a, id);
             for (long id : loadIds) awaitServing(a, id);
+        }
+        for (long id : clocks) {
+            awaitServing(nodes == 2 && B.equals(Rendezvous.winner(id, List.of(A, B))) ? b : a, id);
         }
     }
 
@@ -462,6 +477,34 @@ final class RoundFixture implements AutoCloseable {
         }
     }
 
+    /** Dừng nút đang sở hữu, không giải phóng trước quyền ghi hoặc sửa hạn trong kho. */
+    void loseClockOwner(long id) throws Exception {
+        if (loops.size() != 2 || id < 5000 || id > 5064) throw new IllegalStateException();
+        var prior = journal.head(id).orElseThrow();
+        int index = A.equals(prior.ownerNode()) ? 0 : 1;
+        var survivor = index == 0 ? b : a;
+        loadRoutes.remove(index).close();
+        loops.remove(index).close();
+        if (index == 0) {
+            a.close();
+            a = null;
+        } else {
+            b.close();
+            b = null;
+        }
+        awaitServing(survivor, id);
+        var next = journal.head(id).orElseThrow();
+        if (next.ownerEpoch() <= prior.ownerEpoch() || !survivor.node().equals(next.ownerNode())) {
+            throw new IllegalStateException("Chưa đổi chủ");
+        }
+    }
+
+    void suspendClockPlayer() throws Exception {
+        try (var c = journalDs.getConnection(); var q = c.createStatement()) {
+            q.execute("SELECT bzn_control_player(22,'SUSPEND','Thử thu hồi quyền điều khiển')");
+        }
+    }
+
     void handoff() throws Exception {
         releaseHold();
         awaitRoom(a, 1, true);
@@ -626,6 +669,7 @@ final class RoundFixture implements AutoCloseable {
         for (var route : loadRoutes.reversed()) {
             try { route.close(); } catch (Exception e) { failures.add(e); }
         }
+        for (var loop : loops) loop.close();
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
         try (var roomDb = journalDs; var leaseDb = leaseDs; var moneyDb = walletDs; var auditDb = auditDs;
              var service = wallet; var nodeA = a; var nodeB = b;

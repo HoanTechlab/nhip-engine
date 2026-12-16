@@ -57,9 +57,11 @@ public final class EventRouter {
             return;
         }
         byte[] base;
+        boolean live;
         try {
             Envelope event = Envelope.parseFrom(msg.getData());
-            if (event.getOp() == SystemOp.SYSTEM_OP_TEAM_EVENT_VALUE && (!subject.startsWith("room.")
+            live = event.getOp() == SystemOp.SYSTEM_OP_LIVE_FRAME_VALUE;
+            if ((live || event.getOp() == SystemOp.SYSTEM_OP_TEAM_EVENT_VALUE) && (!subject.startsWith("room.")
                     || event.getRoom() != id || msg.getHeaders() == null
                     || msg.getHeaders().getFirst(NatsHeaders.AUDIENCE) == null)) return;
             base = Frames.stripSeq(event);
@@ -76,6 +78,20 @@ public final class EventRouter {
             return;
         }
         String allowed = msg.getHeaders() == null ? null : msg.getHeaders().getFirst(NatsHeaders.AUDIENCE);
+        if (live) {
+            var recipients = new java.util.HashMap<String, Long>();
+            try {
+                for (String item : allowed.split(",")) {
+                    int split = item.indexOf('=');
+                    if (split < 0) recipients.put(item, -1L);
+                    else recipients.put(item.substring(0, split), Long.parseLong(item.substring(split + 1)));
+                }
+            } catch (NumberFormatException malformed) {
+                return;
+            }
+            for (Session s : f.sessions) s.live(id, base, recipients);
+            return;
+        }
         Set<String> audience = allowed == null ? null : Set.of(allowed.split(","));
         for (Session s : f.sessions) {
             if (subject.startsWith("user.")) {

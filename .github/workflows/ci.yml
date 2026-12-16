@@ -27,6 +27,15 @@ jobs:
       # Test tích hợp dùng Testcontainers (Docker có sẵn trên runner); DST chạy 1.000 seed mỗi PR.
       - run: ./gradlew build -PdstSeeds=1000 --console=plain
 
+  operations:
+    name: Kiểm bộ chấm tải và phục hồi
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -B -m unittest discover -s deploy/cell-local
+      - run: python3 -B -m unittest discover -s tools/bench/engine-local
+      - run: python3 -B -m unittest discover -s tools/bench/wallet-local
+
   client:
     name: TypeScript lint, typecheck, test
     runs-on: ubuntu-24.04

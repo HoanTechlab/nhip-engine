@@ -90,10 +90,13 @@ final class RoomMain {
                     error -> LOG.log(System.Logger.Level.WARNING, "Lỗi runtime phòng", error), region, rooms)) {
                 var routes = new ArrayList<AutoCloseable>();
                 try {
-                    routes.add(new LobbyRoutes(nats, pool, Clock.system(), catalog.matches()));
+                    var matches = catalog.matches();
+                    routes.add(new LobbyRoutes(nats, pool, Clock.system(), matches));
+                    var loop = new MatchLoop(pool, nats, matches, node, region, Clock.system());
+                    routes.add(loop);
                     var tables = catalog.tables();
                     if (!tables.isEmpty()) routes.add(new DuelTable(pool, commands, tables));
-                    routes.add(new RoomIngress(nats, journal, rooms, runtime, region));
+                    routes.add(new RoomIngress(nats, journal, rooms, runtime, region, loop));
                     nats.flush(IO_TIMEOUT);
                     runtime.start();
                     System.out.printf("ROOM_NODE_READY rooms=%d%n", rooms.size());
