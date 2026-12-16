@@ -73,7 +73,7 @@ public final class HostedRooms implements AutoCloseable {
         }
     }
 
-    private static UUID uuid(String value) {
+    static UUID uuid(String value) {
         if (value.isEmpty()) return null;
         UUID id = UUID.fromString(value);
         if (!Uuid7.isV7(id) || !id.toString().equals(value)) throw new IllegalArgumentException();
@@ -258,7 +258,7 @@ public final class HostedRooms implements AutoCloseable {
     /** Cố định trạng thái đầu và khung số 0 trong chính giao dịch mở trận. */
     private static void initialize(Connection c, long room, Binding binding) throws SQLException {
         try (var q = query(c, """
-                SELECT a.players,a.match_no,a.binding_id,a.module_id,a.rules_version FROM hosted_match a
+                SELECT a.players,a.match_no,a.binding_id,a.module_id,a.rules_version,h.team_count FROM hosted_match a
                 JOIN hosted_room h USING(room_id)
                 WHERE h.room_id=? AND h.active AND h.last_match=a.match_no AND a.mode<>'WALLET'
                     AND a.stage='PLAYING' AND a.version=0 AND a.private_state IS NULL FOR UPDATE OF a
@@ -268,7 +268,14 @@ public final class HostedRooms implements AutoCloseable {
                     || !binding.module().equals(r.getString(4)) || binding.rules().version()!=r.getInt(5)) {
                 throw new SQLException("Không có bộ luật đúng phiên bản");
             }
-            byte[] state = initial(binding.rules(), players(r));
+            var participants = players(r);
+            byte[] state = initial(binding.rules(), participants);
+            int teams = r.getInt(6);
+            if (teams > participants.size()) throw new IllegalArgumentException("Chưa đủ người cho số đội đã chọn");
+            if (teams > 0 && binding.rules() instanceof StateRules.TeamRoster policy) {
+                var assignment = policy.teams(state.clone(), participants, teams);
+                TeamChat.assign(c, room, r.getLong(2), participants, assignment, teams);
+            }
             byte[] visible = binding.rules().view(state.clone());
             if (state.length > 32768 || visible.length > 16384) throw new IllegalArgumentException();
             try (var save = query(c, """
@@ -401,13 +408,15 @@ public final class HostedRooms implements AutoCloseable {
         boolean history = cmd.getOperation() == RoomOperation.ROOM_OPERATION_HISTORY;
         try (var q = query(c, """
                 SELECT h.host_id,h.idle_seconds,h.invite_only,s.capacity,h.last_match,
-                       EXISTS(SELECT FROM duel_table WHERE room_id=h.room_id),h.season
+                       EXISTS(SELECT FROM duel_table WHERE room_id=h.room_id),h.season,
+                       h.team_count,h.replay_days
                 FROM hosted_room h JOIN room_seating s USING(room_id) WHERE h.room_id=?
                 """, room); var r = q.executeQuery()) {
             r.next();
             view.setHost(r.getLong(1)).setIdleSeconds(r.getInt(2)).setInviteOnly(r.getBoolean(3))
                     .setCapacity(r.getInt(4)).setLastMatch(r.getLong(5)).setWallet(r.getBoolean(6))
-                    .setSeason(r.getString(7)).setMode(mode(r.getBoolean(6), r.getString(7)));
+                    .setSeason(r.getString(7)).setMode(mode(r.getBoolean(6), r.getString(7)))
+                    .setTeamCount(r.getInt(8)).setReplayDays(r.getInt(9));
             if (!view.getSeason().isEmpty() && (cmd.getOperation() == RoomOperation.ROOM_OPERATION_CREATE
                     || cmd.getOperation() == RoomOperation.ROOM_OPERATION_START)) {
                 var binding = rules.get(room);

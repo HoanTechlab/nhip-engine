@@ -7,6 +7,8 @@ import {
   type QueueTicket,
   QueueTicketSchema,
   type ReplayFrame,
+  ReplayListRequestSchema,
+  ReplayListSchema,
   ReplayPageSchema,
   ReplayRequestSchema,
   RoomControlSchema,
@@ -55,6 +57,19 @@ export function parseInvitationLink(link: string): Ticket {
   const ticket = { roomId: BigInt(id), invitationId: params.get("invitation") ?? "", key: params.get("key") ?? "" };
   checkTicket(ticket);
   return ticket;
+}
+
+async function pause(ms: number, signal?: AbortSignal) {
+  if (signal?.aborted || ms <= 0) return;
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal?.addEventListener("abort", finish, { once: true });
+  });
 }
 
 export class HostedRoom {
@@ -191,6 +206,11 @@ export class HostedRoom {
     });
   }
 
+  /** Chỉ lấy những trận của tài khoản đang đăng nhập và còn trong hạn lưu. */
+  static replays(connection: Connection, beforeId = "") {
+    return connection.requestMessage(SystemOp.REPLAY_LIST, ReplayListRequestSchema, { beforeId }, ReplayListSchema);
+  }
+
   replay(match: bigint, fromFrame = BigInt(0)) {
     return this.connection.requestMessage(
       SystemOp.MATCH_REPLAY,
@@ -203,17 +223,24 @@ export class HostedRoom {
 
   /** Bắt đầu ở khung tùy chọn. Tạm dừng bằng cách ngừng đọc, tiếp tục bằng next(). */
   async *frames(match: bigint, fromFrame = BigInt(0)): AsyncGenerator<ReplayFrame> {
+    if (match <= BigInt(0) || fromFrame < BigInt(0)) throw new RangeError("Mã trận hoặc vị trí không hợp lệ");
     let next = fromFrame;
+    let previous = BigInt(0);
     for (;;) {
       const page = await this.replay(match, next);
       if (BigInt(page.roomId) !== this.roomId || BigInt(page.match) !== match || !page.frames.length)
         throw new Error("Sai bản phát lại");
       for (const frame of page.frames) {
         if (BigInt(frame.index) !== next) throw new Error("Sai thứ tự khung");
+        if (BigInt(frame.elapsedMs) < previous) throw new Error("Thời gian phát lại bị đảo");
+        previous = BigInt(frame.elapsedMs);
         yield frame;
         next += BigInt(1);
       }
-      if (BigInt(page.nextFrame) === BigInt(0)) return;
+      if (BigInt(page.nextFrame) === BigInt(0)) {
+        if (page.frames.at(-1)?.stage !== "FINISHED") throw new Error("Thiếu kết thúc trận");
+        return;
+      }
       if (BigInt(page.nextFrame) !== next) throw new Error("Thiếu khung phát lại");
     }
   }
@@ -225,25 +252,18 @@ export class HostedRoom {
   ) {
     const { speed = 1, signal } = options;
     if (!Number.isFinite(speed) || speed < 0.25 || speed > 16) throw new RangeError("Tốc độ từ 0,25 đến 16");
-    let previous: number | undefined;
+    let started: number | undefined;
     if (signal?.aborted) return;
     for await (const frame of this.frames(match, options.fromFrame)) {
       if (signal?.aborted) return;
-      const at = Number(frame.elapsedMs);
-      if (previous !== undefined && at > previous)
-        await new Promise<void>((resolve) => {
-          const finish = () => {
-            clearTimeout(timer);
-            signal?.removeEventListener("abort", finish);
-            resolve();
-          };
-          const timer = setTimeout(finish, (at - Number(previous)) / speed);
-          signal?.addEventListener("abort", finish, { once: true });
-        });
+      // Bù thời gian đọc trang và dựng khung, không cộng dồn độ trễ lên toàn trận.
+      const at = Number(frame.elapsedMs) / speed;
+      const now = globalThis.performance?.now() ?? Date.now();
+      started ??= now - at;
+      await pause(started + at - now, signal);
       if (signal?.aborted) return;
       await show(frame);
       if (signal?.aborted) return;
-      previous = at;
     }
   }
 
@@ -281,13 +301,23 @@ export class RankedQueue {
   cancel(ticket: QueueTicket) {
     return this.run(QueueAction.CANCEL, ticket);
   }
-  async join(ticket: QueueTicket) {
+  /** Chỉ chờ đổi pha. Hủy chờ cục bộ không thay người chơi hủy vé hoặc nhận lời. */
+  async wait(ticket: QueueTicket, signal?: AbortSignal) {
+    let current = ticket;
+    while (current.phase === QueuePhase.WAITING || current.phase === QueuePhase.CONFIRMED) {
+      await pause(1000, signal);
+      if (signal?.aborted) return current;
+      current = await this.poll(current);
+    }
+    return current;
+  }
+  async join(ticket: QueueTicket, nickname?: string) {
     const current = await this.poll(ticket);
     if (current.phase !== QueuePhase.MATCHED || !BigInt(current.roomId)) throw new Error("Cặp đấu chưa sẵn sàng");
     const id = BigInt(current.roomId);
-    await this.connection.joinRoom(id);
     const room = new HostedRoom(this.connection, id);
-    const view = await room.view();
+    if (!nickname) await this.connection.joinRoom(id);
+    const view = nickname ? await room.enter(nickname) : await room.view();
     if (!view.current || BigInt(view.current.match) !== BigInt(current.match)) throw new Error("Trận đã thay đổi");
     return room;
   }

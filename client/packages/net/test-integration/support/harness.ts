@@ -1,4 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   Connection,
@@ -27,6 +28,7 @@ export class Harness {
   private constructor(
     private readonly proc: ChildProcess,
     readonly ports: HarnessPorts,
+    private readonly runId: string,
   ) {}
 
   static async start(
@@ -48,7 +50,9 @@ export class Harness {
     if (mode === "journal") args.push("-PjournalHarness");
     if (mode !== "standard" && players !== 3) args.push(`-ProundPlayers=${players}`);
     if (rooms) args.push(`-PloadRooms=${rooms}`, `-PloadLanes=${lanes}`, `-PloadNodes=${nodes}`);
+    const runId = randomUUID();
     const proc = spawn("./gradlew", args, {
+      env: { ...process.env, BZN_TEST_RUN_ID: runId },
       cwd: REPO_ROOT,
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
@@ -83,7 +87,13 @@ export class Harness {
       240_000,
     );
     try {
-      return new Harness(proc, await ready);
+      const live = await ready;
+      const harness = new Harness(proc, live, runId);
+      if (testContainers(runId).length < (mode === "standard" ? 1 : 2)) {
+        await harness.stop();
+        throw new Error("Không xác định được container của phiên kiểm thử");
+      }
+      return harness;
     } catch (e) {
       killTree(proc);
       throw e;
@@ -243,7 +253,7 @@ export class Harness {
     return JSON.parse(await this.call("/round/ledger"));
   }
 
-  /** Đóng stdin để harness tự dừng, chờ thoát, rồi kiểm không còn container nào mang nhãn bzn.testcontainers. */
+  /** Đóng stdin để harness tự dừng, chờ thoát, rồi kiểm riêng mọi container của phiên này. */
   async stop(): Promise<void> {
     if (this.proc.exitCode === null && this.proc.signalCode === null) {
       const exited = new Promise<void>((resolve) => this.proc.once("exit", () => resolve()));
@@ -255,7 +265,7 @@ export class Harness {
         clearTimeout(timeout);
       }
     }
-    assertNoContainersLeft();
+    assertNoContainersLeft(this.runId);
   }
 }
 
@@ -267,11 +277,16 @@ function killTree(proc: ChildProcess): void {
   }
 }
 
-export function assertNoContainersLeft(): void {
-  const out = execFileSync("docker", ["ps", "-a", "--filter", "label=bzn.testcontainers=true", "-q"], {
-    encoding: "utf8",
-  }).trim();
-  if (out !== "") throw new Error(`container sót lại: ${out}`);
+function testContainers(runId?: string) {
+  const args = ["ps", "-a", "--filter", "label=bzn.testcontainers=true", "-q"];
+  if (runId) args.push("--filter", `label=bzn.test.run=${runId}`);
+  const ids = execFileSync("docker", args, { encoding: "utf8" }).trim();
+  return ids ? ids.split("\n") : [];
+}
+
+export function assertNoContainersLeft(runId?: string): void {
+  const remaining = testContainers(runId);
+  if (remaining.length) throw new Error(`Container sót lại ${remaining.join(", ")}`);
 }
 
 /** Cổng giả lập mạng chập chờn trên socket THẬT: chặn nối tới một URL, hoặc đóng socket hiện tại từ phía client. */

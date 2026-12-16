@@ -28,15 +28,17 @@ final class RoomMaintenance implements AutoCloseable {
         worker.scheduleWithFixedDelay(this::run, 250, 500, TimeUnit.MILLISECONDS);
     }
 
-    private int cycles;
+    private int untilCleanup = 120;
 
     private void run() {
         try {
             expire();
             publish();
-            if (++cycles % 120 == 0) {
-                try (var c = db.getConnection(); var q = c.createStatement()) {
-                    q.execute("SELECT bzn_prune_playback()");
+            if (--untilCleanup <= 0) {
+                untilCleanup = 120;
+                try (var c = db.getConnection(); var q = c.createStatement();
+                        var r = q.executeQuery("SELECT bzn_prune_playback()")) {
+                    if (r.next() && r.getBoolean(1)) untilCleanup = 1;
                 }
             }
         } catch (InterruptedException e) {

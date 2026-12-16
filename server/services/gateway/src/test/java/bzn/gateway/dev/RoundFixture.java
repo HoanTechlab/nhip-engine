@@ -236,7 +236,7 @@ final class RoundFixture implements AutoCloseable {
 
     /** Dùng lại bộ đếm để thử quyền xem và ghi điểm khi chạm ngưỡng. */
     private static final class CounterMatch implements bzn.cluster.room.StateRules.Scored,
-            bzn.cluster.room.StateRules.PlayerView {
+            bzn.cluster.room.StateRules.PlayerView, bzn.cluster.room.StateRules.TeamRoster {
         private final CounterFixture counter = new CounterFixture();
         @Override public byte[] initialState() { return counter.initialState(); }
         @Override public byte[] view(byte[] state) { return counter.view(state); }
@@ -259,6 +259,14 @@ final class RoundFixture implements AutoCloseable {
         }
 
         @Override
+        public java.util.Map<Long, Integer> teams(byte[] state, java.util.List<Long> players, int count) {
+            // Đánh số ngược để phân biệt quyền do bộ luật cấp với cách mặc định theo ghế.
+            var result = new java.util.HashMap<Long, Integer>();
+            for (int i = 0; i < players.size(); i++) result.put(players.get(i), count - i % count);
+            return result;
+        }
+
+        @Override
         public byte[] forPlayer(byte[] state, long authenticatedUser) {
             return java.nio.ByteBuffer.allocate(Long.BYTES).putLong(authenticatedUser).array();
         }
@@ -266,15 +274,15 @@ final class RoundFixture implements AutoCloseable {
 
     void teams(boolean enabled) throws Exception {
         try (var c = journalDs.getConnection();
-                var team = c.prepareStatement("UPDATE hosted_room SET team_count=? WHERE room_id=? AND NOT active");
+                var team = c.prepareStatement("SELECT bzn_competition_settings(?,?,7)");
                 var seats = c.prepareStatement("UPDATE room_seating SET capacity=? WHERE room_id=?")) {
             c.setAutoCommit(false);
-            team.setInt(1, enabled ? 2 : 0);
-            team.setLong(2, room + 100);
-            if (team.executeUpdate() != 1) throw new IllegalStateException("busy");
             seats.setInt(1, enabled ? 4 : 2);
             seats.setLong(2, room + 100);
             seats.executeUpdate();
+            team.setLong(1, room + 100);
+            team.setInt(2, enabled ? 2 : 0);
+            team.execute();
             c.commit();
         }
     }

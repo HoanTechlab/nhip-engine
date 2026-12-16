@@ -28,6 +28,14 @@ public non-sealed interface StateRules extends GameRules {
         java.util.Map<Long, Integer> scores(byte[] state, java.util.List<Long> players);
     }
 
+    /**
+     * Với trò có phe riêng, trả về đúng một số đội (1..teamCount) cho mỗi người trong danh sách đầu trận.
+     * Chỉ gọi nếu phòng đã bật chat đội. Engine chốt đội hình trong giao dịch mở trận.
+     */
+    interface TeamRoster extends Match {
+        java.util.Map<Long, Integer> teams(byte[] initial, java.util.List<Long> players, int teamCount);
+    }
+
     /** Trạng thái bền tiếp theo và phản hồi riêng cho người gửi. */
     record Transition(byte[] state, byte[] reply) {
     }

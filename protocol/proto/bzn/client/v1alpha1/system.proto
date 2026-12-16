@@ -119,6 +119,8 @@ message LobbyRoom {
   bool in_match = 18;
   RoomMode mode = 19;
   string season = 20;
+  uint32 team_count = 21;
+  uint32 replay_days = 22;
 }
 
 message SeatGroup {
@@ -353,6 +355,8 @@ message RoomView {
   RoomMode mode = 16;
   string season = 17;
   repeated MatchScore standings = 18;
+  uint32 team_count = 19;
+  uint32 replay_days = 20;
 }
 message RoomMembership {
   string membership_id = 1;
@@ -420,6 +424,9 @@ message ReplayFrame {
   uint64 version = 3;
   bytes public_state = 4;
   string stage = 5;
+  // Chỉ người chơi tương ứng nhận được lựa chọn và chênh lệch của mình trên bàn đã chốt.
+  uint32 my_choice = 6;
+  sint64 my_change = 7;
 }
 message ReplayPage {
   uint64 room_id = 1;
@@ -435,4 +442,24 @@ message ReplayPage {
   repeated ReplayFrame frames = 11;
   uint64 next_frame = 12;
   repeated MatchScore scores = 13;
+}
+message ReplayListRequest {
+  string before_id = 1;
+}
+message ReplayInfo {
+  string replay_id = 1;
+  uint64 room_id = 2;
+  uint64 match = 3;
+  string module_id = 4;
+  uint32 rules_version = 5;
+  RoomMode mode = 6;
+  string season = 7;
+  uint64 started_ms = 8;
+  uint64 duration_ms = 9;
+  uint64 expires_ms = 10;
+  uint64 frame_count = 11;
+}
+message ReplayList {
+  repeated ReplayInfo items = 1;
+  string next_before_id = 2;
 }

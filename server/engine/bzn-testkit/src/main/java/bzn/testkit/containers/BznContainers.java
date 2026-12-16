@@ -32,9 +32,15 @@ public final class BznContainers {
     private BznContainers() {
     }
 
+    private static void label(GenericContainer<?> container) {
+        container.withLabel("bzn.testcontainers", "true");
+        String run = System.getenv("BZN_TEST_RUN_ID");
+        if (run != null) container.withLabel("bzn.test.run", java.util.UUID.fromString(run).toString());
+    }
+
     public static PostgreSQLContainer postgres() {
         PostgreSQLContainer c = new PostgreSQLContainer(DockerImageName.parse(POSTGRES_IMAGE));
-        c.withLabel("bzn.testcontainers", "true");
+        label(c);
         c.withCommand("postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "max_connections=200");
         c.withCreateContainerCmdModifier(cmd -> cmd.getHostConfig()
                 .withPublishAllPorts(false)
@@ -45,7 +51,7 @@ public final class BznContainers {
     /** NATS có JetStream (lệnh {@code -js}); lấy địa chỉ bằng {@link #natsUrl}. Port 4222 chỉ bind 127.0.0.1. */
     public static GenericContainer<?> nats() {
         GenericContainer<?> c = new GenericContainer<>(DockerImageName.parse(NATS_IMAGE));
-        c.withLabel("bzn.testcontainers", "true");
+        label(c);
         c.withCommand("-js");
         c.withExposedPorts(4222);
         c.waitingFor(Wait.forLogMessage(".*Server is ready.*", 1));
@@ -75,7 +81,7 @@ public final class BznContainers {
     public static PostgreSQLContainer postgresForLoad(int cpus, String sharedBuffers, boolean fsync,
                                                      String... extraSettings) {
         PostgreSQLContainer c = new PostgreSQLContainer(DockerImageName.parse(POSTGRES_IMAGE));
-        c.withLabel("bzn.testcontainers", "true");
+        label(c);
         java.util.List<String> args = new java.util.ArrayList<>(java.util.List.of("postgres",
                 "-c", "max_connections=300", "-c", "shared_buffers=" + sharedBuffers,
                 "-c", "max_wal_size=8GB", "-c", "checkpoint_timeout=15min", "-c", "track_wal_io_timing=on",
@@ -118,7 +124,7 @@ public final class BznContainers {
     public static GenericContainer<?> tigerbeetle(int cpus, String cacheGrid, boolean stableHostPort,
                                                   boolean memoryDisk) {
         GenericContainer<?> c = new GenericContainer<>(DockerImageName.parse(TIGERBEETLE_IMAGE));
-        c.withLabel("bzn.testcontainers", "true");
+        label(c);
         String file = "/data/0_0.tigerbeetle";
         // Khởi động lại container giữ nguyên tệp dữ liệu: chỉ format khi chưa có.
         c.withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint("/bin/sh"));

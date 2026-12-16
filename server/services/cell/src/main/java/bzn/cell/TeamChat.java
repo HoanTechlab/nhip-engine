@@ -18,11 +18,35 @@ import io.nats.client.Message;
 import io.nats.client.impl.Headers;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import javax.sql.DataSource;
 
 /** Đội được chốt theo ghế ở đầu trận. Không nhận mã đội hoặc danh sách người nhận từ khách. */
 final class TeamChat {
     private TeamChat() { }
+
+    static Integer[] validate(List<Long> players, Map<Long, Integer> assignment, int teams) {
+        if (assignment == null || !assignment.keySet().equals(new HashSet<>(players))
+                || assignment.values().stream().anyMatch(id -> id == null || id < 1 || id > teams)
+                || new HashSet<>(assignment.values()).size() != teams) {
+            throw new IllegalArgumentException("Đội hình thiếu người, dư người hoặc sai số đội");
+        }
+        return players.stream().map(assignment::get).toArray(Integer[]::new);
+    }
+
+    static void assign(Connection c, long room, long match, List<Long> players,
+                       Map<Long, Integer> assignment, int teams) throws SQLException {
+        Integer[] numbers = validate(players, assignment, teams);
+        try (var q = query(c, """
+                UPDATE hosted_team t SET team=x.number
+                  FROM unnest(?::bigint[], ?::int[]) AS x(player,number)
+                 WHERE t.room_id=? AND t.match_no=? AND t.user_id=x.player
+                """, c.createArrayOf("bigint", players.toArray()), c.createArrayOf("integer", numbers), room, match)) {
+            if (q.executeUpdate() != players.size()) throw new SQLException("Thiếu thành viên trong trận");
+        }
+    }
 
     static void describe(Connection c, long room, RoomMatch.Builder match, long user) throws SQLException {
         try (var q = query(c, """

@@ -30,6 +30,7 @@ public final class LobbyRoutes implements AutoCloseable {
                    m.jackpot_id, m.fee_code, coalesce(d.finished,m.completed_rounds) AS completed_rounds,
                    m.cancelled_rounds, s.capacity, x.room_id IS NOT NULL AS hosted,
                    x.host_id IS NOT NULL AS occupied,x.invite_only,x.active,coalesce(x.season,'') AS season,
+                   x.team_count,x.replay_days,
                    l.expires_at > statement_timestamp() AS live, f.room_id IS NOT NULL AS fault,
                    (SELECT bzn_dr_admission_state()) AS admission
               FROM game_room_catalog m JOIN room_head h USING(room_id)
@@ -100,6 +101,8 @@ public final class LobbyRoutes implements AutoCloseable {
                         submit(inbox, seats, frame.getRoom(), () -> hosted.handle(message, frame, user));
                 case SystemOp.SYSTEM_OP_MATCHMAKING_VALUE ->
                         submit(inbox, seats, -user, () -> hosted.matchmake(message, frame, user));
+                case SystemOp.SYSTEM_OP_REPLAY_LIST_VALUE ->
+                        submit(inbox, seats, -user, () -> MatchReplay.list(db, message, frame, user));
                 case SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE ->
                         submit(inbox, seats, -user, () -> MatchReplay.page(db, message, frame, user));
                 case SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE ->
@@ -142,6 +145,7 @@ public final class LobbyRoutes implements AutoCloseable {
         } catch (InvalidProtocolBufferException | IllegalArgumentException e) {
             return error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
         } catch (SQLException e) {
+            if ("BZ024".equals(e.getSQLState())) return error(ErrorCode.ERROR_CODE_STALE_STATE);
             return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
         }
     }
@@ -167,6 +171,7 @@ public final class LobbyRoutes implements AutoCloseable {
                             .setArchetype(r.getString("archetype")).setGameId(r.getLong("game_id"))
                             .setRulesVersion(r.getInt("rules_version")).setNotice(r.getString("notice"))
                             .setSeatCapacity(r.getInt("capacity"))
+                            .setTeamCount(r.getInt("team_count")).setReplayDays(r.getInt("replay_days"))
                             .setMode(HostedRooms.mode(r.getInt("currency") != 0 || !"state".equals(r.getString("archetype")),
                                     r.getString("season"))).setSeason(r.getString("season"))
                             .setHosted(r.getBoolean("hosted")).setOccupied(r.getBoolean("occupied"))
