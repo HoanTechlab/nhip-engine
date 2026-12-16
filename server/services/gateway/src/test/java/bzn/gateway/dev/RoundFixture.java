@@ -252,13 +252,30 @@ final class RoundFixture implements AutoCloseable {
         @Override
         public java.util.Map<Long, Integer> scores(byte[] state, java.util.List<Long> players) {
             var points = new java.util.HashMap<Long, Integer>();
-            for (long player : players) points.put(player, java.nio.ByteBuffer.wrap(state).getInt(4));
+            int score = java.nio.ByteBuffer.wrap(state).getInt(4);
+            for (long player : players) points.put(player, score);
+            if (score == 128) points.put(players.getFirst(), score + 1);
             return points;
         }
 
         @Override
         public byte[] forPlayer(byte[] state, long authenticatedUser) {
             return java.nio.ByteBuffer.allocate(Long.BYTES).putLong(authenticatedUser).array();
+        }
+    }
+
+    void teams(boolean enabled) throws Exception {
+        try (var c = journalDs.getConnection();
+                var team = c.prepareStatement("UPDATE hosted_room SET team_count=? WHERE room_id=? AND NOT active");
+                var seats = c.prepareStatement("UPDATE room_seating SET capacity=? WHERE room_id=?")) {
+            c.setAutoCommit(false);
+            team.setInt(1, enabled ? 2 : 0);
+            team.setLong(2, room + 100);
+            if (team.executeUpdate() != 1) throw new IllegalStateException("busy");
+            seats.setInt(1, enabled ? 4 : 2);
+            seats.setLong(2, room + 100);
+            seats.executeUpdate();
+            c.commit();
         }
     }
 
@@ -306,7 +323,7 @@ final class RoundFixture implements AutoCloseable {
     /** Chỉ dùng trong tiến trình thử. Đợi các tác vụ nền xả xong rồi dựng lại từ ảnh trước tải. */
     String walletAudit() throws Exception {
         long started = System.nanoTime();
-        long deadline = started + Duration.ofSeconds(15).toNanos();
+        long deadline = started + Duration.ofSeconds(soak() ? 900 : 15).toNanos();
         try (var c = walletDs.getConnection(); var sql = c.createStatement()) {
             while (true) {
                 try (var r = sql.executeQuery("""
@@ -464,6 +481,10 @@ final class RoundFixture implements AutoCloseable {
         }
     }
 
+    private static boolean soak() {
+        return System.getenv("BZN_SOAK_SECONDS") != null;
+    }
+
     private void seedWallet(int players) throws Exception {
         try (var c = walletDs.getConnection();
              var aggregate = c.prepareStatement("SELECT bzn_wallet_open_aggregate(?, ?, ?, ?)");
@@ -483,7 +504,7 @@ final class RoundFixture implements AutoCloseable {
                 player.setLong(1, PLAYER);
                 player.setLong(2, PLAYER + players - 1);
                 player.setInt(3, currency);
-                player.setLong(4, currency == VIN ? 1_000 : 80);
+                player.setLong(4, currency == VIN ? (soak() ? 100_000 : 1_000) : 80);
                 player.setObject(5, AccountIds.external(GAME, currency));
                 player.execute();
             }

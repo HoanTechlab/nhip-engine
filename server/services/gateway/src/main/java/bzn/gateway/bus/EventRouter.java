@@ -59,6 +59,9 @@ public final class EventRouter {
         byte[] base;
         try {
             Envelope event = Envelope.parseFrom(msg.getData());
+            if (event.getOp() == SystemOp.SYSTEM_OP_TEAM_EVENT_VALUE && (!subject.startsWith("room.")
+                    || event.getRoom() != id || msg.getHeaders() == null
+                    || msg.getHeaders().getFirst(NatsHeaders.AUDIENCE) == null)) return;
             base = Frames.stripSeq(event);
             if (subject.startsWith("user.") && event.getOp() == SystemOp.SYSTEM_OP_ROOM_REMOVED_VALUE) {
                 long room = event.getRoom();

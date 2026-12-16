@@ -1,12 +1,24 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import {
   RoomOperation as Op,
+  QueueAction,
+  QueuePhase,
+  QueueRequestSchema,
+  type QueueTicket,
+  QueueTicketSchema,
+  type ReplayFrame,
+  ReplayPageSchema,
+  ReplayRequestSchema,
   RoomControlSchema,
   type RoomInvitation,
   RoomInvitationSchema,
   RoomRole,
   RoomViewSchema,
   SystemOp,
+  type TeamChatEvent,
+  TeamChatEventSchema,
+  TeamChatHistorySchema,
+  TeamChatRequestSchema,
 } from "@bzn/protocol";
 import type { Connection } from "./connection.js";
 
@@ -137,7 +149,146 @@ export class HostedRoom {
   vote(match: bigint, voteId: string, yes: boolean) {
     return this.run(yes ? Op.YES : Op.NO, { match, voteId });
   }
+  teamChat(match: bigint, text: string) {
+    return this.connection.requestMessage(
+      SystemOp.TEAM_CHAT,
+      TeamChatRequestSchema,
+      { match, text },
+      TeamChatEventSchema,
+      { room: this.roomId },
+    );
+  }
+
+  removeTeamMessage(match: bigint, removeMessageId: bigint) {
+    return this.connection.requestMessage(
+      SystemOp.TEAM_CHAT,
+      TeamChatRequestSchema,
+      { match, removeMessageId },
+      TeamChatEventSchema,
+      { room: this.roomId },
+    );
+  }
+
+  teamHistory(match: bigint) {
+    return this.connection.requestMessage(
+      SystemOp.TEAM_HISTORY,
+      TeamChatRequestSchema,
+      { match },
+      TeamChatHistorySchema,
+      { room: this.roomId },
+    );
+  }
+
+  watchTeam(match: bigint, receive: (event: TeamChatEvent) => void) {
+    return this.connection.subscribeMessage(SystemOp.TEAM_EVENT, TeamChatEventSchema, (event, env) => {
+      if (
+        BigInt(env.room) === this.roomId &&
+        BigInt(event.match) === match &&
+        event.message &&
+        BigInt(event.message.roomId) === this.roomId
+      )
+        receive(event);
+    });
+  }
+
+  replay(match: bigint, fromFrame = BigInt(0)) {
+    return this.connection.requestMessage(
+      SystemOp.MATCH_REPLAY,
+      ReplayRequestSchema,
+      { match, fromFrame },
+      ReplayPageSchema,
+      { room: this.roomId },
+    );
+  }
+
+  /** Bắt đầu ở khung tùy chọn. Tạm dừng bằng cách ngừng đọc, tiếp tục bằng next(). */
+  async *frames(match: bigint, fromFrame = BigInt(0)): AsyncGenerator<ReplayFrame> {
+    let next = fromFrame;
+    for (;;) {
+      const page = await this.replay(match, next);
+      if (BigInt(page.roomId) !== this.roomId || BigInt(page.match) !== match || !page.frames.length)
+        throw new Error("Sai bản phát lại");
+      for (const frame of page.frames) {
+        if (BigInt(frame.index) !== next) throw new Error("Sai thứ tự khung");
+        yield frame;
+        next += BigInt(1);
+      }
+      if (BigInt(page.nextFrame) === BigInt(0)) return;
+      if (BigInt(page.nextFrame) !== next) throw new Error("Thiếu khung phát lại");
+    }
+  }
+
+  async playback(
+    match: bigint,
+    show: (frame: ReplayFrame) => void | Promise<void>,
+    options: { fromFrame?: bigint; speed?: number; signal?: AbortSignal } = {},
+  ) {
+    const { speed = 1, signal } = options;
+    if (!Number.isFinite(speed) || speed < 0.25 || speed > 16) throw new RangeError("Tốc độ từ 0,25 đến 16");
+    let previous: number | undefined;
+    if (signal?.aborted) return;
+    for await (const frame of this.frames(match, options.fromFrame)) {
+      if (signal?.aborted) return;
+      const at = Number(frame.elapsedMs);
+      if (previous !== undefined && at > previous)
+        await new Promise<void>((resolve) => {
+          const finish = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, (at - Number(previous)) / speed);
+          signal?.addEventListener("abort", finish, { once: true });
+        });
+      if (signal?.aborted) return;
+      await show(frame);
+      if (signal?.aborted) return;
+      previous = at;
+    }
+  }
+
   play(match: bigint, expectedVersion: bigint, actionId: string, command: number, payload: Uint8Array) {
     return this.run(Op.PLAY, { match, play: { actionId, expectedVersion, command, payload } });
+  }
+}
+
+/** Dùng một phòng mẫu để xác định trò, phiên bản luật và mùa do máy chủ công bố. */
+export class RankedQueue {
+  constructor(
+    private readonly connection: Connection,
+    readonly referenceRoom: bigint,
+  ) {}
+
+  private run(action: QueueAction, ticket?: QueueTicket, nickname = "") {
+    return this.connection.requestMessage(
+      SystemOp.MATCHMAKING,
+      QueueRequestSchema,
+      { action, nickname, ticketId: ticket?.ticketId ?? "", offerId: ticket?.offerId ?? "" },
+      QueueTicketSchema,
+      { room: this.referenceRoom },
+    );
+  }
+
+  find(nickname: string) {
+    return this.run(QueueAction.FIND, undefined, nickname);
+  }
+  poll(ticket: QueueTicket) {
+    return this.run(QueueAction.POLL, ticket);
+  }
+  accept(ticket: QueueTicket) {
+    return this.run(QueueAction.ACCEPT, ticket);
+  }
+  cancel(ticket: QueueTicket) {
+    return this.run(QueueAction.CANCEL, ticket);
+  }
+  async join(ticket: QueueTicket) {
+    const current = await this.poll(ticket);
+    if (current.phase !== QueuePhase.MATCHED || !BigInt(current.roomId)) throw new Error("Cặp đấu chưa sẵn sàng");
+    const id = BigInt(current.roomId);
+    await this.connection.joinRoom(id);
+    const room = new HostedRoom(this.connection, id);
+    const view = await room.view();
+    if (!view.current || BigInt(view.current.match) !== BigInt(current.match)) throw new Error("Trận đã thay đổi");
+    return room;
   }
 }

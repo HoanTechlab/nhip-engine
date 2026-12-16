@@ -64,6 +64,7 @@ export class Harness {
         for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
           const line = buf.slice(0, i).trim();
           buf = buf.slice(i + 1);
+          if (lines.length >= 300) lines.shift();
           lines.push(line);
           if (line.startsWith("DEV_HARNESS_READY ")) {
             ports = JSON.parse(line.slice("DEV_HARNESS_READY ".length)) as HarnessPorts;
@@ -71,7 +72,10 @@ export class Harness {
           }
         }
       });
-      proc.stderr?.on("data", (d: Buffer) => lines.push(`[stderr] ${d.toString("utf8").trimEnd()}`));
+      proc.stderr?.on("data", (d: Buffer) => {
+        if (lines.length >= 300) lines.shift();
+        lines.push(`[stderr] ${d.toString("utf8").trimEnd()}`);
+      });
       proc.on("exit", (code) => reject(new Error(`harness thoát sớm (mã ${code}):\n${lines.join("\n")}`)));
     });
     const timer = setTimeout(
@@ -145,6 +149,10 @@ export class Harness {
 
   async enableHosted() {
     await this.call("/round/hosted");
+  }
+
+  async teams(enabled: boolean) {
+    await this.call("/round/teams", { enabled });
   }
 
   async startSeason() {

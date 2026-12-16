@@ -9,6 +9,10 @@ import bzn.gateway.bus.NatsHeaders;
 import bzn.gateway.bus.Subjects;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.MatchScore;
+import bzn.protocol.client.v1alpha1.QueueAction;
+import bzn.protocol.client.v1alpha1.QueuePhase;
+import bzn.protocol.client.v1alpha1.QueueRequest;
+import bzn.protocol.client.v1alpha1.QueueTicket;
 import bzn.protocol.client.v1alpha1.RoomMode;
 import bzn.protocol.client.v1alpha1.RoomBallot;
 import bzn.protocol.client.v1alpha1.RoomControl;
@@ -164,6 +168,9 @@ public final class HostedRooms implements AutoCloseable {
                     int code = r.getInt(1);
                     if (code != 0) return error(ErrorCode.forNumber(code));
                 }
+                if (op == RoomOperation.ROOM_OPERATION_START || op == RoomOperation.ROOM_OPERATION_YES) {
+                    initialize(c, room, rules.get(room));
+                }
                 if (play) {
                     ErrorCode failure = play(c, room, user, cmd, view);
                     if (failure != null) return error(failure);
@@ -189,6 +196,87 @@ public final class HostedRooms implements AutoCloseable {
                     .build().toByteArray());
         }
         return Envelope.newBuilder().setBody(view.build().toByteString()).build();
+    }
+
+    Envelope matchmake(Message message, Envelope frame, long user)
+            throws SQLException, InvalidProtocolBufferException {
+        if (frame.getRoom() <= 0 || frame.getBody().size() > 512) throw new IllegalArgumentException();
+        var input = QueueRequest.parseFrom(frame.getBody());
+        var op = input.getAction();
+        if (op == QueueAction.UNRECOGNIZED || op == QueueAction.QUEUE_ACTION_UNSPECIFIED) {
+            throw new IllegalArgumentException();
+        }
+        if (bzn.core.id.GuestIds.isGuest(user)) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+        try (var c = db.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                if (!RequestUser.allowed(c, user, message)) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                try (var q = query(c, "SELECT bzn_queue(?,?,?,?,?,?,?)", frame.getRoom(), user,
+                        RequestUser.issued(message), op.name().substring("QUEUE_ACTION_".length()),
+                        nickname(input.getNickname()), uuid(input.getTicketId()), uuid(input.getOfferId()));
+                        var rows = q.executeQuery()) {
+                    rows.next();
+                    int code = rows.getInt(1);
+                    if (code != 0) return error(ErrorCode.forNumber(code));
+                }
+                var ticket = QueueTicket.newBuilder();
+                try (var q = query(c, """
+                        SELECT t.ticket_id,t.phase,t.offer_id,t.expires_at,t.assigned_room,t.match_no,
+                               s.rating,bzn_search_radius(t.entered_at),t.module_id,t.rules_version,t.season
+                        FROM ranked_ticket t JOIN ranked_skill s USING(module_id,rules_version,season,user_id)
+                        WHERE t.user_id=?
+                        """, user); var r = q.executeQuery()) {
+                    if (!r.next()) throw new SQLException("Thiếu vé tìm trận");
+                    var phase = QueuePhase.valueOf("QUEUE_PHASE_" + r.getString(2));
+                    ticket.setTicketId(r.getString(1)).setPhase(phase).setRating(r.getInt(7)).setRange(r.getInt(8))
+                            .setModuleId(r.getString(9)).setRulesVersion(r.getInt(10)).setSeason(r.getString(11));
+                    if (r.getString(3) != null) ticket.setOfferId(r.getString(3));
+                    if (phase == QueuePhase.QUEUE_PHASE_MATCHED) {
+                        ticket.setRoomId(r.getLong(5)).setMatch(r.getLong(6));
+                    } else if (phase == QueuePhase.QUEUE_PHASE_WAITING || phase == QueuePhase.QUEUE_PHASE_OFFERED
+                            || phase == QueuePhase.QUEUE_PHASE_CONFIRMED) {
+                        ticket.setExpiresMs(r.getTimestamp(4).getTime());
+                    }
+                }
+                if (ticket.getRoomId() > 0) {
+                    var binding = rules.get(ticket.getRoomId());
+                    if (binding == null || !(binding.rules() instanceof StateRules.Scored)
+                            || !binding.module().equals(ticket.getModuleId())
+                            || binding.rules().version() != ticket.getRulesVersion()) {
+                        return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
+                    }
+                    initialize(c, ticket.getRoomId(), binding);
+                }
+                c.commit();
+                return Envelope.newBuilder().setBody(ticket.build().toByteString()).build();
+            } finally {
+                c.rollback();
+            }
+        }
+    }
+
+    /** Cố định trạng thái đầu và khung số 0 trong chính giao dịch mở trận. */
+    private static void initialize(Connection c, long room, Binding binding) throws SQLException {
+        try (var q = query(c, """
+                SELECT a.players,a.match_no,a.binding_id,a.module_id,a.rules_version FROM hosted_match a
+                JOIN hosted_room h USING(room_id)
+                WHERE h.room_id=? AND h.active AND h.last_match=a.match_no AND a.mode<>'WALLET'
+                    AND a.stage='PLAYING' AND a.version=0 AND a.private_state IS NULL FOR UPDATE OF a
+                """, room); var r = q.executeQuery()) {
+            if (!r.next()) return;
+            if (binding == null || !Objects.equals(binding.pin(), r.getObject(3))
+                    || !binding.module().equals(r.getString(4)) || binding.rules().version()!=r.getInt(5)) {
+                throw new SQLException("Không có bộ luật đúng phiên bản");
+            }
+            byte[] state = initial(binding.rules(), players(r));
+            byte[] visible = binding.rules().view(state.clone());
+            if (state.length > 32768 || visible.length > 16384) throw new IllegalArgumentException();
+            try (var save = query(c, """
+                    UPDATE hosted_match SET private_state=?,public_state=? WHERE room_id=? AND match_no=?
+                    """, state, visible, room, r.getLong(2))) {
+                save.executeUpdate();
+            }
+        }
     }
 
     private ErrorCode play(Connection c, long room, long user, RoomControl input, RoomView.Builder view)
@@ -247,6 +335,11 @@ public final class HostedRooms implements AutoCloseable {
             var scores = Map.copyOf(scorer.scores(next.state().clone(), roster));
             if (!scores.keySet().equals(java.util.Set.copyOf(roster))) throw new IllegalArgumentException();
             score(c, room, input.getMatch(), binding, season, scores);
+            if (!season.isEmpty()) {
+                try (var applied = query(c, "SELECT bzn_apply_rating(?,?)", room, input.getMatch())) {
+                    applied.execute();
+                }
+            }
         }
         long version = cmd.getExpectedVersion() + 1;
         try (var q = query(c, "INSERT INTO hosted_action VALUES(?,?,?,?,?,?,?)", id, room, input.getMatch(), user,
@@ -394,7 +487,10 @@ public final class HostedRooms implements AutoCloseable {
                                 .setUserId(rows.getLong(1)).setPoints(rows.getInt(2)).setPlayed(1));
                     }
                     view.addHistory(match);
-                } else view.setCurrent(match);
+                } else {
+                    if (players.contains(user)) TeamChat.describe(c, room, match, user);
+                    view.setCurrent(match);
+                }
             }
         }
     }

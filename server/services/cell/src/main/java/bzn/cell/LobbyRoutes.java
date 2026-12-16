@@ -98,6 +98,12 @@ public final class LobbyRoutes implements AutoCloseable {
                 }
                 case SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE, SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE ->
                         submit(inbox, seats, frame.getRoom(), () -> hosted.handle(message, frame, user));
+                case SystemOp.SYSTEM_OP_MATCHMAKING_VALUE ->
+                        submit(inbox, seats, -user, () -> hosted.matchmake(message, frame, user));
+                case SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE ->
+                        submit(inbox, seats, -user, () -> MatchReplay.page(db, message, frame, user));
+                case SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE ->
+                        submit(inbox, chat, frame.getRoom(), () -> TeamChat.handle(db, nats, message, frame, user));
                 case SystemOp.SYSTEM_OP_TABLE_VALUE ->
                         submit(inbox, seats, frame.getRoom(), () -> DuelTable.handle(db, message, frame, user));
                 case SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE ->

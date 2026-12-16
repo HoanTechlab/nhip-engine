@@ -195,6 +195,10 @@ public final class DevHarness {
                     round.enableHosted();
                     yield "done";
                 }
+                case "/round/teams" -> {
+                    round.teams(Boolean.parseBoolean(need(q, "enabled")));
+                    yield "done";
+                }
                 case "/round/season" -> {
                     round.startSeason();
                     yield "done";
