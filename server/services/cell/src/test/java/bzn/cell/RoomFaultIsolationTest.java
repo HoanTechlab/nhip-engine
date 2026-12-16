@@ -37,6 +37,8 @@ import bzn.testkit.containers.BznContainers;
 import bzn.wallet.WalletSchema;
 import bzn.wallet.api.TxState;
 import bzn.wallet.pg.PgWalletService;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -78,8 +80,8 @@ class RoomFaultIsolationTest {
     private static final Uuid7Generator IDS = Uuid7Generator.system();
     private static final long DEADLINE = Clock.system().millis() + TimeUnit.HOURS.toMillis(1);
     private static final PostgreSQLContainer PG = BznContainers.postgres();
-    private static PGSimpleDataSource journalDb;
-    private static PGSimpleDataSource walletDb;
+    private static HikariDataSource journalDb;
+    private static HikariDataSource walletDb;
     private static JdbcJournalStore journal;
     private static PgWalletService wallet;
 
@@ -90,13 +92,13 @@ class RoomFaultIsolationTest {
     @BeforeAll
     static void start() throws Exception {
         PG.start();
-        journalDb = dataSource(PG.getDatabaseName());
+        journalDb = dataSource(PG.getDatabaseName(), 2_000);
         try (var c = journalDb.getConnection(); var s = c.createStatement()) {
             s.execute("CREATE DATABASE fault_wallet");
         }
         JournalSchema.migrate(journalDb);
         journal = new JdbcJournalStore(journalDb);
-        walletDb = dataSource("fault_wallet");
+        walletDb = dataSource("fault_wallet", 3_000);
         WalletSchema.migrate(walletDb);
         try (var c = walletDb.getConnection(); var s = c.createStatement()) {
             s.execute("SELECT bzn_wallet_open_aggregate(2, 1, 1, true)");
@@ -113,6 +115,8 @@ class RoomFaultIsolationTest {
         if (wallet != null) {
             wallet.close();
         }
+        if (walletDb != null) walletDb.close();
+        if (journalDb != null) journalDb.close();
         PG.stop();
     }
 
@@ -570,7 +574,9 @@ class RoomFaultIsolationTest {
         }
     }
 
-    private static PGSimpleDataSource dataSource(String db) {
+    // Giống RoomMain và WalletMain, tái sử dụng kết nối. Tránh mở phiên PostgreSQL mới
+    // cho từng nhịp gia hạn và mỗi lần kiểm tra trạng thái cách nhau 20 ms trên máy ít CPU.
+    private static HikariDataSource dataSource(String db, int waitMillis) {
         var ds = new PGSimpleDataSource();
         ds.setURL(PG.getJdbcUrl());
         ds.setDatabaseName(db);
@@ -578,7 +584,12 @@ class RoomFaultIsolationTest {
         ds.setPassword(PG.getPassword());
         ds.setConnectTimeout(3);
         ds.setSocketTimeout(3);
-        return ds;
+        var config = new HikariConfig();
+        config.setDataSource(ds);
+        config.setMinimumIdle(0);
+        config.setMaximumPoolSize(12);
+        config.setConnectionTimeout(waitMillis);
+        return new HikariDataSource(config);
     }
 
     /** Luật thử: cửa 1 thắng (trả gấp đôi), cửa 2 thua. Lỗi bật/tắt được để mô phỏng bản luật hỏng rồi bản đã sửa. */
