@@ -15,6 +15,12 @@ def sample():
 
 
 class GradeTest(unittest.TestCase):
+    def test_lab_cannot_be_submitted_as_service(self):
+        r = sample()
+        r["backend"] = "journal-lab"
+        with self.assertRaisesRegex(ValueError, "Bộ ghi thử"):
+            grade(r, "q1", 512, 10200, True, 7200, "full")
+
     def test_full(self):
         grade(sample(), "q1", 512, 10200, True, 7200, "full")
         for change in (lambda w: w.pop(), lambda w: w[5].update(p99=20),

@@ -86,6 +86,8 @@ public final class CellDrill {
     private final AtomicLong lastOkNanos = new AtomicLong();
     private final ConcurrentLinkedQueue<long[]> latencyChunks = new ConcurrentLinkedQueue<>();
     private volatile PgWalletService service;
+    private LabJournal lab;
+    private AtomicLongArray expectedPot;
     private long startNanos;
     private long runEnd;
 
@@ -218,7 +220,9 @@ public final class CellDrill {
             }
             WalletResult res;
             try {
-                res = service.submitScheduled(r, t0).get(Math.min(timeLeft, TimeUnit.SECONDS.toNanos(30)), TimeUnit.NANOSECONDS);
+                var reply = lab == null ? service.submitScheduled(r, t0) : lab.submit(r);
+                if (lab != null) lab.checkWriter();
+                res = reply.get(Math.min(timeLeft, TimeUnit.SECONDS.toNanos(30)), TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
                 res = WalletResult.of(WalletStatus.OUTCOME_UNKNOWN);
             }
@@ -273,6 +277,7 @@ public final class CellDrill {
                 return null;
             }
             model.addAndGet(i, win - bet);
+            if (expectedPot != null) expectedPot.addAndGet(cur - 1, spin.contribution());
             acked.add(spin.txId(), TxState.COMMITTED);
             okNow();
             return DrillMix.of(true, cur);
@@ -370,6 +375,63 @@ public final class CellDrill {
         out("DRILL_METRICS " + service.metrics());
         out("DRILL_STAGES " + service.metrics().stages());
         verify(seconds, rate > 0 ? 0 : clients, lanes, runSeconds, stall[0], stall[1], verifyTimeoutS, fixed);
+    }
+
+    // Phép thử độc lập. Giữ nguyên bộ phát, cơ cấu, cách tính trễ và biên nhận của bài đo dịch vụ.
+    static void journalTrial(WalletDb db, int trial, int seconds, int rate, int batch, int linger) throws Exception {
+        var drill = new CellDrill(db, "balanced");
+        drill.players = 5000;
+        if (trial == 1) LabJournal.initialize(db, FIRST, drill.players, INITIAL);
+        drill.model = new AtomicLongArray(drill.players * 2);
+        for (int i = 0; i < drill.model.length(); i++) drill.model.set(i, INITIAL);
+        drill.expectedPot = new AtomicLongArray(2);
+        try (var receipts = new DrillReceipts((long) seconds * rate)) {
+            drill.acked = receipts;
+            FixedRateResult fixed;
+            try (var writer = LabJournal.recover(db, trial)) {
+                drill.lab = writer;
+                writer.start(batch, linger, () -> {});
+                fixed = drill.runFixed(seconds, rate, 384, new DrillWindows(seconds, rate));
+                writer.checkWriter();
+            }
+            drill.lab = null;
+            long start = System.nanoTime();
+            try (var reader = LabJournal.recover(db, trial)) {
+                long replayMs = (System.nanoTime() - start) / 1_000_000;
+                drill.checkJournal(reader.recovered());
+                out(String.format(Locale.ROOT,
+                        "LAB_RESULT {\"backend\":\"journal-lab\",\"trial\":%d,\"seconds\":%d,\"players\":%d,"
+                        + "\"batches\":%d,\"replayMs\":%d,\"okOps\":%d,\"ackedTx\":%d,\"retries\":%d,"
+                        + "\"rejected\":%d,\"errors\":%d,\"unresolvedAccounts\":%d,\"verifiedTx\":%d,"
+                        + "\"latencyMs\":%s,\"fixedRate\":%s}",
+                        trial, seconds, drill.players, reader.batches(), replayMs, drill.ok.get(), receipts.count(),
+                        drill.retries.get(), drill.rejected.get(), drill.errors.get(), drill.unresolved.size(),
+                        reader.recovered().size(), fixed.samples.walletJson(),
+                        fixed.samples.json(rate, 384, fixed.sent, drill.okInWindow.get(), drill.overloaded.get())));
+            }
+        }
+    }
+
+    private void checkJournal(LabLedger ledger) throws Exception {
+        if (ledger.size() != acked.count()) throw new IllegalStateException("Lệch số giao dịch");
+        for (var chunk = acked.next(); !chunk.isEmpty(); chunk = acked.next()) {
+            for (var item : chunk) {
+                if (ledger.state(item.getKey()) != item.getValue()) throw new IllegalStateException("Sai biên nhận");
+            }
+        }
+        for (int cur = 0; cur < 2; cur++) {
+            long delta = 0;
+            for (int i = cur; i < model.length(); i += 2) {
+                if (ledger.held(i) != 0 || ledger.available(i) != model.get(i)) {
+                    throw new IllegalStateException("Lệch tiền người chơi");
+                }
+                delta = Math.addExact(delta, model.get(i) - INITIAL);
+            }
+            if (ledger.pot(cur) != expectedPot.get(cur)
+                    || Math.addExact(delta, Math.addExact(ledger.house(cur), ledger.pot(cur))) != 0) {
+                throw new IllegalStateException("Lệch quỹ hoặc hũ");
+            }
+        }
     }
 
     private void startWindow(int seconds) {
