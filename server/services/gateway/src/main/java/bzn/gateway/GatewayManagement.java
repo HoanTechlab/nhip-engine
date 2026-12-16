@@ -50,6 +50,9 @@ final class GatewayManagement extends SimpleChannelInboundHandler<FullHttpReques
                 + "\nbzn_gateway_replies_total " + m.replies.sum()
                 + "\nbzn_gateway_request_timeouts_total " + m.requestTimeouts.sum()
                 + "\nbzn_gateway_rate_limited_total " + m.rateLimited.sum()
+                + "\nbzn_gateway_rate_abuse_closed_total " + m.rateAbuseClosed.sum()
+                + "\nbzn_gateway_connections_rejected_total " + m.connectionsRejected.sum()
+                + "\nbzn_gateway_sessions_rejected_total " + m.sessionsRejected.sum()
                 + "\nbzn_gateway_resume_failed_total " + m.resumesFailed.sum()
                 + "\nbzn_gateway_processing_p99_seconds " + m.total.quantileNanos(990) / 1_000_000_000.0 + "\n";
     }

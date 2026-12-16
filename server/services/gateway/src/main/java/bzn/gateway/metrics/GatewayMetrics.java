@@ -19,6 +19,9 @@ public final class GatewayMetrics {
     public final LongAdder commands = new LongAdder();
     public final LongAdder replies = new LongAdder();
     public final LongAdder rateLimited = new LongAdder();
+    public final LongAdder rateAbuseClosed = new LongAdder();
+    public final LongAdder connectionsRejected = new LongAdder();
+    public final LongAdder sessionsRejected = new LongAdder();
     public final LongAdder authFailures = new LongAdder();
     public final LongAdder slowClientsClosed = new LongAdder();
     public final LongAdder idleClosed = new LongAdder();
@@ -28,6 +31,8 @@ public final class GatewayMetrics {
 
     public String summary() {
         return "commands=" + commands.sum() + " replies=" + replies.sum() + " rateLimited=" + rateLimited.sum()
+                + " rateAbuseClosed=" + rateAbuseClosed.sum() + " connectionsRejected=" + connectionsRejected.sum()
+                + " sessionsRejected=" + sessionsRejected.sum()
                 + " authFailures=" + authFailures.sum() + " slowClosed=" + slowClientsClosed.sum()
                 + " idleClosed=" + idleClosed.sum() + " timeouts=" + requestTimeouts.sum()
                 + " resumeOk=" + resumesOk.sum() + " resumeFailed=" + resumesFailed.sum()

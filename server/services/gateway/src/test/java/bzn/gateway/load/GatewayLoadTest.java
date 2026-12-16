@@ -74,6 +74,7 @@ class GatewayLoadTest {
             // Đo tải: không để giới hạn tần suất hay idle timeout làm sai kết quả.
             pb.environment().put("BZN_GW_RATE_BURST", "1000000");
             pb.environment().put("BZN_GW_RATE_PER_SECOND", "1000000");
+            pb.environment().put("BZN_GW_MAX_CONNECTIONS", String.valueOf(connections + 1000));
             pb.environment().put("BZN_GW_IDLE_TIMEOUT_MS", "3600000");
             pb.environment().put("BZN_GW_REQUEST_TIMEOUT_MS", "5000");
             pb.redirectError(ProcessBuilder.Redirect.INHERIT);

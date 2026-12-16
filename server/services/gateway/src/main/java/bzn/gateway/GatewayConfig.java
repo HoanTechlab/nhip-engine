@@ -32,6 +32,8 @@ public record GatewayConfig(
         int rateBurst,
         int ratePerSecond,
         int maxRoomsPerSession,
+        int maxConnections,
+        int maxSessionsPerUser,
         int drainWaitMs) {
 
     public enum TransportKind { AUTO, IO_URING, EPOLL, NIO }
@@ -44,6 +46,9 @@ public record GatewayConfig(
             }
         } catch (UnknownHostException e) {
             throw new IllegalArgumentException("bindHost không hợp lệ: " + bindHost, e);
+        }
+        if (maxConnections < 1 || maxSessionsPerUser < 1) {
+            throw new IllegalArgumentException("giới hạn kết nối và phiên phải dương");
         }
     }
 
@@ -79,6 +84,10 @@ public record GatewayConfig(
         public int rateBurst = 60;
         public int ratePerSecond = 30;
         public int maxRoomsPerSession = 16;
+        /** Số kết nối WebSocket tối đa trên một gateway; vượt thì từ chối sau bắt tay. */
+        public int maxConnections = 100_000;
+        /** Số phiên tối đa của một tài khoản trên một gateway, tính cả phiên đang chờ nối lại. */
+        public int maxSessionsPerUser = 8;
         public int drainWaitMs = 3_000;
 
         Builder(String natsUrl, JWKSet jwks) {
@@ -91,7 +100,7 @@ public record GatewayConfig(
                     ioThreads, natsDispatchers, maxFrameBytes, heartbeatMs, idleTimeoutMs, authTimeoutMs,
                     requestTimeoutMs, resumeBufferEvents, resumeRetentionMs, sweepIntervalMs, writeLowWatermark,
                     writeHighWatermark, slowClientGraceMs, maxPendingWriteBytes, rateBurst, ratePerSecond,
-                    maxRoomsPerSession, drainWaitMs);
+                    maxRoomsPerSession, maxConnections, maxSessionsPerUser, drainWaitMs);
         }
     }
 }

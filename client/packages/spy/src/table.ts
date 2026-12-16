@@ -374,9 +374,13 @@ function ballot(s: Screen, match: RoomMatch) {
   const row = wrap("row manage");
   if (!match.players.includes(s.me)) return row;
   const vote = s.view.vote;
+  // Người đã rời ván không còn phiếu; máy chủ chỉ chờ những người chơi còn trong phòng.
+  const voters = match.players.filter((id) =>
+    s.view.members.some((m) => m.userId === id && m.role === RoomRole.PLAYER),
+  );
   if (!vote)
     row.append(
-      note("Cần cả bàn đồng ý để hủy kết quả."),
+      note("Cần mọi người còn trong ván đồng ý để hủy kết quả."),
       action(s, "Xin chơi lại", () => s.room.propose(match.match, "RESTART"), "small bare"),
       action(s, "Xin dừng ván", () => s.room.propose(match.match, "STOP"), "small bare"),
     );
@@ -385,9 +389,9 @@ function ballot(s: Screen, match: RoomMatch) {
       note(
         (vote.proposal === RoomOperation.STOP ? "Dừng ván" : "Chơi lại từ đầu") +
           " và hủy kết quả · " +
-          vote.approvals.length +
+          vote.approvals.filter((id) => voters.includes(id)).length +
           "/" +
-          match.players.length +
+          voters.length +
           " đồng ý",
       ),
     );

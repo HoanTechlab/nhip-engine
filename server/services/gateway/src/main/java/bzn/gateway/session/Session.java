@@ -209,6 +209,11 @@ public final class Session {
         return out != null;
     }
 
+    /** Đã từng gắn kết nối, nay rớt và đang chờ nối lại. Phiên vừa tạo chưa gắn kết nối không tính. */
+    public synchronized boolean awaitingResume() {
+        return out == null && detachedAtNanos != 0 && !closed;
+    }
+
     public synchronized boolean detachedLongerThan(long nowNanos, long retentionMs) {
         return out == null && detachedAtNanos != 0 && nowNanos - detachedAtNanos > retentionMs * 1_000_000L;
     }

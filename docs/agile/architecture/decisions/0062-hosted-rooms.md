@@ -22,3 +22,5 @@ Một nhóm bạn chơi nhiều trận trong cùng phòng, có thể mời ngư�
 Mỗi lần thay đổi đều cần giao dịch trên kho phòng. Đổi lại, hai cổng cùng nhận lệnh của một tài khoản dùng chung nguồn quyền. Phát thay đổi phòng có thể gộp nhiều lần trong một nhịp. Máy khách lấy lại ảnh hiện tại sau khi kết nối lại. Thông báo trực tuyến có thể trễ khi hàng chờ đông. Giới hạn 256 thành viên, 128 lời mời còn hiệu lực và ba trận mỗi trang lịch sử. Cần đo riêng tải ghi của phòng có chủ trước khi công bố sức tải.
 
 Xem [hướng dẫn sử dụng](../../../LOBBY.md) và [kết quả kiểm thử](../../sprints/ENGINE-HOSTED-2026-12-16.md).
+
+Yêu cầu toàn bộ danh sách thi đấu đồng ý ở trận không tiền được sửa ở [0068](0068-vote-active-roster.md).

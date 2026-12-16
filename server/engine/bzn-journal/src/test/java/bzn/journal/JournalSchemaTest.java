@@ -480,6 +480,69 @@ class JournalSchemaTest {
     }
 
     @Test
+    void departedPlayerDoesNotBlockStopVote() throws SQLException {
+        try (var c = connect(); var s = c.createStatement()) {
+            hosted(s, 95830);
+            c.setAutoCommit(false);
+            s.execute("""
+                    SELECT bzn_hosted_begin(95830,1,ARRAY[1,2,3]::bigint[]);
+                    SELECT bzn_hosted_remove(95830,3,'EXIT')
+                    """);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_room WHERE room_id=95830 AND active AND abandon_at IS NULL"))
+                    .isOne();
+            assertThat(scalar(s, "SELECT bzn_hosted_vote(95830,1,1,'STOP',NULL)")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_vote WHERE room_id=95830 AND status='OPEN'")).isOne();
+            assertThat(scalar(s, """
+                    SELECT bzn_hosted_vote(95830,2,1,'YES',(SELECT vote_id FROM hosted_vote WHERE room_id=95830))
+                    """)).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_vote WHERE room_id=95830 AND status='APPROVED'")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE room_id=95830 AND stage='STOPPED'")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_room WHERE room_id=95830 AND NOT active")).isOne();
+            c.commit();
+        }
+    }
+
+    @Test
+    void lastHoldoutLeavingSettlesOpenStopVote() throws SQLException {
+        try (var c = connect(); var s = c.createStatement()) {
+            hosted(s, 95831);
+            c.setAutoCommit(false);
+            s.execute("""
+                    SELECT bzn_hosted_begin(95831,1,ARRAY[1,2,3]::bigint[]);
+                    SELECT bzn_hosted_vote(95831,1,1,'STOP',NULL);
+                    SELECT bzn_hosted_vote(95831,2,1,'YES',(SELECT vote_id FROM hosted_vote WHERE room_id=95831))
+                    """);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_vote WHERE room_id=95831 AND status='OPEN'")).isOne();
+            assertThat(scalar(s, "SELECT bzn_hosted_remove(95831,3,'EXIT')::int")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_vote WHERE room_id=95831 AND status='APPROVED'")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE room_id=95831 AND stage='STOPPED'")).isOne();
+            c.commit();
+        }
+    }
+
+    @Test
+    void soleRemainingPlayerStopsAtOnceButCannotRestartWithoutTheRoster() throws SQLException {
+        try (var c = connect(); var s = c.createStatement()) {
+            hosted(s, 95832);
+            c.setAutoCommit(false);
+            s.execute("""
+                    SELECT bzn_hosted_begin(95832,1,ARRAY[1,2]::bigint[]);
+                    SELECT bzn_hosted_remove(95832,2,'EXIT');
+                    SAVEPOINT restart
+                    """);
+            // Mã khác 0 làm Java hoàn tác cả lệnh; ở đây hoàn tác bằng savepoint.
+            assertThat(scalar(s, "SELECT bzn_hosted_vote(95832,1,1,'RESTART',NULL)")).isEqualTo(12);
+            s.execute("ROLLBACK TO SAVEPOINT restart");
+            assertThat(scalar(s, "SELECT bzn_hosted_act(95832,2,'YES',0,NULL,NULL,NULL,1,NULL,NULL,false,0,NULL)"))
+                    .isEqualTo(4);
+            assertThat(scalar(s, "SELECT bzn_hosted_vote(95832,1,1,'STOP',NULL)")).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_vote WHERE room_id=95832 AND status='APPROVED'")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE room_id=95832 AND stage='STOPPED'")).isOne();
+            c.commit();
+        }
+    }
+
+    @Test
     void absentRosterCanResumeBeforeAbandonmentAndCannotLeaveAnOrphanRoom() throws SQLException {
         try (var c = connect(); var s = c.createStatement()) {
             hosted(s, 95803);

@@ -100,6 +100,10 @@ class GatewayIntegrationTest {
     }
 
     private Gateway gateway(Consumer<GatewayConfig.Builder> tweak) throws Exception {
+        return gateway(tweak, Clock.system());
+    }
+
+    private Gateway gateway(Consumer<GatewayConfig.Builder> tweak, Clock clock) throws Exception {
         GatewayConfig.Builder b = GatewayConfig.builder(natsUrl, keys.publicJwks());
         b.port = 0;
         b.gatewayId = "gw-" + IDS.incrementAndGet();
@@ -107,7 +111,7 @@ class GatewayIntegrationTest {
         b.resumeRetentionMs = 30_000;
         b.drainWaitMs = 2000;
         tweak.accept(b);
-        Gateway g = Gateway.start(b.build(), Clock.system());
+        Gateway g = Gateway.start(b.build(), clock);
         gateways.add(g);
         return g;
     }
@@ -399,6 +403,96 @@ class GatewayIntegrationTest {
             }
         }
         assertThat(limited).isGreaterThan(15);
+    }
+
+    @Test
+    void floodInterleavedWithRefillsIsClosed() throws Exception {
+        // Đồng hồ đơn điệu tiến 20 µs mỗi lần đọc: cứ vài chục khung bị chặn lại có một token, khung đó qua được.
+        // Trước đây khung hợp lệ xoá số đếm nên kết nối gửi tràn không bao giờ bị ngắt.
+        var ticks = new AtomicLong();
+        Clock stepping = new Clock() {
+            @Override
+            public long millis() {
+                return Clock.system().millis();
+            }
+
+            @Override
+            public long nanos() {
+                return ticks.addAndGet(20_000);
+            }
+        };
+        Gateway g = gateway(b -> {
+            b.rateBurst = 4;
+            b.ratePerSecond = 200;
+        }, stepping);
+        TestClient c = client(g);
+        loginSynced(c, newId());
+        Envelope ping = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_PING_VALUE).setRid(1).build();
+        try {
+            for (int i = 0; i < 5_000; i++) {
+                c.sendRaw(ping);
+            }
+        } catch (RuntimeException closedWhileSending) {
+            // Gateway đã đóng kết nối giữa chừng.
+        }
+        assertThat(c.awaitClosed(10_000)).isEqualTo(1008);
+        assertThat(g.metrics().rateAbuseClosed.sum()).isEqualTo(1);
+    }
+
+    @Test
+    void connectionCapRejectsAfterHandshakeAndFreesSlotOnClose() throws Exception {
+        Gateway g = gateway(b -> b.maxConnections = 2);
+        TestClient first = client(g);
+        first.hello();
+        client(g).hello();
+        TestClient extra = client(g);
+        assertThat(extra.awaitClosed(5000)).isEqualTo(1013);
+        assertThat(g.metrics().connectionsRejected.sum()).isEqualTo(1);
+
+        first.drop();
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        TestClient next = null;
+        while (System.nanoTime() < deadline) {
+            next = client(g);
+            if (next.awaitClosed(300) == null) {
+                break;
+            }
+        }
+        assertThat(next).isNotNull();
+        assertThat(loginSynced(next, newId()).getSessionId()).isNotEmpty();
+    }
+
+    @Test
+    void sessionCapKeepsLiveDevicesAndEvictsDetachedSessions() throws Exception {
+        Gateway g = gateway(b -> b.maxSessionsPerUser = 2);
+        long user = newId();
+        TestClient a = client(g);
+        AuthResponse first = loginSynced(a, user);
+        loginSynced(client(g), user);
+
+        TestClient third = client(g);
+        third.hello();
+        Envelope rejected = third.call(SystemOp.SYSTEM_OP_AUTH_VALUE, 0,
+                bzn.protocol.client.v1alpha1.AuthRequest.newBuilder().setAccessToken(keys.token(user, 60_000)).build()
+                        .toByteString());
+        assertThat(rejected.getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_RATE_LIMITED);
+        assertThat(rejected.getError().getRetryAfterMs()).isPositive();
+        assertThat(third.awaitClosed(3000)).isEqualTo(1013);
+        assertThat(g.metrics().sessionsRejected.sum()).isEqualTo(1);
+
+        // Phiên rớt mạng đang chờ nối lại nhường chỗ cho thiết bị mới.
+        a.drop();
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (g.registryForTest().get(first.getSessionId()).isAttached() && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        loginSynced(client(g), user);
+        assertThat(g.registryForTest().get(first.getSessionId())).isNull();
+        assertThat(g.sessionCount()).isEqualTo(2);
+        TestClient late = client(g);
+        late.hello();
+        Envelope resume = late.resume(first.getSessionId(), first.getResumeToken(), 0);
+        assertThat(resume.getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_RESUME_FAILED);
     }
 
     @Test

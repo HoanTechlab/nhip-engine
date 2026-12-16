@@ -39,6 +39,7 @@ import io.netty.util.concurrent.GlobalEventExecutor;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -58,6 +59,8 @@ public final class Gateway implements AutoCloseable {
     private final Transport transport;
     private final GatewayMetrics metrics = new GatewayMetrics();
     private final SessionRegistry registry = new SessionRegistry();
+    /** Kết nối đã qua bắt tay WebSocket và được nhận; khác kênh TCP của kiểm tra sức khỏe. */
+    private final AtomicInteger sockets = new AtomicInteger();
     private final String instance = java.util.UUID.randomUUID().toString();
     private long generation;
     private final JwtVerifier verifier;
@@ -259,6 +262,44 @@ public final class Gateway implements AutoCloseable {
 
     public Transport transport() {
         return transport;
+    }
+
+    /** Giữ một chỗ kết nối WebSocket; false khi gateway đã đầy. */
+    boolean admitConnection() {
+        if (sockets.incrementAndGet() <= config.maxConnections()) {
+            return true;
+        }
+        sockets.decrementAndGet();
+        metrics.connectionsRejected.increment();
+        return false;
+    }
+
+    void releaseConnection() {
+        sockets.decrementAndGet();
+    }
+
+    /**
+     * Chừa chỗ cho một phiên mới của tài khoản. Bỏ các phiên đang chờ nối lại, cũ nhất trước. Nếu các phiên còn lại
+     * đều đang có kết nối thì từ chối phiên mới, không đá thiết bị đang chơi. Hai lần AUTH đồng thời của cùng tài
+     * khoản có thể vượt ngưỡng thêm một phiên.
+     */
+    boolean reserveSession(long userId) {
+        var existing = registry.ofUser(userId);
+        int excess = existing.size() - (config.maxSessionsPerUser() - 1);
+        for (Session s : existing) {
+            if (excess <= 0) {
+                break;
+            }
+            if (s.awaitingResume()) {
+                dropSession(s);
+                excess--;
+            }
+        }
+        if (excess <= 0) {
+            return true;
+        }
+        metrics.sessionsRejected.increment();
+        return false;
     }
 
     /** Huỷ phiên: bỏ đăng ký sự kiện và đóng kết nối nếu còn. */
