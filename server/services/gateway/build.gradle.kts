@@ -66,6 +66,7 @@ tasks.register<JavaExec>("devHarness") {
     systemProperty("bzn.test.soak", providers.environmentVariable("BZN_SOAK_SECONDS")
         .map { (it.toLongOrNull() ?: 0L) > 0 }.getOrElse(false))
     val players = providers.gradleProperty("roundPlayers").getOrElse("3")
+    systemProperty("bzn.test.clockRooms", providers.gradleProperty("clockRooms").getOrElse("0"))
     val rooms = providers.gradleProperty("loadRooms").getOrElse("0")
     val nodes = providers.gradleProperty("loadNodes").getOrElse("1")
     val lanes = providers.gradleProperty("loadLanes").getOrElse("1")

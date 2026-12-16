@@ -159,6 +159,12 @@ public final class HostedRooms implements AutoCloseable {
             try {
                 if (!RequestUser.allowed(c, user, message)) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
                 boolean play = op == RoomOperation.ROOM_OPERATION_PLAY;
+                if ((op == RoomOperation.ROOM_OPERATION_STOP || op == RoomOperation.ROOM_OPERATION_RESTART
+                        || op == RoomOperation.ROOM_OPERATION_YES) && rules.containsKey(room)
+                        && rules.get(room).rules() instanceof StateRules.Timed
+                        && MatchClock.overdue(c, room, user, membership(message))) {
+                    return error(ErrorCode.ERROR_CODE_STALE_STATE);
+                }
                 String action = play ? "VIEW" : op.name().substring("ROOM_OPERATION_".length());
                 try (var q = query(c, "SELECT bzn_hosted_act(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         room, user, action, cmd.getTarget(), cmd.getRole().name().substring("ROOM_ROLE_".length()),
@@ -270,6 +276,7 @@ public final class HostedRooms implements AutoCloseable {
             }
             var participants = players(r);
             byte[] state = initial(binding.rules(), participants);
+            MatchClock.open(c, room, r.getLong(2), binding.rules(), participants, state);
             int teams = r.getInt(6);
             if (teams > participants.size()) throw new IllegalArgumentException("Chưa đủ người cho số đội đã chọn");
             if (teams > 0 && binding.rules() instanceof StateRules.TeamRoster policy) {
@@ -308,19 +315,34 @@ public final class HostedRooms implements AutoCloseable {
         byte[] state;
         String season;
         List<Long> roster;
+        long version;
+        Long shared = null;
+        long epoch;
         try (var q = query(c, """
-                SELECT a.players,a.private_state,a.version,a.module_id,a.rules_version,a.binding_id,a.season
-                FROM hosted_match a JOIN room_module m USING(room_id)
+                SELECT a.players,a.private_state,a.version,a.module_id,a.rules_version,a.binding_id,a.season,
+                       a.turn_no,a.turn_player,a.turn_version,
+                       a.due_ms IS NULL OR a.due_ms<=floor(extract(epoch FROM clock_timestamp())*1000),
+                       a.tick_hz,h.owner_epoch
+                FROM hosted_match a JOIN room_module m USING(room_id) JOIN room_head h USING(room_id)
                 WHERE a.room_id=? AND a.match_no=? AND a.stage='PLAYING' AND ?=ANY(a.players)
                   AND m.binding_id IS NOT DISTINCT FROM a.binding_id
                   AND m.module_id=a.module_id AND m.rules_version=a.rules_version
                   AND NOT EXISTS(SELECT FROM room_faulted WHERE room_id=a.room_id)
-                  AND EXISTS(SELECT FROM room_head h JOIN node_lease l ON l.node_id=h.owner_node
-                        WHERE h.room_id=a.room_id AND l.expires_at>clock_timestamp())
-                FOR SHARE OF m
+                  AND EXISTS(SELECT FROM node_lease l WHERE l.node_id=h.owner_node AND l.expires_at>clock_timestamp())
+                FOR SHARE OF m,h
                 """, room, input.getMatch(), user); var r = q.executeQuery()) {
             if (!r.next()) return ErrorCode.ERROR_CODE_PERMISSION_DENIED;
-            if (r.getLong(3) != cmd.getExpectedVersion()) return ErrorCode.ERROR_CODE_STALE_STATE;
+            version = r.getLong(3);
+            epoch = r.getLong(13);
+            if (game instanceof StateRules.Realtime || r.getInt(12) != 0) return ErrorCode.ERROR_CODE_PERMISSION_DENIED;
+            if (game instanceof StateRules.Timed) {
+                ErrorCode failure = MatchClock.check(c, room, input.getMatch(), user, cmd,
+                        version, r.getLong(8), r.getLong(9), r.getLong(10), r.getBoolean(11));
+                if (failure != null) return failure;
+                if (r.getLong(9) == 0) shared = cmd.getTurn();
+            } else if (version != cmd.getExpectedVersion() || cmd.getTurn() != 0 || r.getLong(8) != 0) {
+                return ErrorCode.ERROR_CODE_STALE_STATE;
+            }
             if (!binding.module().equals(r.getString(4)) || game.version() != r.getInt(5)
                     || !Objects.equals(binding.pin(), r.getObject(6))) return ErrorCode.ERROR_CODE_UNAVAILABLE;
             state = r.getBytes(2);
@@ -329,32 +351,58 @@ public final class HostedRooms implements AutoCloseable {
             if (state == null) state = initial(game, roster);
         }
         var next = game.apply(state, user, cmd.getCommand(), cmd.getPayload().toByteArray());
-        var visible = game.view(next.state().clone());
-        boolean finished = game instanceof StateRules.Match match && match.finished(next.state().clone());
-        if (next.state().length > 32768 || visible.length > 16384 || next.reply().length > 16384) {
-            throw new IllegalArgumentException();
+        if (next.reply().length > 16384) throw new IllegalArgumentException();
+        if (!transition(c, room, input.getMatch(), version, user, binding, roster, season, next.state(),
+                cmd.getTurn(), shared == null)) return ErrorCode.ERROR_CODE_STALE_STATE;
+        try (var q = query(c, """
+                INSERT INTO hosted_action(action_id,room_id,match_no,user_id,request_hash,version,reply,shared_turn)
+                VALUES(?,?,?,?,?,?,?,?)
+                """, id, room, input.getMatch(), user, hash, version + 1, next.reply(), shared)) {
+            q.executeUpdate();
         }
-        try (var q = query(c, "SELECT bzn_match_update(?,?,?,?,?,?,?)", room, input.getMatch(),
-                cmd.getExpectedVersion(), user, visible, next.state(), finished); var r = q.executeQuery()) {
-            if (!r.next() || !r.getBoolean(1)) return ErrorCode.ERROR_CODE_STALE_STATE;
+        if (game instanceof StateRules.Timed) {
+            try (var q = query(c, """
+                    SELECT FROM room_head h JOIN node_lease l ON l.node_id=h.owner_node
+                    WHERE h.room_id=? AND h.owner_epoch=? AND l.expires_at>clock_timestamp()
+                    """, room, epoch); var r = q.executeQuery()) {
+                if (!r.next()) return ErrorCode.ERROR_CODE_ROOM_MOVED;
+            }
         }
-        if (finished && game instanceof StateRules.Scored scorer) {
-            var scores = Map.copyOf(scorer.scores(next.state().clone(), roster));
+        view.setReceipt(StateReceipt.newBuilder().setVersion(version + 1).setPayload(ByteString.copyFrom(next.reply())));
+        return null;
+    }
+
+    /** Cả lệnh và hết giờ đều ở trong giao dịch đã khóa hosted_room. Máy chủ không gia hạn phiên người chơi. */
+    static boolean transition(Connection c, long room, long match, long version, Long user, Binding binding,
+                              List<Long> roster, String season, byte[] state, long turn, boolean mustAdvance)
+            throws SQLException {
+        var game = binding.rules();
+        var visible = game.view(state.clone());
+        boolean finished = game instanceof StateRules.Match policy && policy.finished(state.clone());
+        if (state.length > 32768 || visible.length > 16384) throw new IllegalArgumentException();
+        try (var q = query(c, "SELECT bzn_match_update(?,?,?,?,?,?,?)", room, match,
+                version, user, visible, state, finished); var r = q.executeQuery()) {
+            if (!r.next() || !r.getBoolean(1)) return false;
+        }
+        if (finished) finish(c, room, match, binding, season, roster, state);
+        else if (game instanceof StateRules.Timed timed) {
+            MatchClock.advance(c, room, match, timed, roster, state, turn, mustAdvance);
+        }
+        return true;
+    }
+
+    static void finish(Connection c, long room, long match, Binding binding, String season, List<Long> roster,
+                       byte[] state) throws SQLException {
+        if (binding.rules() instanceof StateRules.Scored scorer) {
+            var scores = Map.copyOf(scorer.scores(state.clone(), roster));
             if (!scores.keySet().equals(java.util.Set.copyOf(roster))) throw new IllegalArgumentException();
-            score(c, room, input.getMatch(), binding, season, scores);
+            score(c, room, match, binding, season, scores);
             if (!season.isEmpty()) {
-                try (var applied = query(c, "SELECT bzn_apply_rating(?,?)", room, input.getMatch())) {
+                try (var applied = query(c, "SELECT bzn_apply_rating(?,?)", room, match)) {
                     applied.execute();
                 }
             }
         }
-        long version = cmd.getExpectedVersion() + 1;
-        try (var q = query(c, "INSERT INTO hosted_action VALUES(?,?,?,?,?,?,?)", id, room, input.getMatch(), user,
-                hash, version, next.reply())) {
-            q.executeUpdate();
-        }
-        view.setReceipt(StateReceipt.newBuilder().setVersion(version).setPayload(ByteString.copyFrom(next.reply())));
-        return null;
     }
 
     // Ghi điểm cùng lần chuyển trạng thái cuối. Thứ tự tăng dần tránh khóa chéo hai bảng cùng mùa.
@@ -395,7 +443,7 @@ public final class HostedRooms implements AutoCloseable {
         }
     }
 
-    private static List<Long> players(ResultSet r) throws SQLException {
+    static List<Long> players(ResultSet r) throws SQLException {
         return List.of((Long[]) r.getArray("players").getArray());
     }
 
@@ -486,7 +534,16 @@ public final class HostedRooms implements AutoCloseable {
                         .setVersion(r.getLong("version")).setStage(r.getString("stage"))
                         .setStartedMs(r.getTimestamp("started_at").getTime()).setModuleId(r.getString("module_id"))
                         .setRulesVersion(r.getInt("rules_version")).setPublicState(ByteString.copyFrom(visible));
-                if (r.getTimestamp("ended_at") != null) match.setEndedMs(r.getTimestamp("ended_at").getTime());
+                match.setTickHz(r.getInt("tick_hz")).setTick(r.getLong("tick_no"));
+                if (r.getTimestamp("ended_at") != null) {
+                    match.setEndedMs(r.getTimestamp("ended_at").getTime());
+                } else if (r.getLong("turn_no") > 0) {
+                    match.setTurn(r.getLong("turn_no")).setTurnPlayer(r.getLong("turn_player"))
+                            .setTurnDeadlineMs(r.getLong("due_ms"));
+                } else if (match.getTickHz() > 0 && players.contains(user)) {
+                    var sequences = (Long[]) r.getArray("input_sequences").getArray();
+                    match.setInputSequence(sequences[players.indexOf(user)]);
+                }
                 match.setMode(RoomMode.valueOf("ROOM_MODE_" + r.getString("mode"))).setSeason(r.getString("season"));
                 if (history) {
                     try (var scores = query(c, """

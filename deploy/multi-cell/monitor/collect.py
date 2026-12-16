@@ -45,6 +45,10 @@ LEFT JOIN node_lease n ON n.node_id = h.owner_node AND n.cell = p.active_cell
                       AND n.expires_at > statement_timestamp()
 WHERE n.node_id IS NULL;
 SELECT count(*) FROM room_faulted;
+SELECT count(*) FILTER (WHERE tick_hz=0),count(*) FILTER (WHERE tick_hz>0),
+       greatest(0,extract(epoch FROM statement_timestamp())-(min(due_ms) FILTER (WHERE tick_hz=0))/1000.0),
+       greatest(0,extract(epoch FROM statement_timestamp())-(min(due_ms) FILTER (WHERE tick_hz>0))/1000.0)
+FROM hosted_match WHERE stage='PLAYING' AND due_ms IS NOT NULL;
 """
 
 LEDGER_SQL = """
@@ -80,8 +84,14 @@ def sql(database, query):
 
 
 def room_samples():
-    cell_a, cell_b, unowned, faulted = sql("journal", ROOM_SQL)
+    cell_a, cell_b, unowned, faulted, clocks = sql("journal", ROOM_SQL)
     samples = [("bzn_rooms_unowned", {}, int(unowned)), ("bzn_rooms_faulted", {}, int(faulted))]
+    turns, live, overdue, delayed = clocks.split("|")
+    for mode, active, lag in [("turn", turns, overdue), ("live", live, delayed)]:
+        samples += [
+            ("bzn_match_clocks", {"mode": mode}, int(active)),
+            ("bzn_match_clock_lag_seconds", {"mode": mode}, float(lag)),
+        ]
     for cell_row in (cell_a, cell_b):
         cell, nodes, owners = cell_row.split("|")
         samples += [

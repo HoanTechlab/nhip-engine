@@ -598,7 +598,7 @@ public final class CellDrill {
         List<String> violations = db.violations();
         long[] lat = latencies();
         String result = String.format(Locale.ROOT,
-                "{\"seconds\":%d,\"clients\":%d,\"lanes\":%d,\"players\":%d,\"runSeconds\":%.1f,"
+                "{\"backend\":\"wallet\",\"seconds\":%d,\"clients\":%d,\"lanes\":%d,\"players\":%d,\"runSeconds\":%.1f,"
                         + "\"okOps\":%d,\"okPerSec\":%.0f,\"retries\":%d,\"rejected\":%d,\"errors\":%d,"
                         + "\"ackedTx\":%d,\"missingAckedTx\":%d,\"missingExamples\":%s,"
                         + "\"ackStateMismatches\":%d,\"ackStateExamples\":%s,"

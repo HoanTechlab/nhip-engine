@@ -186,7 +186,9 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         }
         int op = env.getOp();
 
-        int wait = (session != null ? session.limiter : preAuthLimiter).tryAcquire(t0);
+        var limit = session == null ? preAuthLimiter
+                : op == SystemOp.SYSTEM_OP_LIVE_INPUT_VALUE ? session.liveLimiter : session.limiter;
+        int wait = limit.tryAcquire(t0);
         if (wait > 0) {
             gw.metrics().rateLimited.increment();
             send(Frames.error(op, env.getRid(), env.getRoom(), ErrorCode.ERROR_CODE_RATE_LIMITED,
@@ -233,7 +235,8 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                  SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE, SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE,
                  SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE,
                  SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE,
-                 SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE, SystemOp.SYSTEM_OP_REPLAY_LIST_VALUE -> true;
+                 SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE, SystemOp.SYSTEM_OP_REPLAY_LIST_VALUE,
+                 SystemOp.SYSTEM_OP_LIVE_INPUT_VALUE -> true;
             default -> false;
         };
     }
@@ -250,6 +253,14 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> onRoomJoin(env, t0);
             case SystemOp.SYSTEM_OP_MATCHMAKING_VALUE, SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE -> forward(env, Subjects.LOBBY, false, t0, null);
             case SystemOp.SYSTEM_OP_MATCH_REPLAY_VALUE, SystemOp.SYSTEM_OP_REPLAY_LIST_VALUE -> forward(env, Subjects.LOBBY, true, t0, null);
+            case SystemOp.SYSTEM_OP_LIVE_INPUT_VALUE -> {
+                if (session.membership(env.getRoom()) == null || env.getBody().size() > 288) {
+                    send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_PERMISSION_DENIED,
+                            "invalid live channel", 0));
+                } else {
+                    forwardToRoom(env, false, t0, null);
+                }
+            }
             case SystemOp.SYSTEM_OP_TEAM_CHAT_VALUE, SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE -> {
                 if (session.membership(env.getRoom()) == null) {
                     send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_PERMISSION_DENIED,

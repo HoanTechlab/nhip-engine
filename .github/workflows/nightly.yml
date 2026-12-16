@@ -20,3 +20,22 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew test -PdstSeeds=10000 --rerun --console=plain
+
+  match-clock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm generate
+      - run: ss -ltnH
+      - run: pnpm --dir client/packages/net exec vitest run -c vitest.integration.config.ts test-integration/live-clock.it.ts

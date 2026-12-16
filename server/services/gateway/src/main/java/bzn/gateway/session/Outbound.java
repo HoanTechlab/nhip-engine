@@ -6,6 +6,8 @@ public interface Outbound {
     /** Gửi một khung nhị phân đã mã hoá; không chặn. */
     void send(byte[] frame);
 
+    default void live(byte[] frame) { send(frame); }
+
     /** Gửi khung đóng WebSocket kèm mã trạng thái (RFC 6455) rồi đóng. */
     void closeWith(int status, String reason);
 

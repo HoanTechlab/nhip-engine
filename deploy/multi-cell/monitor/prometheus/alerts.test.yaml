@@ -122,3 +122,18 @@ tests:
             exp_annotations: {summary: "Có phòng bị cô lập vì luật hoặc bất biến lỗi, đang giữ quyền chủ chờ sửa"}
       - eval_time: 30s
         alertname: BznRoomFaulted
+
+  - interval: 5s
+    input_series:
+      - series: bzn_match_clock_lag_seconds{mode="live"}
+        values: '0 1.2 1.5 1.6 0'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: BznMatchClockStalled
+      - eval_time: 15s
+        alertname: BznMatchClockStalled
+        exp_alerts:
+          - exp_labels: {mode: live, severity: critical}
+            exp_annotations: {summary: "Đồng hồ trận live chậm trên 1 giây"}
+      - eval_time: 20s
+        alertname: BznMatchClockStalled
