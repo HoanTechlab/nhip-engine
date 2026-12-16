@@ -7,6 +7,8 @@ Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm 
 
 [Phòng bạn bè, phiên khách và phòng xếp hạng](docs/LOBBY.md#phòng-có-chủ) · [Kế hoạch engine dùng chung](docs/agile/architecture/ENGINE-GENERAL-2026-12-16.md) · [Kiểm thử quản lý phòng](docs/agile/sprints/ENGINE-HOSTED-2026-12-16.md)
 
+[Ghép theo trình độ, chat đội và phát lại](docs/LOBBY.md#ghép-đối-thủ-theo-trình-độ) · [Kết quả chạy bền](docs/agile/sprints/ENGINE-COMPETITION-2026-12-16.md) · [Cách đo và kiểm lại](tools/bench/engine-local/README.md)
+
 ## Thử sảnh, bốn phòng và ví
 
 Nếu đã có ZIP cho Dot, làm theo [hướng dẫn chạy riêng](tools/dot/DOT.md). Gói gồm hai người chơi,
