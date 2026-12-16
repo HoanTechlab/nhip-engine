@@ -57,8 +57,9 @@ async function pairRound(h: Harness, people: Connection[], id: bigint) {
   const a = await first.find("A");
   const b = await second.find("B");
   expect(b.phase).toBe(QueuePhase.OFFERED);
-  await first.accept(await first.poll(a));
-  const confirmed = await second.accept(b);
+  expect((await first.accept(await first.poll(a))).phase).toBe(QueuePhase.CONFIRMED);
+  // Nếu tác vụ công bố đang khóa phòng, chờ lại đúng vé trong giới hạn lời ghép.
+  const confirmed = await second.wait(await second.accept(b), AbortSignal.timeout(22_000));
   expect(confirmed.phase).toBe(QueuePhase.MATCHED);
   const host = await first.join(a),
     other = await second.join(b);
