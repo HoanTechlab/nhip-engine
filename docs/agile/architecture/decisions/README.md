@@ -71,3 +71,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0064 | Đồng hồ lượt và mô phỏng thời gian thực trong phòng có chủ | K2–K7 | [0064-match-clock.md](0064-match-clock.md) |
 | 0065 | Quyền thoại của phòng và luồng WebRTC dùng chung | K2–K7 | [0065-room-voice.md](0065-room-voice.md) |
 | 0066 | Thoại tiết kiệm băng thông, cổng chuyển tiếp và báo hiệu | K2–K7 | [0066-voice-efficiency.md](0066-voice-efficiency.md) |
+| 0067 | Giới hạn kết nối, phiên và gửi tràn ở gateway | K2–K7 | [0067-gateway-connection-limits.md](0067-gateway-connection-limits.md) |

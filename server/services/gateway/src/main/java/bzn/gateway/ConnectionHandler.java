@@ -5,6 +5,7 @@ import bzn.gateway.auth.AuthException;
 import bzn.gateway.auth.JwtVerifier;
 import bzn.gateway.bus.NatsHeaders;
 import bzn.gateway.bus.Subjects;
+import bzn.gateway.session.AbuseWindow;
 import bzn.gateway.session.RateLimiter;
 import bzn.gateway.session.Session;
 import bzn.gateway.wire.Frames;
@@ -53,8 +54,9 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
     private static final Logger log = LoggerFactory.getLogger(ConnectionHandler.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Pattern TRACEPARENT = Pattern.compile("[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}");
-    /** Số lần bị giới hạn tần suất liên tiếp trước khi ngắt hẳn kết nối. */
+    /** Số lần bị giới hạn tần suất trong một cửa sổ trước khi ngắt hẳn kết nối. */
     private static final int MAX_RATE_VIOLATIONS = 500;
+    private static final long RATE_ABUSE_WINDOW_NANOS = 10_000_000_000L;
 
     private final Gateway gw;
     private final GatewayConfig cfg;
@@ -65,7 +67,10 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
     private Session session;
     private boolean hello;
     private String traceparent;
-    private int rateViolations;
+    private final AbuseWindow abuse = new AbuseWindow(RATE_ABUSE_WINDOW_NANOS, MAX_RATE_VIOLATIONS);
+    private boolean admitted;
+    /** Đã ngắt vì gửi tràn: bỏ qua các khung còn trong bộ đệm, không trả lỗi cho từng khung. */
+    private boolean abusive;
     private ScheduledFuture<?> authTimer;
     private ScheduledFuture<?> slowTimer;
 
@@ -98,6 +103,10 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
     public void channelInactive(ChannelHandlerContext ctx) throws Exception {
         cancel(authTimer);
         cancel(slowTimer);
+        if (admitted) {
+            admitted = false;
+            gw.releaseConnection();
+        }
         if (session != null) {
             session.detach(conn);
         }
@@ -113,6 +122,12 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                 conn.closeWith(1013, "regional link unavailable");
                 return;
             }
+            if (!gw.admitConnection()) {
+                send(Frames.error(0, 0, 0, ErrorCode.ERROR_CODE_UNAVAILABLE, "gateway full", 1000));
+                conn.closeWith(1013, "gateway full");
+                return;
+            }
+            admitted = true;
             String tp = hc.requestHeaders().get(NatsHeaders.TRACEPARENT);
             if (tp != null && TRACEPARENT.matcher(tp).matches()) {
                 traceparent = tp;
@@ -176,6 +191,9 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
     }
 
     private void handle(ByteBuf content) {
+        if (abusive) {
+            return;
+        }
         long t0 = clock.nanos();
         Envelope env;
         try {
@@ -193,12 +211,13 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             gw.metrics().rateLimited.increment();
             send(Frames.error(op, env.getRid(), env.getRoom(), ErrorCode.ERROR_CODE_RATE_LIMITED,
                     "rate limited", wait));
-            if (++rateViolations > MAX_RATE_VIOLATIONS) {
+            if (abuse.exceeded(t0)) {
+                abusive = true;
+                gw.metrics().rateAbuseClosed.increment();
                 conn.closeWith(1008, "rate limit abuse");
             }
             return;
         }
-        rateViolations = 0;
         if (op <= 0 || env.hasError() || env.getSeq() != 0 || env.getFlags() != 0) {
             send(Frames.error(op, env.getRid(), env.getRoom(), ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
                     "invalid request header", 0));
@@ -360,6 +379,12 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             session.tokenIssued(v.issuedMs());
             session.refreshTokenExpiry(v.expiryMs());
             send(Frames.response(env.getOp(), env.getRid(), 0, authResponse(session)));
+            return;
+        }
+        if (!gw.reserveSession(v.userId())) {
+            send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_RATE_LIMITED,
+                    "too many sessions", 5000));
+            conn.closeWith(1013, "too many sessions");
             return;
         }
         Session s = new Session(UUID.randomUUID().toString(), v.userId(), newResumeToken(), traceparent,

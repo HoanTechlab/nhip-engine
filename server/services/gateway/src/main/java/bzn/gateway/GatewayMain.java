@@ -10,7 +10,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * Chạy gateway độc lập (dùng cho đo tải). Cấu hình qua thuộc tính JVM {@code bzn.gw.*} hoặc biến môi trường
  * {@code BZN_GW_*}: NATS_URL, JWKS_FILE (bắt buộc), PORT (mặc định 0 = cổng ngẫu nhiên), ISSUER, AUDIENCE,
- * GATEWAY_ID, TRANSPORT, IO_THREADS, RATE_BURST, RATE_PER_SECOND, IDLE_TIMEOUT_MS, STATS_FILE, JWKS_RELOAD_MS.
+ * GATEWAY_ID, TRANSPORT, IO_THREADS, RATE_BURST, RATE_PER_SECOND, MAX_CONNECTIONS, MAX_SESSIONS_PER_USER,
+ * IDLE_TIMEOUT_MS, STATS_FILE, JWKS_RELOAD_MS.
  * REGION bật kiểm đường tới bộ trả lời NATS ở vùng đã cấu hình.
  * Luôn bind 127.0.0.1. In một dòng {@code GATEWAY_READY port=N transport=T} khi sẵn sàng.
  */
@@ -44,6 +45,8 @@ public final class GatewayMain {
         b.ioThreads = Integer.parseInt(get("IO_THREADS", String.valueOf(b.ioThreads)));
         b.rateBurst = Integer.parseInt(get("RATE_BURST", String.valueOf(b.rateBurst)));
         b.ratePerSecond = Integer.parseInt(get("RATE_PER_SECOND", String.valueOf(b.ratePerSecond)));
+        b.maxConnections = Integer.parseInt(get("MAX_CONNECTIONS", String.valueOf(b.maxConnections)));
+        b.maxSessionsPerUser = Integer.parseInt(get("MAX_SESSIONS_PER_USER", String.valueOf(b.maxSessionsPerUser)));
         b.idleTimeoutMs = Integer.parseInt(get("IDLE_TIMEOUT_MS", String.valueOf(b.idleTimeoutMs)));
         b.requestTimeoutMs = Integer.parseInt(get("REQUEST_TIMEOUT_MS", String.valueOf(b.requestTimeoutMs)));
         String statsFile = get("STATS_FILE", null);
