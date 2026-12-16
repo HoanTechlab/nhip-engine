@@ -10,6 +10,7 @@ import bzn.journal.RoomHead;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.InstantOp;
 import bzn.protocol.client.v1alpha1.InstantReceipt;
+import bzn.protocol.client.v1alpha1.RoomMembership;
 import bzn.protocol.client.v1alpha1.RoomSnapshotResponse;
 import bzn.protocol.client.v1alpha1.RoundAction;
 import bzn.protocol.client.v1alpha1.RoundBetResponse;
@@ -102,29 +103,50 @@ public final class RoundRoomRoutes implements AutoCloseable {
                 }
                 requireSingleActionId(request.getBody());
             }
+            var access = observed != null ? observed : journal.access(roomId, user, RequestUser.issued(message));
+            if (bzn.core.id.GuestIds.isGuest(user) && access.membership() == null) {
+                error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                return;
+            }
+            if (access.membership() != null && op != SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE
+                    && op != SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE
+                    && (op != SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE ||
+                    !access.membership().toString().equals(message.getHeaders().getFirst(NatsHeaders.MEMBERSHIP)))) {
+                // Phòng quản lý trận có lệnh riêng gắn mã trận. Không cho đi vòng qua lệnh trạng thái cũ.
+                error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                return;
+            }
             switch (op) {
                 case StateOp.STATE_OP_COMMAND_VALUE -> {
                     var cmd = StateCommand.parseFrom(request.getBody());
                     UUID action = actionId(cmd.getActionId());
-                    route(inbox, message, user, op, observed, host -> host.command(action, user, cmd.getExpectedVersion(), cmd.getCommand(),
+                    route(inbox, op, access, host -> host.command(action, user, cmd.getExpectedVersion(), cmd.getCommand(),
                             cmd.getPayload().toByteArray(), (ReplyTo) r -> respondToCommand(inbox, (RoomHost.CommandReply) r)));
                 }
                 case RoundOp.ROUND_OP_BET_VALUE -> {
                     var bet = parseBet(request, user);
-                    route(inbox, message, user, op, observed, host -> host.placeBet(bet, (ReplyTo) reply -> respondToBet(inbox, (RoomHost.BetReply) reply)));
+                    route(inbox, op, access, host -> host.placeBet(bet, (ReplyTo) reply -> respondToBet(inbox, (RoomHost.BetReply) reply)));
                 }
                 case InstantOp.INSTANT_OP_SPIN_VALUE, InstantOp.INSTANT_OP_SPIN_WITH_PARAMETERS_VALUE -> {
                     var spin = parseSpin(request, user);
-                    route(inbox, message, user, op, observed, host -> host.playSpin(spin, (ReplyTo) reply -> respondToSpin(inbox, (RoomHost.SpinReply) reply)));
+                    route(inbox, op, access, host -> host.playSpin(spin, (ReplyTo) reply -> respondToSpin(inbox, (RoomHost.SpinReply) reply)));
                 }
-                case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> route(inbox, message, user, op, observed, host -> respond(inbox, Envelope.getDefaultInstance()));
-                case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> route(inbox, message, user, op, observed, host -> {
+                case SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE -> route(inbox, op, access, host -> {
+                    var result = Envelope.newBuilder();
+                    if (access.membership() != null) result.setBody(RoomMembership.newBuilder()
+                            .setMembershipId(access.membership().toString()).build().toByteString());
+                    respond(inbox, result.build());
+                });
+                case SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE -> route(inbox, op, access, host -> {
                     if (host.hasPrivateView() && !Long.toUnsignedString(roomId)
                             .equals(message.getHeaders().getFirst(NatsHeaders.JOINED_ROOM))) {
                         error(inbox, ErrorCode.ERROR_CODE_PERMISSION_DENIED);
                         return;
                     }
-                    snapshot(inbox, host, user);
+                    if (access.membership() != null) {
+                        var view = RoomSnapshotResponse.newBuilder().setRoomId(roomId).build();
+                        respond(inbox, Envelope.newBuilder().setBody(view.toByteString()).build());
+                    } else snapshot(inbox, host, user);
                 });
                 case SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE -> respond(inbox, Envelope.getDefaultInstance());
                 default -> error(inbox, ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
@@ -195,9 +217,7 @@ public final class RoundRoomRoutes implements AutoCloseable {
         }
     }
 
-    private void route(String inbox, Message request, long user, int op, JournalStore.Access observed,
-                       java.util.function.Consumer<RoomHost> action) {
-        var access = observed != null ? observed : journal.access(roomId, user, RequestUser.issued(request));
+    private void route(String inbox, int op, JournalStore.Access access, java.util.function.Consumer<RoomHost> action) {
         RoomHead head = access.owner().orElse(null);
         if (head == null) {
             error(inbox, ErrorCode.ERROR_CODE_NOT_FOUND);

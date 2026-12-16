@@ -17,6 +17,17 @@ public non-sealed interface StateRules extends GameRules {
         byte[] forPlayer(byte[] state, long authenticatedUser);
     }
 
+    /** Luật có trận không tiền. Chỉ engine cấp danh sách người chơi và chốt kết quả. */
+    interface Match extends StateRules {
+        default byte[] begin(java.util.List<Long> players) { return initialState(); }
+        boolean finished(byte[] state);
+    }
+
+    /** Điểm công khai do bộ luật tính khi kết thúc tự nhiên. Mỗi người chơi phải có đúng một điểm. */
+    interface Scored extends Match {
+        java.util.Map<Long, Integer> scores(byte[] state, java.util.List<Long> players);
+    }
+
     /** Trạng thái bền tiếp theo và phản hồi riêng cho người gửi. */
     record Transition(byte[] state, byte[] reply) {
     }

@@ -1,5 +1,5 @@
 import { Lobby } from "@bzn/net";
-import { Currency, ErrorCode, RoomAvailability, type RoomChatEvent, SystemOp } from "@bzn/protocol";
+import { Currency, ErrorCode, RoomAvailability, type RoomChatEvent, RoomMode, SystemOp } from "@bzn/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { GW_A, GW_B, makeRig, tick } from "../../net/test/support/rig.js";
 import { AppShell } from "../src/index.js";
@@ -55,7 +55,9 @@ it("giữ đăng ký chat đến lần thử lại muộn và chỉ lấy lịch
   // Lần lỗi ở 3.875 ms hẹn lại sau 90% của 16 giây, tức ở 18.275 ms trên đồng hồ giả.
   verifyRoomRecovery([0.25, 0.25, 0.25, 0.25, 0.25, 0.9], 6_000));
 
-async function verifyRoomRecovery(delays: number[], extraMs: number) {
+it("hết hạn sau khi đổi cổng sẽ đóng phòng và bỏ đăng ký chat", () => verifyRoomRecovery([], 0, true));
+
+async function verifyRoomRecovery(delays: number[], extraMs: number, idle = false) {
   vi.useFakeTimers();
   const rig = makeRig();
   const id = BigInt(7);
@@ -87,6 +89,12 @@ async function verifyRoomRecovery(delays: number[], extraMs: number) {
         completedRounds: 0n,
         cancelledRounds: 0n,
         seatCapacity: 0,
+        hosted: false,
+        occupied: false,
+        inviteOnly: false,
+        inMatch: false,
+        season: "",
+        mode: RoomMode.CASUAL,
         moduleId: "counter",
         gameId: BigInt(0),
         gameName: "Đếm",
@@ -145,10 +153,15 @@ async function verifyRoomRecovery(delays: number[], extraMs: number) {
   expect(shell.rooms.get()).toEqual([a]);
   expect(a.messages.get()).toEqual([message(1n)]);
   expect(history.mock.calls.filter(([room]) => room === id)).toHaveLength(2);
-  rig.a.up = true;
-  rig.a.failNext(SystemOp.ROOM_JOIN, { kind: "error", code: ErrorCode.PERMISSION_DENIED });
-  rig.b.abort();
-  await tick(5000);
+  if (idle) {
+    rig.b.removeMember(id, 42n, "IDLE");
+    await tick();
+  } else {
+    rig.a.up = true;
+    rig.a.failNext(SystemOp.ROOM_JOIN, { kind: "error", code: ErrorCode.PERMISSION_DENIED });
+    rig.b.abort();
+    await tick(5000);
+  }
   expect(off).toHaveBeenCalledOnce();
   expect(shell.rooms.get()).toHaveLength(0);
   receive?.(message(5n));
@@ -173,6 +186,12 @@ it("chỉ hiện hũ của trò trong sảnh, xoá ảnh cũ và huỷ đăng k�
         completedRounds: 0n,
         cancelledRounds: 0n,
         seatCapacity: 0,
+        hosted: false,
+        occupied: false,
+        inviteOnly: false,
+        inMatch: false,
+        season: "",
+        mode: RoomMode.WALLET,
         moduleId: "quick",
         gameId: 7n,
         gameName: "Lượt",

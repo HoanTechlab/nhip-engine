@@ -176,6 +176,17 @@ final class RoomCatalog {
         return bindings.values().stream().anyMatch(b -> b.game() != 0 || b.rules() instanceof TableRules);
     }
 
+    Map<Long, HostedRooms.Binding> matches() {
+        var matches = new HashMap<Long, HostedRooms.Binding>();
+        var pins = pins();
+        bindings.forEach((room, binding) -> {
+            if (binding.rules() instanceof StateRules rules && !(rules instanceof TableRules)) {
+                matches.put(room, new HostedRooms.Binding(binding.module(), pins.get(room), rules));
+            }
+        });
+        return Map.copyOf(matches);
+    }
+
     Map<Long, DuelTable.Binding> tables() {
         var pins = pins();
         var tables = new HashMap<Long, DuelTable.Binding>();

@@ -21,6 +21,7 @@ import {
   HelloResponseSchema,
   ResumeRequestSchema,
   ResumeResponseSchema,
+  RoomMembershipSchema,
   RoomSnapshotRequestSchema,
   type RoomSnapshotResponse,
   RoomSnapshotResponseSchema,
@@ -67,6 +68,8 @@ export type ConnectionState =
   | "stopped";
 
 export interface ConnectionOptions {
+  /** Bỏ đồng bộ số dư trong ứng dụng tắt ví. */
+  wallet?: boolean;
   /** Danh sách gateway (ws:// hoặc wss://, đường dẫn /ws). Xoay vòng khi lỗi hoặc rút êm. Token không bao giờ nằm trên URL. */
   urls: readonly string[];
   /** Lấy JWT mới cho mỗi lần AUTH (có thể làm mới phiên đăng nhập). */
@@ -143,6 +146,7 @@ export interface ConnectionEvents {
   /** Ảnh chụp của một phòng vừa vào (`joinRoom`). Đồng bộ lại đi qua `resynced`. */
   roomSnapshot: { snapshot: RoomSnapshotResponse };
   /** Yêu cầu vào lại bị từ chối dứt khoát. Lỗi tạm thời vẫn được thử lại riêng. */
+  roomRemoved: { room: bigint; reason: string; membershipId: string };
   roomRejected: { room: bigint; error: GatewayError };
   disconnected: { reason: string; url: string };
   draining: { url: string };
@@ -163,6 +167,7 @@ interface SessionInfo {
   id: string;
   resumeToken: string;
   url: string;
+  guest: boolean;
   userId: bigint;
 }
 
@@ -236,6 +241,7 @@ export class Connection {
       | "actionRetryCapMs"
     >
   >;
+  private readonly wallet: boolean;
   private readonly urls: readonly string[];
   private readonly getToken: () => Promise<string>;
   private readonly socketFactory: SocketFactory;
@@ -300,6 +306,7 @@ export class Connection {
     if (typeof options.environment !== "string" || options.environment.trim() === "") {
       throw new Error("cần environment: tên môi trường server để tách lệnh đang chờ");
     }
+    this.wallet = options.wallet ?? true;
     this.urls = [...options.urls];
     this.getToken = options.getToken;
     this.clientVersion = options.clientVersion;
@@ -577,11 +584,15 @@ export class Connection {
 
   async leaveRoom(room: bigint | number): Promise<void> {
     const id = big(room);
+    this.detachRoom(id);
+    if (this.currentState === "ready") await this.request(SystemOp.ROOM_LEAVE, EMPTY, { room: id });
+  }
+
+  private detachRoom(id: bigint) {
     this.joined.delete(id);
     this.cancelRecovery(id);
     // Rời phòng không xác nhận kết quả một lệnh tiền đang chờ. Không gửi lại khi chưa vào lại phòng.
     if (this.hasPendingIn(id)) this.recovering.set(id, { body: EMPTY, paused: true });
-    if (this.currentState === "ready") await this.request(SystemOp.ROOM_LEAVE, EMPTY, { room: id });
   }
 
   get joinedRooms(): bigint[] {
@@ -596,6 +607,7 @@ export class Connection {
 
   /** Lấy số dư của MỌI loại tiền (WALLET_OP_BALANCES_GET). */
   async getBalances(): Promise<Balance[]> {
+    if (!this.wallet || this.session?.guest) return [];
     const res = await this.requestMessage(
       WalletOp.BALANCES_GET,
       BalancesGetRequestSchema,
@@ -844,7 +856,7 @@ export class Connection {
         // và kho lệnh chờ đổi sang đúng tài khoản trước khi đồng bộ lại hoặc gửi lại bất kỳ lệnh nào.
         const body = fromBinary(AuthResponseSchema, env.body);
         const userId = big(body.userId);
-        this.session = { id: body.sessionId, resumeToken: body.resumeToken, url, userId };
+        this.session = { id: body.sessionId, resumeToken: body.resumeToken, guest: body.guest, url, userId };
         this.lastSeq = ZERO;
         this.bindAccount(userId);
         // Đổi cả kho hiển thị trước khi xử lý sự kiện số dư đầu tiên của phiên mới.
@@ -992,6 +1004,7 @@ export class Connection {
   }
 
   private async fetchBalances(gen: number): Promise<Balance[]> {
+    if (!this.wallet || this.session?.guest) return [];
     const reply = await this.sendForResync(
       gen,
       WalletOp.BALANCES_GET,
@@ -1270,6 +1283,17 @@ export class Connection {
         return;
       case SystemOp.PONG:
         return;
+      case SystemOp.ROOM_REMOVED: {
+        try {
+          const { reason, membershipId } = fromBinary(RoomMembershipSchema, env.body);
+          const room = big(env.room);
+          this.detachRoom(room);
+          this.emitter.emit("roomRemoved", { room, membershipId, reason });
+        } catch (error) {
+          this.emitter.emit("error", { error, where: "decode RoomMembership" });
+        }
+        break;
+      }
       case WalletOp.BALANCE_EVENT: {
         try {
           const ev = fromBinary(BalanceEventSchema, env.body);

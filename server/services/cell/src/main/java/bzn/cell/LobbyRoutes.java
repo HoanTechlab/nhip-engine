@@ -28,12 +28,14 @@ public final class LobbyRoutes implements AutoCloseable {
                    CASE WHEN d.room_id IS NULL THEN m.archetype ELSE 'table' END AS archetype,
                    m.rules_version, m.accepting, m.notice, d.currency, d.stake, d.buy_in, d.fee,
                    m.jackpot_id, m.fee_code, coalesce(d.finished,m.completed_rounds) AS completed_rounds,
-                   m.cancelled_rounds, s.capacity,
+                   m.cancelled_rounds, s.capacity, x.room_id IS NOT NULL AS hosted,
+                   x.host_id IS NOT NULL AS occupied,x.invite_only,x.active,coalesce(x.season,'') AS season,
                    l.expires_at > statement_timestamp() AS live, f.room_id IS NOT NULL AS fault,
                    (SELECT bzn_dr_admission_state()) AS admission
               FROM game_room_catalog m JOIN room_head h USING(room_id)
               LEFT JOIN room_seating s USING(room_id)
               LEFT JOIN duel_table d USING(room_id)
+              LEFT JOIN hosted_room x USING(room_id)
               LEFT JOIN node_lease l ON l.node_id=h.owner_node
               LEFT JOIN room_faulted f ON f.room_id=m.room_id
              WHERE m.room_id > ?
@@ -47,6 +49,7 @@ public final class LobbyRoutes implements AutoCloseable {
     private final Dispatcher updates;
     private final Dispatcher commands;
     private final RoomReports reports;
+    private final HostedRooms hosted;
     // Tối đa 7 kết nối đồng thời cho sảnh, còn 5 trong nhóm 12 của RoomMain.
     private final LobbyPages catalog;
     private final LobbyJobs chat = new LobbyJobs("chat", 4, 320, 64);
@@ -54,7 +57,12 @@ public final class LobbyRoutes implements AutoCloseable {
     private static final long QUEUE_NANOS = 1_000_000_000L;
 
     public LobbyRoutes(Connection nats, DataSource db, Clock clock) {
+        this(nats, db, clock, java.util.Map.of());
+    }
+
+    public LobbyRoutes(Connection nats, DataSource db, Clock clock, java.util.Map<Long, HostedRooms.Binding> matches) {
         this.nats = nats;
+        hosted = new HostedRooms(db, nats, matches);
         this.db = db;
         this.clock = clock;
         catalog = new LobbyPages(clock, after -> execute(() -> list(after)).toByteArray(), nats::publish);
@@ -88,6 +96,8 @@ public final class LobbyRoutes implements AutoCloseable {
                     if (frame.getRoom() != 0 || after < 0) throw new IllegalArgumentException();
                     yield catalog.submit(after, inbox);
                 }
+                case SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE, SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE ->
+                        submit(inbox, seats, frame.getRoom(), () -> hosted.handle(message, frame, user));
                 case SystemOp.SYSTEM_OP_TABLE_VALUE ->
                         submit(inbox, seats, frame.getRoom(), () -> DuelTable.handle(db, message, frame, user));
                 case SystemOp.SYSTEM_OP_ROOM_SEATS_VALUE ->
@@ -151,6 +161,10 @@ public final class LobbyRoutes implements AutoCloseable {
                             .setArchetype(r.getString("archetype")).setGameId(r.getLong("game_id"))
                             .setRulesVersion(r.getInt("rules_version")).setNotice(r.getString("notice"))
                             .setSeatCapacity(r.getInt("capacity"))
+                            .setMode(HostedRooms.mode(r.getInt("currency") != 0 || !"state".equals(r.getString("archetype")),
+                                    r.getString("season"))).setSeason(r.getString("season"))
+                            .setHosted(r.getBoolean("hosted")).setOccupied(r.getBoolean("occupied"))
+                            .setInviteOnly(r.getBoolean("invite_only")).setInMatch(r.getBoolean("active"))
                             .setJackpotId(r.getLong("jackpot_id"))
                             .setFeeCode(java.util.Objects.requireNonNullElse(r.getString("fee_code"), ""))
                             .setCompletedRounds(r.getLong("completed_rounds")).setCancelledRounds(r.getLong("cancelled_rounds"))
@@ -198,5 +212,6 @@ public final class LobbyRoutes implements AutoCloseable {
         catalog.close();
         chat.close();
         seats.close();
+        hosted.close();
     }
 }

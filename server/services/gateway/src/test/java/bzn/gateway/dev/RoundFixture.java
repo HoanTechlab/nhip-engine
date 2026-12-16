@@ -25,6 +25,7 @@ import bzn.cluster.room.RoomHost;
 import bzn.core.id.Uuid7;
 import bzn.core.time.Clock;
 import bzn.games.CounterFixture;
+import bzn.cell.HostedRooms;
 import bzn.games.DuelFixture;
 import bzn.journal.JdbcJournalStore;
 import bzn.journal.JournalSchema;
@@ -156,7 +157,8 @@ final class RoundFixture implements AutoCloseable {
                 cfg.executeUpdate();
             }
         }
-        lobbyRoutes = new LobbyRoutes(nats, journalDs, clock);
+        lobbyRoutes = new LobbyRoutes(nats, journalDs, clock, Map.of(
+                room + 100, new HostedRooms.Binding("test-counter", null, new CounterMatch())));
         walletDs = dataSource(jdbcUrl, user, password, "round_wallet", "round-wallet", 20);
         WalletSchema.migrate(walletDs);
         seedWallet(players);
@@ -230,6 +232,65 @@ final class RoundFixture implements AutoCloseable {
 
     long roomId() {
         return room;
+    }
+
+    /** Dùng lại bộ đếm để thử quyền xem và ghi điểm khi chạm ngưỡng. */
+    private static final class CounterMatch implements bzn.cluster.room.StateRules.Scored,
+            bzn.cluster.room.StateRules.PlayerView {
+        private final CounterFixture counter = new CounterFixture();
+        @Override public byte[] initialState() { return counter.initialState(); }
+        @Override public byte[] view(byte[] state) { return counter.view(state); }
+        @Override public Transition apply(byte[] state, long user, int command, byte[] input) {
+            return counter.apply(state, user, command, input);
+        }
+
+        @Override
+        public boolean finished(byte[] state) {
+            return java.nio.ByteBuffer.wrap(state).getLong() >= 127;
+        }
+
+        @Override
+        public java.util.Map<Long, Integer> scores(byte[] state, java.util.List<Long> players) {
+            var points = new java.util.HashMap<Long, Integer>();
+            for (long player : players) points.put(player, java.nio.ByteBuffer.wrap(state).getInt(4));
+            return points;
+        }
+
+        @Override
+        public byte[] forPlayer(byte[] state, long authenticatedUser) {
+            return java.nio.ByteBuffer.allocate(Long.BYTES).putLong(authenticatedUser).array();
+        }
+    }
+
+    void startSeason() throws Exception {
+        try (var c = journalDs.getConnection(); var q = c.prepareStatement("""
+                UPDATE hosted_room SET season='S1' WHERE room_id=? AND host_id IS NULL AND NOT active
+                """)) {
+            q.setLong(1, room + 100);
+            if (q.executeUpdate() != 1) throw new IllegalStateException("room occupied");
+        }
+    }
+
+    void enableHosted() throws Exception {
+        try (var c = journalDs.getConnection(); var cfg = c.createStatement();
+                var enable = c.prepareStatement("SELECT bzn_enable_hosted(?,300)")) {
+            cfg.executeUpdate("UPDATE duel_table SET move_ms=30000");
+            for (long id : new long[] {room + 100, room + 300}) {
+                enable.setLong(1, id);
+                enable.execute();
+            }
+        }
+    }
+
+    void idle(long id, long user) throws Exception {
+        try (var c = journalDs.getConnection(); var expire = c.prepareStatement("""
+                UPDATE hosted_member SET idle_until=clock_timestamp()-interval '1 second'
+                 WHERE room_id=? AND user_id=?
+                """)) {
+            expire.setLong(1, id);
+            expire.setLong(2, user);
+            if (expire.executeUpdate() != 1) throw new IllegalStateException("membership");
+        }
     }
 
     synchronized void pauseTable() {

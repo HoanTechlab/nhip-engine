@@ -100,8 +100,8 @@ export class Harness {
     return text;
   }
 
-  token(user: number): Promise<string> {
-    return this.call("/token", { user });
+  token(user: number | bigint): Promise<string> {
+    return this.call("/token", { user: user.toString() });
   }
 
   /** Đổi số dư trong ví giả; `publish` = có phát sự kiện hay không. Trả `{amount, epoch, version}` dạng chuỗi. */
@@ -141,6 +141,18 @@ export class Harness {
 
   async handoffRound(): Promise<void> {
     await this.call("/round/handoff");
+  }
+
+  async enableHosted() {
+    await this.call("/round/hosted");
+  }
+
+  async startSeason() {
+    await this.call("/round/season");
+  }
+
+  async idle(room: bigint, user: number) {
+    await this.call("/round/idle", { room: room.toString(), user });
   }
 
   async pauseTable() {

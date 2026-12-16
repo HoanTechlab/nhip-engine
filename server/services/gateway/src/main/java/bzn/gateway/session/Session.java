@@ -28,6 +28,7 @@ public final class Session {
     /** Phòng đã tham gia (đã đăng ký nhận sự kiện) qua ROOM_JOIN. */
     private final Set<Long> rooms = ConcurrentHashMap.newKeySet();
 
+    private final java.util.Map<Long, String> memberships = new java.util.HashMap<>();
     private final java.util.Map<Long, Object> joining = new java.util.HashMap<>();
 
     /** Đang chờ JOIN không cấp quyền gửi lệnh, nhận chat hoặc tính vào hiện diện. */
@@ -40,13 +41,33 @@ public final class Session {
     }
 
     public synchronized void finishJoin(long room, Object token, boolean ok, Runnable subscribe) {
-        if (joining.remove(room, token) && !closed && ok && rooms.add(room)) {
-            subscribe.run();
+        finishJoin(room, token, ok, null, subscribe);
+    }
+
+    public synchronized void finishJoin(long room, Object token, boolean ok, String membership, Runnable subscribe) {
+        if (joining.remove(room, token) && !closed && ok) {
+            if (membership != null) memberships.put(room, membership);
+            if (rooms.add(room)) subscribe.run();
         }
+    }
+
+    public synchronized String membership(long room) {
+        return memberships.get(room);
+    }
+
+    /** Một sự kiện trễ từ lần vào trước không được đẩy người vừa được mời lại ra ngoài. */
+    public synchronized void removed(long room, String membership, Runnable unsubscribe, byte[] event) {
+        if (!membership.equals(memberships.get(room))) {
+            if (!rooms.contains(room)) joining.remove(room);
+            return;
+        }
+        leave(room, unsubscribe);
+        emit(event);
     }
 
     public synchronized void leave(long room, Runnable unsubscribe) {
         joining.remove(room);
+        memberships.remove(room);
         if (rooms.remove(room)) {
             unsubscribe.run();
         }
@@ -119,8 +140,13 @@ public final class Session {
     }
 
     /** Nhận một sự kiện (khung chưa có seq): cấp seq, lưu bộ đệm, gửi nếu đang có kết nối. */
-    public synchronized void emitRoom(long room, byte[] event) {
-        if (rooms.contains(room)) {
+    public void emitRoom(long room, byte[] event) {
+        emitRoom(room, event, null);
+    }
+
+    public synchronized void emitRoom(long room, byte[] event, java.util.Set<String> audience) {
+        String membership = memberships.get(room);
+        if (rooms.contains(room) && (audience == null || membership != null && audience.contains(membership))) {
             emit(event);
         }
     }

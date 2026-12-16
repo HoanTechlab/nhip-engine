@@ -29,11 +29,18 @@ public final class IdentityHttpServer implements AutoCloseable {
     private final Clock clock;
     private final String allowedOrigin;
     private final boolean secureCookie;
+    private final boolean guests;
     private final HttpServer server;
     private final ThreadPoolExecutor executor;
 
     public IdentityHttpServer(IdentityService identity, Clock clock, int port, String allowedOrigin, boolean secureCookie)
             throws IOException {
+        this(identity, clock, port, allowedOrigin, secureCookie, false);
+    }
+
+    public IdentityHttpServer(IdentityService identity, Clock clock, int port, String allowedOrigin,
+                              boolean secureCookie, boolean guests) throws IOException {
+        this.guests = guests;
         validateOrigin(allowedOrigin, secureCookie);
         this.identity = identity;
         this.clock = clock;
@@ -112,6 +119,10 @@ public final class IdentityHttpServer implements AutoCloseable {
                     json(exchange, 200, identity.publicKeys().toJSONObject());
                 }
             }
+            case PREFIX + "/guest" -> {
+                if (guests) authenticate(exchange, path);
+                else json(exchange, 404, Map.of("error", "NOT_FOUND"));
+            }
             case PREFIX + "/register", PREFIX + "/login", PREFIX + "/verify", PREFIX + "/refresh", PREFIX + "/logout" ->
                     authenticate(exchange, path);
             default -> json(exchange, 404, Map.of("error", "NOT_FOUND"));
@@ -140,6 +151,12 @@ public final class IdentityHttpServer implements AutoCloseable {
         }
         Map<String, Object> data = JSONObjectUtils.parse(new String(bytes, StandardCharsets.UTF_8));
         switch (path) {
+            case PREFIX + "/guest" -> {
+                if (!data.isEmpty()) throw new IllegalArgumentException();
+                var guest = identity.guest();
+                json(exchange, 200, Map.of("accessToken", guest.accessToken(),
+                        "accessExpiresAtMs", guest.accessExpiresAtMs()));
+            }
             case PREFIX + "/register" -> challenge(exchange,
                     identity.register(string(data, "username"), string(data, "password")));
             case PREFIX + "/login" -> challenge(exchange,

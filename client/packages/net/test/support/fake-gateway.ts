@@ -14,6 +14,7 @@ import {
   HelloResponseSchema,
   ResumeRequestSchema,
   ResumeResponseSchema,
+  RoomMembershipSchema,
   RoomSnapshotResponseSchema,
   SystemOp,
   WalletOp,
@@ -227,6 +228,13 @@ export class FakeGateway {
   publishUser(user: bigint, op: number, body: Uint8Array): void {
     if (!this.up) return;
     for (const s of this.sessions.values()) if (s.userId === user) this.emit(s, op, BigInt(0), body);
+  }
+
+  removeMember(room: bigint, user: bigint, reason: string) {
+    const body = toBinary(RoomMembershipSchema, create(RoomMembershipSchema, { membershipId: "test", reason }));
+    for (const session of this.sessions.values()) {
+      if (session.userId === user && session.rooms.delete(room)) this.emit(session, SystemOp.ROOM_REMOVED, room, body);
+    }
   }
 
   publishRoom(room: bigint, op: number, body: Uint8Array): void {

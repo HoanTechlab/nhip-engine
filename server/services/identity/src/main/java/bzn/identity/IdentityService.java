@@ -108,6 +108,24 @@ public final class IdentityService {
         return store.ready();
     }
 
+    record Guest(String accessToken, long accessExpiresAtMs) {
+        @Override public String toString() {
+            return "Guest[accessExpiresAtMs=" + accessExpiresAtMs + "]";
+        }
+    }
+
+    Guest guest() {
+        long user = store.inTransaction(c -> {
+            try (var q = c.createStatement(); var r = q.executeQuery("SELECT nextval('identity_guest')")) {
+                r.next();
+                return r.getLong(1);
+            }
+        });
+        long issued = clock.millis();
+        long expires = issued + 60 * 60_000L;
+        return new Guest(tokens.sign(user, UUID.randomUUID(), issued, expires), expires);
+    }
+
     public Attempt register(String username, String password) {
         String normalized = normalizedUsername(username, password);
         String hash = passwords.hash(password);

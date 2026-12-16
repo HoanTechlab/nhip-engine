@@ -1,6 +1,6 @@
 # Kế hoạch engine game dùng chung
 
-16/12/2026 · Đề xuất để duyệt · Kế thừa [kế hoạch 1.0](ENGINE-1.0-PLAN.md) và [tiêu chí lõi](ENGINE-CORE-2026-12-15.md).
+16/12/2026 · Đã duyệt hướng triển khai · Kế thừa [kế hoạch 1.0](ENGINE-1.0-PLAN.md) và [tiêu chí lõi](ENGINE-CORE-2026-12-15.md).
 
 **Mục tiêu đầu tiên** là nhóm bạn vào bằng biệt danh, tạo phòng, gửi mã hoặc liên kết, chơi nhiều trận, kết nối lại và xem lịch sử khi tắt ví. Một phòng tồn tại qua nhiều trận. Mỗi trận có mã, danh sách người chơi và phiên bản luật riêng.
 
@@ -31,9 +31,10 @@ Một trò có thể hỗ trợ nhiều chế độ. Cố định chế độ kh
 5. **Xếp hạng và ví tùy chọn.** Hủy hợp lệ không tính thắng thua, điểm hạng hay phí. Chặn thanh toán trùng và sửa kết quả đã chốt.
 6. **Tích hợp và vận hành.** Chuẩn hóa giao diện viết luật và thư viện máy khách. Giám sát, chống gian lận, cô lập phòng lỗi. Dùng luật giả để chứng minh có thể thay trò mà không sửa lõi. Chưa thêm game.
 
-## 3. Quy tắc phòng đề xuất
+## 3. Quy tắc phòng
 
-- Chủ được mời ra trước trận. Trong trận chỉ được đặt hoặc hủy lịch mời ra cuối trận. Kiểm cả trường hợp lệnh bắt đầu và mời ra đến cùng lúc.
+- Mọi thành viên, kể cả chủ và người quan sát, rời phòng khi hết thời hạn hoạt động. Mặc định 5 phút, cấu hình riêng từng phòng. Chủ rời vì bất kỳ lý do nào thì bốc ngẫu nhiên một người còn hạn làm chủ mới. Hết người thì để trống chủ. Xem [quyết định về vòng đời phòng](decisions/0062-hosted-rooms.md).
+- Trước trận chủ có thể mời thành viên ra. Trong trận chỉ được đặt hoặc hủy lịch mời ra cuối trận. Kiểm cả trường hợp lệnh bắt đầu và mời ra đến cùng lúc.
 - Phòng bạn bè mặc định cần toàn bộ người chơi đồng ý trong 30 giây để dừng hoặc chơi lại. Chủ chỉ có phiếu nếu tham gia. Hết hạn hoặc bị phản đối thì trận tiếp tục. Phiếu quản lý trận tách khỏi biểu quyết theo luật trò chơi.
 - Dừng thì hủy kết quả và thực hiện lịch mời ra. Chơi lại dùng mã mới, vô hiệu lệnh và phiếu cũ, giữ lịch mời ra đến khi kết thúc hẳn. Công bố trước điều kiện hủy cho chế độ xếp hạng và có tiền.
 

@@ -40,7 +40,11 @@ public interface JournalStore {
         return keys.stream().map(k -> access(k.roomId(), k.user(), k.issuedMs())).toList();
     }
 
-    record Access(Optional<RoomHead> owner, boolean permitted, boolean accepting) {}
+    record Access(Optional<RoomHead> owner, boolean permitted, boolean accepting, UUID membership) {
+        public Access(Optional<RoomHead> owner, boolean permitted, boolean accepting) {
+            this(owner, permitted, accepting, null);
+        }
+    }
 
     /** Kho mô phỏng không có bảng quyền. Kho thật kiểm cùng lần tra chủ. */
     default Access access(long roomId, long user, long issuedMs) {

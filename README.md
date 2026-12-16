@@ -5,6 +5,8 @@ Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm 
 [Kế hoạch ưu tiên sảnh, phòng, người chơi, ví và sức tải](docs/agile/architecture/ENGINE-CORE-2026-12-15.md) · [Kết quả ngày 16/12](docs/agile/sprints/ENGINE-CORE-2026-12-16.md) · [Đối chiếu biên nhận ví](docs/WALLET-RECEIPTS.md)
 
 
+[Phòng bạn bè, phiên khách và phòng xếp hạng](docs/LOBBY.md#phòng-có-chủ) · [Kế hoạch engine dùng chung](docs/agile/architecture/ENGINE-GENERAL-2026-12-16.md) · [Kiểm thử quản lý phòng](docs/agile/sprints/ENGINE-HOSTED-2026-12-16.md)
+
 ## Thử sảnh, bốn phòng và ví
 
 Nếu đã có ZIP cho Dot, làm theo [hướng dẫn chạy riêng](tools/dot/DOT.md). Gói gồm hai người chơi,
