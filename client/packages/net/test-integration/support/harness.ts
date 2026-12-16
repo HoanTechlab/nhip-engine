@@ -1,5 +1,4 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   Connection,
@@ -17,6 +16,7 @@ export interface HarnessPorts {
   gatewayB: number;
   control: number;
   nats: number;
+  runId: string;
 }
 
 /**
@@ -28,7 +28,6 @@ export class Harness {
   private constructor(
     private readonly proc: ChildProcess,
     readonly ports: HarnessPorts,
-    private readonly runId: string,
   ) {}
 
   static async start(
@@ -50,9 +49,7 @@ export class Harness {
     if (mode === "journal") args.push("-PjournalHarness");
     if (mode !== "standard" && players !== 3) args.push(`-ProundPlayers=${players}`);
     if (rooms) args.push(`-PloadRooms=${rooms}`, `-PloadLanes=${lanes}`, `-PloadNodes=${nodes}`);
-    const runId = randomUUID();
     const proc = spawn("./gradlew", args, {
-      env: { ...process.env, BZN_TEST_RUN_ID: runId },
       cwd: REPO_ROOT,
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
@@ -88,8 +85,8 @@ export class Harness {
     );
     try {
       const live = await ready;
-      const harness = new Harness(proc, live, runId);
-      if (testContainers(runId).length < (mode === "standard" ? 1 : 2)) {
+      const harness = new Harness(proc, live);
+      if (!live.runId || testContainers(live.runId).length !== (mode === "standard" ? 1 : 2)) {
         await harness.stop();
         throw new Error("Không xác định được container của phiên kiểm thử");
       }
@@ -265,7 +262,7 @@ export class Harness {
         clearTimeout(timeout);
       }
     }
-    assertNoContainersLeft(this.runId);
+    assertNoContainersLeft(this.ports.runId);
   }
 }
 

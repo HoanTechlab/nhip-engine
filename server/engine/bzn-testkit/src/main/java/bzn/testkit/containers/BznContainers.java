@@ -29,13 +29,15 @@ public final class BznContainers {
     public static final String TIGERBEETLE_IMAGE = "ghcr.io/tigerbeetle/tigerbeetle:0.17.9";
     public static final int TIGERBEETLE_PORT = 3000;
 
+    /** Tạo trong JVM thực sự khởi động container, độc lập với bộ nhớ đệm cấu hình Gradle. */
+    public static final String RUN_ID = java.util.UUID.randomUUID().toString();
+
     private BznContainers() {
     }
 
     private static void label(GenericContainer<?> container) {
         container.withLabel("bzn.testcontainers", "true");
-        String run = System.getenv("BZN_TEST_RUN_ID");
-        if (run != null) container.withLabel("bzn.test.run", java.util.UUID.fromString(run).toString());
+        container.withLabel("bzn.test.run", RUN_ID);
     }
 
     public static PostgreSQLContainer postgres() {

@@ -63,6 +63,8 @@ tasks.register<JavaExec>("devHarness") {
     description = "Chạy môi trường dev cho test client TypeScript (S4); đóng stdin để dừng"
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "bzn.gateway.dev.DevHarness"
+    systemProperty("bzn.test.soak", providers.environmentVariable("BZN_SOAK_SECONDS")
+        .map { (it.toLongOrNull() ?: 0L) > 0 }.getOrElse(false))
     val players = providers.gradleProperty("roundPlayers").getOrElse("3")
     val rooms = providers.gradleProperty("loadRooms").getOrElse("0")
     val nodes = providers.gradleProperty("loadNodes").getOrElse("1")

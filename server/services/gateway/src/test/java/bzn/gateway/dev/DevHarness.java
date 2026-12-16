@@ -282,7 +282,8 @@ public final class DevHarness {
 
     private String readyLine() {
         return "DEV_HARNESS_READY {\"gatewayA\":" + gateways.get("A").port() + ",\"gatewayB\":" + gateways.get("B").port()
-                + ",\"control\":" + http.getAddress().getPort() + ",\"nats\":" + nats.getMappedPort(4222) + "}";
+                + ",\"control\":" + http.getAddress().getPort() + ",\"nats\":" + nats.getMappedPort(4222)
+                + ",\"runId\":\"" + BznContainers.RUN_ID + "\"}";
     }
 
     @SuppressWarnings("try")

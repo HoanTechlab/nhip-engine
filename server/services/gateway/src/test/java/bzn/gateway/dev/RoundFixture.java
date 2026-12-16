@@ -490,7 +490,7 @@ final class RoundFixture implements AutoCloseable {
     }
 
     private static boolean soak() {
-        return System.getenv("BZN_SOAK_SECONDS") != null;
+        return Boolean.getBoolean("bzn.test.soak");
     }
 
     private void seedWallet(int players) throws Exception {
