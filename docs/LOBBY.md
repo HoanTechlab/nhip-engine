@@ -96,6 +96,8 @@ Khi nhiều yêu cầu cùng đến, sảnh tách hàng xem danh sách, chat và
 
 ## Phòng có chủ
 
+Trò chơi có thể bật [thoại trong phòng](VOICE.md) qua `StateRules.Voice`. Máy chủ quyết định ghế được nói và nghe. Ứng dụng dùng `@bzn/voice` cho vòng đời cuộc gọi.
+
 Cấp một số phòng trống từ danh mục đã đăng ký bộ luật. Mỗi lần nhóm mới mở phòng sẽ có mã nhóm mới. Số phòng đại diện cho tài nguyên máy chủ, còn số trận tăng xuyên suốt các nhóm. Phòng cũ giữ nguyên cách hoạt động cho tới khi người vận hành bật tính năng.
 
 ### Cấu hình

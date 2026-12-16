@@ -13,7 +13,7 @@ CLIENT = ROOT / "client/packages"
 LOCAL = ROOT / "local"
 EXAMPLE = ROOT / "tools/sdk/example"
 # Biên dịch theo thứ tự phụ thuộc và chỉ cho phép các gói đã khai báo.
-LIBRARIES = ("protocol", "state", "net", "platform", "game-sdk", "ui-kit", "app-shell")
+LIBRARIES = ("protocol", "state", "net", "voice", "platform", "game-sdk", "ui-kit", "app-shell")
 
 
 def run(*args, cwd=ROOT):
@@ -113,6 +113,7 @@ def build(version):
         for filename in ("SignalModule.java", "HighChoiceModule.java", "Probe.java", "client.mts", "build.sh"):
             shutil.copy(EXAMPLE / filename, output / "example")
         shutil.copy(ROOT / "docs/ENGINE-SDK.md", output / "README.md")
+        shutil.copy(ROOT / "docs/VOICE.md", output / "VOICE.md")
         api = output / f"bzn-archetypes-{version}.jar"
         shutil.copy(ROOT / "server/engine/bzn-archetypes/build/libs/bzn-archetypes.jar", api)
         run("bash", output / "example/build.sh", api, stage / "test")

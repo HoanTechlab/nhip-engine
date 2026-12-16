@@ -164,7 +164,9 @@ final class RoundFixture implements AutoCloseable {
         var matches = new java.util.HashMap<Long, HostedRooms.Binding>();
         matches.put(room + 100, new HostedRooms.Binding("test-counter", null, new CounterMatch()));
         var clocks = ClockFixture.create(journalDs, journal, matches);
-        lobbyRoutes = new LobbyRoutes(nats, journalDs, clock, matches);
+        lobbyRoutes = "1".equals(System.getenv("BZN_TEST_VOICE_RELAY"))
+                ? new LobbyRoutes(nats, journalDs, clock, matches)
+                : LobbyRoutes.localFixture(nats, journalDs, clock, matches);
         walletDs = dataSource(jdbcUrl, user, password, "round_wallet", "round-wallet", 20);
         WalletSchema.migrate(walletDs);
         seedWallet(players);

@@ -64,8 +64,26 @@ tasks.register<JavaExec>("devHarness") {
     description = "Chạy môi trường dev cho test client TypeScript (S4); đóng stdin để dừng"
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "bzn.gateway.dev.DevHarness"
+    // Phòng dev có thể mở suốt nhiều lần build. JAR bị ghi lại khi JVM chưa nạp hết lớp
+    // sẽ khiến các trận mở sau đó lỗi NoClassDefFoundError.
+    val workspace = rootProject.layout.projectDirectory.asFile
+    val runtimeCopy = objects.fileCollection()
+    doFirst {
+        val launch = this as JavaExec
+        val dir = kotlin.io.path.createTempDirectory(temporaryDir.toPath(), "harness-").toFile()
+        dir.deleteOnExit()
+        val entries = launch.classpath.files.mapIndexed { index, source ->
+            if (source.isFile && source.extension == "jar" && source.startsWith(workspace)) {
+                source.copyTo(dir.resolve("$index-${source.name}")).also { it.deleteOnExit() }
+            } else source
+        }
+        launch.classpath = runtimeCopy.from(entries)
+    }
     systemProperty("bzn.test.soak", providers.environmentVariable("BZN_SOAK_SECONDS")
         .map { (it.toLongOrNull() ?: 0L) > 0 }.getOrElse(false))
+    for (key in listOf("BZN_TEST_VOICE_RELAY", "BZN_VOICE_TURN_URLS", "BZN_VOICE_TURN_SECRET_FILE")) {
+        providers.environmentVariable(key).orNull?.let { environment(key, it) }
+    }
     val players = providers.gradleProperty("roundPlayers").getOrElse("3")
     systemProperty("bzn.test.clockRooms", providers.gradleProperty("clockRooms").getOrElse("0"))
     systemProperty("bzn.test.spyRooms", providers.gradleProperty("spyRooms").getOrElse("0"))

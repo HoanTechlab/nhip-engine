@@ -26,6 +26,9 @@ import {
   TeamChatEventSchema,
   TeamChatHistorySchema,
   TeamChatRequestSchema,
+  VoiceAccessSchema,
+  type VoiceSignal,
+  VoiceSignalSchema,
 } from "@bzn/protocol";
 import type { Connection } from "./connection.js";
 
@@ -169,6 +172,20 @@ export class HostedRoom {
   vote(match: bigint, voteId: string, yes: boolean) {
     return this.run(yes ? Op.YES : Op.NO, { match, voteId });
   }
+  /** Tín hiệu tức thời. Không đưa SDP vào hàng đợi bền hoặc gửi lại sau khi nối phiên. */
+  signalVoice(signal: MessageInitShape<typeof VoiceSignalSchema>) {
+    return this.connection.requestMessage(SystemOp.ROOM_VOICE, VoiceSignalSchema, signal, VoiceAccessSchema, {
+      room: this.roomId,
+      timeoutMs: 4000,
+    });
+  }
+
+  watchVoice(receive: (signal: VoiceSignal) => void) {
+    return this.connection.subscribeMessage(SystemOp.VOICE_EVENT, VoiceSignalSchema, (event, env) => {
+      if (BigInt(env.room) === this.roomId && BigInt(env.seq) === BigInt(0)) receive(event);
+    });
+  }
+
   teamChat(match: bigint, text: string) {
     return this.connection.requestMessage(
       SystemOp.TEAM_CHAT,

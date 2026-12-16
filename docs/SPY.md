@@ -1,4 +1,4 @@
-# Gián điệp · Bản chơi thử
+# Gián điệp · Mật Hội
 
 Gián điệp là trò chơi suy luận bằng hai từ cùng chủ đề. Mỗi người thấy đúng một từ và phải nghe mô tả của cả nhóm để đoán xem mình thuộc phe nào. Trò chơi dùng phòng có chủ, đồng hồ và lịch sử của BitZero Next. Mỗi ván có 4–8 người, không đặt cược, không dùng ví. Xem [phân tích, luật và kế hoạch cho giao diện và máy chủ](agile/tasks/SPY.md).
 
@@ -14,8 +14,9 @@ pnpm demo:spy
 
 Đợi dòng **Gián điệp đã sẵn sàng**. Mở địa chỉ cục bộ in ở đó, giữ tiến trình chạy trong lúc thử. Cổng do hệ điều hành cấp tự động. Có thể đặt `BZN_SPY_PORT` nếu cần giữ một cổng trống cho lần chạy kế tiếp. Chương trình từ chối cổng đã có dịch vụ khác. Dừng bằng Ctrl+C trong cửa sổ đã chạy lệnh. Dữ liệu thử bị xóa khi dừng.
 
-- **Chơi thử với máy** mở phòng riêng gồm bạn và ba máy. Nhấn **Từ bí mật của bạn** để xem hoặc giấu từ. Đến lượt, viết gợi ý ngắn rồi nhấn **Gửi mô tả**. Khi bỏ phiếu, chọn một người và nhấn **Chốt phiếu**. Chờ lật bài, có thể xem lại diễn biến hoặc chơi lại.
+- **Chơi với máy** mở phòng riêng gồm bạn và ba máy. Lật thẻ riêng và chọn **Đã nhớ**. Khi cần, bấm **Xem từ** để lật lại. Chuyển thẻ trình duyệt sẽ đóng thẻ bí mật. Đến lượt, viết gợi ý ngắn rồi nhấn **Gửi mô tả**. Khi bỏ phiếu, chọn một người và nhấn **Chốt phiếu**. Chờ lật bài, có thể xem lại diễn biến hoặc chơi lại.
 - **Tạo phòng** cho nhóm bạn. Dùng **Sao chép link** rồi dán vào thẻ mới trên cùng máy, hoặc bấm **Vào phòng** và nhập mã bốn chữ số. Dùng thẻ mới thay vì nhân bản thẻ đang chơi để mỗi người có phiên riêng. Đặt các biệt danh khác nhau cho dễ phân biệt. Có thể thêm máy nếu chưa đủ người. Mỗi người chọn **Sẵn sàng**, sau đó chủ phòng chọn **Bắt đầu**.
+- **Vào thoại** sau khi đã ngồi ghế trong phòng nhóm. Vào nghe với mic tắt. Có thể bật mic, tắt loa, bấm trạng thái mic của người khác để tắt tiếng riêng hoặc chọn **Rời thoại**. Vẫn cần gửi gợi ý bằng chữ để chốt lượt. Khi bị loại, người chơi sẽ rời kênh thoại. Xem [quyền và vòng đời cuộc gọi](VOICE.md).
 - **Vào làm khán giả** để xem diễn biến. Khán giả không nhận từ, không bỏ phiếu, không xem lịch sử riêng của người trong ván. Người bị loại còn được theo dõi và nhận điểm theo phe.
 - **Xin dừng ván** và **Xin chơi lại** chỉ có hiệu lực khi toàn bộ người tham gia đồng ý. Máy đồng ý với đề nghị này trong bản thử. Phiếu quản lý phòng tách biệt với phiếu tìm gián điệp. Chủ phòng có thể mời ra trước trận hoặc hẹn mời ra khi trận kết thúc.
 - **Tải lại trang** trong cùng thẻ để vào lại ván. Nếu đã thoát vì không hoạt động, xem thông báo rồi vào lại theo quyền của phòng. Đọc màn hình không tính là thao tác. Khi còn dưới một phút trước hạn tự rời phòng, bấm **Tôi vẫn ở đây** để xác nhận.
@@ -53,4 +54,19 @@ Có thể đặt `BZN_SPY_TEST_URL` thành địa chỉ thử trên máy đã in
 
 ## Phạm vi vận hành
 
-Máy chủ thử cấp tài khoản giả theo thẻ, tối đa 512 phiên và 16 phòng cấu hình sẵn. PostgreSQL, NATS và hai cổng WebSocket là các tiến trình thật. Bộ chạy thử hiện dùng hạ tầng kiểm thử chung của engine, bao gồm dịch vụ ví dùng cho các phòng khác. Riêng trò này dùng phòng không tiền và tắt đồng bộ ví phía ứng dụng. Không mở các cổng thử ra mạng. Chưa nghiệm thu vận hành công khai, kiểm duyệt nội dung tự do, tải đồng thời riêng của trò này hoặc cân bằng người máy. Không có trò chuyện thoại trong bản thử.
+Máy chủ thử cấp tài khoản giả theo thẻ, tối đa 512 phiên và 16 phòng cấu hình sẵn. PostgreSQL, NATS và hai cổng WebSocket là các tiến trình thật. Bộ chạy thử hiện dùng hạ tầng kiểm thử chung của engine, bao gồm dịch vụ ví dùng cho các phòng khác. Riêng trò này dùng phòng không tiền và tắt đồng bộ ví phía ứng dụng. Không mở các cổng thử ra mạng. Chưa nghiệm thu vận hành công khai, kiểm duyệt nội dung tự do, tải đồng thời riêng của trò này hoặc cân bằng người máy. Chế độ chơi một mình không mở thoại với người máy.
+
+## Bản web dùng dịch vụ thật
+
+```bash
+pnpm install --frozen-lockfile
+pnpm generate
+pnpm --filter @bzn/spy build
+./gradlew :server:games:spy:jar :server:services:cell:installDist :server:services:gateway:installDist
+```
+
+- Phục vụ nội dung `client/packages/spy/dist` qua HTTPS. Chuyển tiếp cùng tên miền `/identity/` đến dịch vụ định danh và `/ws` đến gateway có hỗ trợ WebSocket. Cho phép đúng nguồn web trong các cấu hình liên quan. Ứng dụng lấy phiên hiện có qua `WebIdentity`, xin phiên khách khi dịch vụ báo 401. Khách không có cookie làm mới nên không được hứa giữ ghế sau khi tải lại toàn bộ trang. Dùng tài khoản đăng nhập để thử luồng này lâu dài.
+- Chỉ bản nội bộ `pnpm demo:spy` dùng `dev/dist`, tài khoản thử, `/session` và `/bot`. Không triển khai máy chủ bên trong `dev`. Tắt cache dài cho trang HTML. Tệp tài nguyên có mã băm có thể lưu lâu.
+- Gắn `server/games/spy/build/libs/spy.jar` cùng thư viện bản cài của dịch vụ phòng. Nạp qua `ServiceLoader`, giữ nguyên tệp của phiên bản đang chạy. Dùng [quy trình đăng ký phòng](ENGINE-MODULES.md), đặt `BZN_ROOM_BINDINGS` cho dải phòng, mỗi mục có dạng `6100:spy:0`. Cấp tám ghế và bật phòng có chủ theo [hướng dẫn sảnh](LOBBY.md). Chỉ cấp trên phòng trống. Cấu hình [TURN](VOICE.md) ở dịch vụ phòng để mở thoại.
+- Mặc định bản web dùng 16 phòng liên tiếp từ 6100 đến 6115. Đặt `VITE_SPY_FIRST_ROOM` và `VITE_SPY_ROOMS` khi biên dịch nếu cấp dải khác. Ví dụ `VITE_SPY_FIRST_ROOM=6100 VITE_SPY_ROOMS=1 pnpm --filter @bzn/spy build` tương ứng một phòng. Mã phòng phải có bốn chữ số.
+- Trước khi chuyển lưu lượng thật, kiểm tra phiên đăng nhập và phiên khách, quyền truy cập từ mạng ngoài, chống spam, báo cáo vi phạm, sức tải thoại, khả năng nối lại, ghi nhận sự cố và quy trình quay lui. Bản địa phương không chứng minh các điều kiện vận hành này.

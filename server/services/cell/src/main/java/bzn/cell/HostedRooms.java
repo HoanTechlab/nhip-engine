@@ -54,8 +54,10 @@ public final class HostedRooms implements AutoCloseable {
     private final io.nats.client.Connection bus;
     private final Map<Long, Binding> rules;
     private final RoomMaintenance maintenance;
+    private final boolean voiceEnabled;
 
-    HostedRooms(DataSource db, io.nats.client.Connection bus, Map<Long, Binding> rules) {
+    HostedRooms(DataSource db, io.nats.client.Connection bus, Map<Long, Binding> rules, boolean voiceEnabled) {
+        this.voiceEnabled = voiceEnabled;
         this.db = db;
         this.bus = bus;
         this.rules = Map.copyOf(rules);
@@ -454,13 +456,18 @@ public final class HostedRooms implements AutoCloseable {
     private void snapshot(Connection c, RoomView.Builder view, long user, RoomControl cmd) throws SQLException {
         long room = view.getRoomId();
         boolean history = cmd.getOperation() == RoomOperation.ROOM_OPERATION_HISTORY;
+        var game = rules.get(room);
+        boolean withVoice = !history && voiceEnabled && game != null && game.rules() instanceof StateRules.Voice;
+        List<Long> speakers = List.of();
+        boolean playing;
         try (var q = query(c, """
                 SELECT h.host_id,h.idle_seconds,h.invite_only,s.capacity,h.last_match,
                        EXISTS(SELECT FROM duel_table WHERE room_id=h.room_id),h.season,
-                       h.team_count,h.replay_days
+                       h.team_count,h.replay_days,h.active
                 FROM hosted_room h JOIN room_seating s USING(room_id) WHERE h.room_id=?
                 """, room); var r = q.executeQuery()) {
             r.next();
+            playing = r.getBoolean(10);
             view.setHost(r.getLong(1)).setIdleSeconds(r.getInt(2)).setInviteOnly(r.getBoolean(3))
                     .setCapacity(r.getInt(4)).setLastMatch(r.getLong(5)).setWallet(r.getBoolean(6))
                     .setSeason(r.getString(7)).setMode(mode(r.getBoolean(6), r.getString(7)))
@@ -526,6 +533,7 @@ public final class HostedRooms implements AutoCloseable {
                         state = initial(binding.rules(), players);
                         visible = binding.rules().view(state.clone());
                     }
+                    if (withVoice) speakers = ((StateRules.Voice) binding.rules()).speakers(state.clone());
                     if (players.contains(user) && binding.rules() instanceof StateRules.PlayerView player) {
                         view.setPersonalState(ByteString.copyFrom(player.forPlayer(state, user)));
                     }
@@ -558,6 +566,13 @@ public final class HostedRooms implements AutoCloseable {
                     view.setCurrent(match);
                 }
             }
+        }
+        if (withVoice && view.getCapacity() <= 8) {
+            for (var member : view.getMembersList()) {
+                if (member.getSeated() && member.getRole() == RoomRole.ROOM_ROLE_PLAYER
+                        && (!playing || speakers.contains(member.getUserId()))) view.addVoicePlayers(member.getUserId());
+            }
+            if (!view.getVoicePlayersList().contains(user)) view.clearVoicePlayers();
         }
     }
 

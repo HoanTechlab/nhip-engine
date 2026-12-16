@@ -25,18 +25,24 @@ test("màn hẹp, xem từ riêng, nối lại, chơi với ba máy đến lật
   expect(await fits(page)).toBe(true);
   await click(page, "Luật chơi");
   await click(page, "Đóng luật chơi");
-  await click(page, "Chơi thử với máy");
+  await click(page, "Chơi với máy");
   const secret = page.locator("#secret");
   await expect(secret).toBeVisible();
   expect(await fits(page)).toBe(true);
-  await expect(secret.locator("strong")).not.toBeVisible();
-  await secret.locator("summary").click();
+  await expect(secret.locator("strong")).toBeEmpty();
+  await click(page, "Lật thẻ");
   const word = (await secret.locator("strong").textContent()) ?? "";
   expect(word.length).toBeGreaterThan(1);
   await page.reload();
   await expect(secret).toBeVisible();
+  await expect(secret.locator("strong")).toBeEmpty();
+  await click(page, "Lật thẻ");
   await expect(secret.locator("strong")).toHaveText(word);
-  await expect(secret.locator("strong")).not.toBeVisible();
+  await click(page, "Đã nhớ");
+  await expect(secret).toHaveCount(0);
+  await click(page, "Xem từ");
+  await expect(secret.locator("strong")).toBeEmpty();
+  await click(page, "Xem sau");
   const input = page.locator("#clue");
   const poll = page.locator(".poll");
   const result = page.locator(".words");
@@ -50,7 +56,7 @@ test("màn hẹp, xem từ riêng, nối lại, chơi với ba máy đến lật
       await input.fill(`Gợi ý số ${++clues}`);
       await click(page, "Gửi mô tả");
     } else {
-      await poll.getByRole("radio").first().check();
+      await page.getByRole("radio").first().check();
       await click(page, "Chốt phiếu");
       votes++;
     }
@@ -62,6 +68,7 @@ test("màn hẹp, xem từ riêng, nối lại, chơi với ba máy đến lật
   await expect(result).toContainText(word);
   await click(page, "Chơi lại");
   await expect(secret).toBeVisible();
+  await click(page, "Xem sau");
   await click(page, "Xin dừng ván");
   await expect(secret).toHaveCount(0);
   await expect(result).toHaveCount(0);
@@ -94,8 +101,17 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
     await click(page, "Bắt đầu");
     await expect(spectator.getByText("Đang quan sát")).toBeVisible();
     await expect(spectator.locator("#secret")).toHaveCount(0);
+    await expect(spectator.locator("#voice")).toBeHidden();
+    const hands = await Promise.all(
+      players.map(async (p) => {
+        await click(p, "Lật thẻ");
+        const word = await p.locator("#secret strong").textContent();
+        await click(p, "Đã nhớ");
+        return word;
+      }),
+    );
+    await page.locator(".room-tools summary").click();
     await expect(page.getByRole("button", { name: "Hẹn mời ra" })).toHaveCount(3);
-    const hands = await Promise.all(players.map((p) => p.locator("#secret strong").textContent()));
     const suspect = hands.findIndex((w) => hands.filter((x) => x === w).length === 1);
     expect(suspect).toBeGreaterThanOrEqual(0);
     const names = ["An", "Bình", "Chi", "Dũng"];
@@ -132,3 +148,191 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
     }
   }
 });
+
+type Probe = Window & { links: RTCPeerConnection[]; tracks: MediaStreamTrack[] };
+async function observeAudio(p: Page) {
+  await p.addInitScript(() => {
+    const probe = window as unknown as Probe;
+    probe.links = [];
+    probe.tracks = [];
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(config?: RTCConfiguration) {
+        super(config);
+        probe.links.push(this);
+      }
+    };
+    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const stream = await open(constraints);
+      probe.tracks.push(...stream.getTracks());
+      return stream;
+    };
+  });
+}
+const audioState = (p: Page) =>
+  p.evaluate(async () => {
+    const { links, tracks } = window as unknown as Probe;
+    const pc = links.at(-1);
+    let energy = 0,
+      packets = 0,
+      route = "";
+    if (pc && pc.connectionState === "connected") {
+      const stats = await pc.getStats();
+      stats.forEach((s) => {
+        if (s.type === "inbound-rtp" && s.kind === "audio") {
+          energy = s.totalAudioEnergy;
+          packets = s.packetsReceived;
+        }
+        if (s.type === "transport" && s.selectedCandidatePairId)
+          route = stats.get(stats.get(s.selectedCandidatePairId).localCandidateId)?.candidateType;
+      });
+    }
+    return {
+      energy,
+      packets,
+      route,
+      live: tracks.filter((t) => t.readyState === "live").length,
+      open: links.filter((c) => c.connectionState !== "closed").length,
+    };
+  });
+test.describe("Thoại trong phòng", () => {
+  test("gọi hai chiều, từ chối quyền, bật tắt mic, rời và bị mời ra", async ({ browser, browserName, page }) => {
+    test.skip(browserName !== "chromium", "Dùng thiết bị âm thanh mô phỏng của Chromium");
+    const other = await browser.newPage();
+    const pages = [page, other];
+    try {
+      await Promise.all(pages.map(observeAudio));
+      await page.goto(url);
+      await page.locator("#nickname").fill("Linh");
+      await click(page, "Tạo phòng");
+      const code = ((await page.locator(".number").textContent()) ?? "").split(" ").at(-1);
+      await other.goto(`${url}#room=${code}`);
+      await other.locator("#nickname").fill("Sơn");
+      await click(other, "Tham gia");
+      await Promise.all(pages.map((p) => click(p, "Vào thoại")));
+      await Promise.all(pages.map((p) => expect(p.locator("#voice")).toHaveAttribute("data-connected", "1")));
+      for (const p of pages) expect((await audioState(p)).live).toBe(0);
+      await other.evaluate(() => {
+        const devices = navigator.mediaDevices;
+        const open = devices.getUserMedia;
+        devices.getUserMedia = async () => {
+          devices.getUserMedia = open;
+          throw new DOMException("Quyền mic", "NotAllowedError");
+        };
+      });
+      await click(other, "Bật mic");
+      await expect(other.locator("#notice")).toContainText("Mic bị chặn");
+      expect((await audioState(other)).live).toBe(0);
+      await Promise.all(pages.map((p) => click(p, "Bật mic")));
+      for (const p of pages) {
+        await expect.poll(async () => (await audioState(p)).energy).toBeGreaterThan(0.0001);
+        const received = await audioState(p);
+        expect(received.packets).toBeGreaterThan(0);
+        expect(received.live).toBe(1);
+        if (process.env.BZN_TEST_VOICE_RELAY === "1") expect(received.route).toBe("relay");
+        console.log("Âm thanh nhận được", received);
+        expect(
+          await p.locator("audio").evaluate((a) => a instanceof HTMLAudioElement && !a.paused && a.currentTime > 0),
+        ).toBe(true);
+      }
+      await click(page, "Tắt mic");
+      expect((await audioState(page)).live).toBe(0);
+      await click(other, "Tắt loa");
+      await expect(other.locator("audio")).toHaveJSProperty("muted", true);
+      await click(other, "Bật loa");
+      await click(other, "Rời thoại");
+      await expect.poll(() => audioState(other)).toMatchObject({ open: 0, live: 0 });
+      await expect(page.locator("audio")).toHaveCount(0);
+      await click(other, "Vào thoại");
+      await expect(other.locator("#voice")).toHaveAttribute("data-connected", "1");
+      await click(other, "Bật mic");
+      await expect.poll(async () => (await audioState(other)).live).toBe(1);
+      await click(page, "Mời ra");
+      await expect(other.locator("#home")).toBeVisible();
+      await expect.poll(() => audioState(other)).toMatchObject({ open: 0, live: 0 });
+      await expect(page.locator("audio")).toHaveCount(0);
+    } finally {
+      await other.close();
+      if (await page.locator(".number").isVisible()) await click(page, "Rời phòng");
+    }
+  });
+});
+
+if (process.env.BZN_TEST_VOICE_FULL === "1") {
+  test("đủ tám ghế, nhận 56 luồng âm thanh và giữ thoại khi bắt đầu trận", async ({ page, browser, browserName }) => {
+    test.setTimeout(180_000);
+    test.skip(browserName !== "chromium", "Thiết bị mô phỏng của Chromium");
+    const peers: Page[] = [page];
+    try {
+      let link = url;
+      for (let i = 0; i < 8; i++) {
+        const p = i === 0 ? page : await browser.newPage();
+        if (i) peers.push(p);
+        await observeAudio(p);
+        await p.setViewportSize({ width: 360, height: 800 });
+        await p.goto(link);
+        await p.locator("#nickname").fill(`Thành viên ${i + 1}`);
+        await click(p, i === 0 ? "Tạo phòng" : "Tham gia");
+        const code = ((await p.locator(".number").textContent()) ?? "").split(" ").at(-1);
+        link = `${url}#room=${code}`;
+        await click(p, "Sẵn sàng");
+      }
+      await Promise.all(peers.map((p) => click(p, "Vào thoại")));
+      await Promise.all(
+        peers.map((p) => expect(p.locator("#voice")).toHaveAttribute("data-connected", "7", { timeout: 45_000 })),
+      );
+      await Promise.all(peers.map((p) => click(p, "Bật mic")));
+      const stats = async (p: Page) =>
+        p.evaluate(async () => {
+          const pcs = (window as unknown as Probe).links.filter((pc) => pc.connectionState === "connected");
+          let voices = 0,
+            relay = 0;
+          await Promise.all(
+            pcs.map(async (pc) => {
+              const all = await pc.getStats();
+              all.forEach((s) => {
+                if (
+                  s.type === "inbound-rtp" &&
+                  s.kind === "audio" &&
+                  s.totalAudioEnergy > 0.0001 &&
+                  s.packetsReceived > 10
+                )
+                  voices++;
+                if (s.type === "transport" && s.selectedCandidatePairId) {
+                  const pair = all.get(s.selectedCandidatePairId);
+                  const source = all.get(pair.localCandidateId);
+                  if (source.candidateType === "relay" && pc.getConfiguration().iceTransportPolicy === "relay") relay++;
+                  else
+                    console.log(
+                      "Tuyến được chọn",
+                      source.candidateType,
+                      all.get(pair.remoteCandidateId)?.candidateType,
+                      pc.getConfiguration().iceTransportPolicy,
+                    );
+                }
+              });
+            }),
+          );
+          return { voices, relay };
+        });
+      const total = async () => Promise.all(peers.map(stats));
+      await expect.poll(async () => (await total()).reduce((sum, p) => sum + p.voices, 0), { timeout: 30000 }).toBe(56);
+      await click(page, "Bắt đầu");
+      await Promise.all(peers.map((p) => click(p, "Xem sau")));
+      for (const p of peers) {
+        expect(await fits(p)).toBe(true);
+        await expect(p.locator("#voice")).toHaveAttribute("data-connected", "7");
+      }
+      const result = await total();
+      console.log("Tám ghế trong trận", result);
+      for (const endpoint of result) {
+        expect(endpoint.voices).toBe(7);
+        if (process.env.BZN_TEST_VOICE_RELAY === "1") expect(endpoint.relay).toBe(7);
+      }
+      await Promise.all(peers.map((p) => click(p, "Rời thoại")));
+      for (const p of peers) expect(await audioState(p)).toMatchObject({ open: 0, live: 0 });
+    } finally {
+      await Promise.all(peers.slice(1).map((p) => p.close()));
+    }
+  });
+}
