@@ -45,6 +45,18 @@ class SoakTest(unittest.TestCase):
                 self.assertNotEqual(check(rows[:end], 32, True)["status"], "passed")
         self.assertRaises(ValueError, check, rows[:1]+[dict(kind="failed")], 32, True)
 
+    def test_statistics_before_audit_are_not_a_success_marker(self):
+        rows = sample()
+        totals = deepcopy(rows[-2])
+        totals.pop("audit")
+        totals["kind"] = "totals"
+        rows.insert(-2, totals)
+        self.assertEqual(check(rows, 32)["status"], "passed")
+        self.assertEqual(check(rows[:-2], 32, True)["status"], "draining")
+        self.assertRaises(ValueError, check, rows[:-2], 32)
+        totals["spin"]["p99"] += 1
+        self.assertRaises(ValueError, check, rows, 32)
+
     def test_no_missing_or_reordered_windows(self):
         rows = sample()
         for sequence in (rows[1:], rows[:1]+rows[2:], rows[:2]+rows[1:], rows[:1]+rows[2:0:-1]+rows[3:],

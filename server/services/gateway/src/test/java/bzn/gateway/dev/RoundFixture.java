@@ -72,6 +72,7 @@ final class RoundFixture implements AutoCloseable {
     private final AtomicReference<CompletableFuture<Void>> blockedHold = new AtomicReference<>();
     private final Clock clock = Clock.system();
     private HikariDataSource walletDs;
+    private HikariDataSource auditDs;
     private HikariDataSource leaseDs;
     private JdbcJournalStore journal;
     private PgWalletService wallet;
@@ -163,6 +164,9 @@ final class RoundFixture implements AutoCloseable {
         WalletSchema.migrate(walletDs);
         seedWallet(players);
         if (withJournal) {
+            // Kiểm toàn sổ có thể lâu hơn giới hạn 3 giây của kết nối giao dịch.
+            // Chỉ cấp nhóm đọc riêng cho bài bền. Giữ nguyên thời hạn trên đường ghi.
+            if (soak()) auditDs = dataSource(jdbcUrl, user, password, "round_wallet", "round-audit", 2, 900);
             walletJournal = new WalletJournal(walletDs);
             walletJournal.enable();
             following = true;
@@ -332,7 +336,9 @@ final class RoundFixture implements AutoCloseable {
     String walletAudit() throws Exception {
         long started = System.nanoTime();
         long deadline = started + Duration.ofSeconds(soak() ? 900 : 15).toNanos();
-        try (var c = walletDs.getConnection(); var sql = c.createStatement()) {
+        var source = auditDs == null ? walletDs : auditDs;
+        var verifier = auditDs == null ? walletJournal : new WalletJournal(auditDs);
+        try (var c = source.getConnection(); var sql = c.createStatement()) {
             while (true) {
                 try (var r = sql.executeQuery("""
                         SELECT EXISTS (SELECT FROM aggregate_pending)
@@ -353,7 +359,7 @@ final class RoundFixture implements AutoCloseable {
                 }
                 following = false;
                 follower.get(3, TimeUnit.SECONDS);
-                online = walletJournal.audit().progress().projected();
+                online = verifier.audit().progress().projected();
             }
             long drain = (System.nanoTime() - started) / 1_000_000;
             long elapsed = 0;
@@ -362,12 +368,12 @@ final class RoundFixture implements AutoCloseable {
             long backlog = 0;
             if (walletJournal != null) {
                 long start = System.nanoTime();
-                walletJournal.rewind();
-                while (walletJournal.project(128) == 128) {
+                verifier.rewind();
+                while (verifier.project(128) == 128) {
                     if (System.nanoTime() >= deadline) throw new IllegalStateException("Phát lại quá hạn");
                 }
                 elapsed = (System.nanoTime() - start) / 1_000_000;
-                var report = walletJournal.audit();
+                var report = verifier.audit();
                 rows = report.rows();
                 batches = report.progress().recorded();
                 backlog = report.progress().backlog();
@@ -521,12 +527,17 @@ final class RoundFixture implements AutoCloseable {
 
     private static HikariDataSource dataSource(String jdbcUrl, String user, String password, String database,
                                                String name, int capacity) {
+        return dataSource(jdbcUrl, user, password, database, name, capacity, 3);
+    }
+
+    private static HikariDataSource dataSource(String jdbcUrl, String user, String password, String database,
+                                               String name, int capacity, int socketTimeout) {
         var ds = new PGSimpleDataSource();
         ds.setURL(jdbcUrl);
         ds.setUser(user);
         ds.setPassword(password);
         ds.setConnectTimeout(3);
-        ds.setSocketTimeout(3);
+        ds.setSocketTimeout(socketTimeout);
         if (database != null) ds.setDatabaseName(database);
         var config = new HikariConfig();
         config.setDataSource(ds);
@@ -616,7 +627,7 @@ final class RoundFixture implements AutoCloseable {
             try { route.close(); } catch (Exception e) { failures.add(e); }
         }
         // Đóng theo thứ tự ngược lúc dựng, kể cả khi bước dựng giữa chừng thất bại.
-        try (var roomDb = journalDs; var leaseDb = leaseDs; var moneyDb = walletDs;
+        try (var roomDb = journalDs; var leaseDb = leaseDs; var moneyDb = walletDs; var auditDb = auditDs;
              var service = wallet; var nodeA = a; var nodeB = b;
              var commands = walletCommands; var directory = walletDirectory;
              var rooms = roomRoutes; var extra = counterRoutes; var instant = instantRoutes; var lobby = lobbyRoutes; var balances = balanceRoutes; var pots = jackpots;

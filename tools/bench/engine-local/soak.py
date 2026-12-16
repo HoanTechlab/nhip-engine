@@ -76,6 +76,13 @@ def check(rows, seconds=7200, progress=False):
 
     count = len(windows)
     tail = rows[1+count:]
+    if len(tail) >= 2 and tail[1].get("kind") == "totals":
+        partial = tail[1]
+        exact(partial, completed=count*PLAYERS, duplicates=count, disconnects=0)
+        if len(tail) >= 3:
+            require({k: v for k, v in tail[2].items() if k not in ("kind", "audit")}
+                    == {k: v for k, v in partial.items() if k != "kind"}, "Lệch thống kê trước đối soát")
+        tail = tail[:1]+tail[2:]
     require(len(tail) <= 3 and (not tail or count == rounds), "Dừng trước hạn hoặc thừa dữ liệu")
     total = count*PLAYERS
     report = {"status": "running", "seconds": seconds, "elapsedMs": elapsed, "completed": total,

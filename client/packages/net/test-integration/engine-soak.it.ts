@@ -230,10 +230,9 @@ it.runIf(seconds > 0)(
         );
       }
       const traffic = await h.traffic();
-      const audit = await h.walletAudit();
       const total = players * rounds;
-      await save({
-        kind: "audit",
+      // Bảo toàn thống kê lúc dừng tải dù bước kiểm nhật ký bị gián đoạn.
+      const totals = {
         elapsedMs,
         total,
         completed,
@@ -241,14 +240,16 @@ it.runIf(seconds > 0)(
         refreshes,
         disconnects,
         traffic,
-        audit,
         spin: timed(times),
         scheduled: timed(tails),
         hosted: timed(hosted),
         lobby: timed(listings),
         roomMessages,
         hallMessages,
-      });
+      };
+      await save({ kind: "totals", ...totals });
+      const audit = await h.walletAudit();
+      await save({ kind: "audit", ...totals, audit });
       expect(elapsedMs).toBeGreaterThanOrEqual(seconds * 1000);
       expect(completed).toBe(total);
       expect(disconnects).toBe(0);
