@@ -4,6 +4,9 @@ Sản phẩm là engine máy chủ và bộ thư viện client. Một module cun
 phiên, thứ tự lệnh, quyền ghi, lưu và khôi phục dữ liệu, chuyển chủ giữa các cụm và gọi ví khi cần.
 Bộ kiểm thử có mẫu ván chung, lượt tức thời, bàn hai ghế và bộ đếm. Có thể bỏ toàn bộ gói mẫu khỏi đường dẫn nạp lớp khi chạy.
 
+Với phòng có chủ, xem [đồng hồ lượt và mô phỏng thời gian thực](MATCH-CLOCK.md) để chọn
+`StateRules.Timed` hoặc `StateRules.Realtime`. Cả hai áp dụng cho trận không tiền, kể cả xếp hạng.
+
 ## Dùng bộ thư viện lõi
 
 Từ gốc repo, chạy với JDK 25.

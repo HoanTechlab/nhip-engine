@@ -58,3 +58,17 @@ Chỉ công nhận khi lệnh chạy trả mã 0, `status` bằng `passed` và �
 `spin` đo từ lúc gọi. `scheduled` đo từ lịch dự kiến, bao gồm chậm phát và xác thực lại. `p99` là mức mà 99% mẫu không vượt quá, tính trên toàn phiên. `worstWindowP99Ms` lấy giá trị cao nhất của từng cửa sổ. `lateWindows` đếm số cửa sổ hoàn thành sau mốc 16 giây của chính nó. `intervals` gom tối đa 30 cửa sổ, tương đương tám phút, để theo dõi biến động. `clientRssMiB` chỉ là bộ nhớ của tiến trình tạo tải. Thời gian `ledger.replayMs` là thời gian dựng lại sổ ví, độc lập với thao tác xem lại trận.
 
 Mức 8 lượt mỗi giây kiểm tra tính liên tục, quyền và đối soát ở một nhịp cố định. Dùng `loop.py` để dò giới hạn công suất riêng. Giữ kết quả thô ngoài Git, không đưa đường dẫn máy, thông tin tài khoản hay biến môi trường vào báo cáo.
+
+## Phòng thời gian thực
+
+Từ gốc kho mã, sau khi tạo mã giao thức, chạy với Docker, JDK 25 và pnpm của dự án.
+
+```bash
+ss -ltnH
+pnpm --dir client/packages/net exec vitest run -c vitest.integration.config.ts test-integration/live-clock.it.ts
+python3 -B tools/bench/engine-local/live.py --rooms 2,4,8 --seconds 30 --hz 20 --repeat 2
+```
+
+Mỗi phòng có hai kết nối qua hai cổng, hai nút chia các phòng. Một bộ đếm thử 60 nhịp/giây xác nhận mẫu điều khiển qua WebSocket và so kết quả máy chủ với tổng mẫu được áp của hai người. `--hz` là nhịp gửi của mỗi người. Tăng theo mức phòng, mỗi lần dựng môi trường riêng. Ghi cả lần trượt xuống thư mục mới dưới `local/`. Nhịp mô phỏng và nhịp ảnh lấy từ kết nối thấp nhất. Độ trễ tính từ lịch gửi đến phản hồi sau ghi. `atEnd` tính những mẫu còn chờ khi dừng phát, cuối bài vẫn phải nhận đủ.
+
+Điều kiện thăm dò gồm không sai kết quả, không lỡ nguyên một chu kỳ gửi, không mất phản hồi, không lỗi, ít nhất 99% mẫu được áp, tối thiểu 58 bước và 50 ảnh/giây, p99 dưới 50 ms. Thiếu bộ đếm hạ xung Linux hoặc có hạ xung thì dừng tăng mức. Mã thoát 2 báo trượt tiêu chí. Bài tích hợp riêng vẫn đo được trên máy thiếu cảm biến. Xem [phạm vi tải và phục hồi cần đo trên hạ tầng đích](../../../docs/ENGINE-QUALIFICATION.md).
