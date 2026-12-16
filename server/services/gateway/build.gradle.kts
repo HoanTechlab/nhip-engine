@@ -81,7 +81,8 @@ tasks.register<JavaExec>("devHarness") {
     }
     systemProperty("bzn.test.soak", providers.environmentVariable("BZN_SOAK_SECONDS")
         .map { (it.toLongOrNull() ?: 0L) > 0 }.getOrElse(false))
-    for (key in listOf("BZN_TEST_VOICE_RELAY", "BZN_VOICE_TURN_URLS", "BZN_VOICE_TURN_SECRET_FILE")) {
+    for (key in listOf("BZN_TEST_VOICE_RELAY", "BZN_VOICE_TURN_URLS", "BZN_VOICE_TURN_SECRET_FILE",
+            "BZN_VOICE_TURN_TTL_SECONDS")) {
         providers.environmentVariable(key).orNull?.let { environment(key, it) }
     }
     val players = providers.gradleProperty("roundPlayers").getOrElse("3")

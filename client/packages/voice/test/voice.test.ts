@@ -1,8 +1,8 @@
 import { create } from "@bufbuild/protobuf";
-import type { Connection, HostedRoom } from "@bzn/net";
-import { RoomViewSchema, VoiceAccessSchema, VoiceKind } from "@bzn/protocol";
+import { type Connection, GatewayError, type HostedRoom } from "@bzn/net";
+import { ErrorCode, RoomViewSchema, VoiceAccessSchema, VoiceKind } from "@bzn/protocol";
 import { afterEach, expect, it, vi } from "vitest";
-import { type CallState, iceConfig, RoomCall } from "../src/index.js";
+import { type CallState, iceConfig, RoomCall, tuneOpus } from "../src/index.js";
 
 afterEach(() => vi.unstubAllGlobals());
 it("chỉ cho phép kết nối trực tiếp trong môi trường cục bộ được bật rõ ràng", () => {
@@ -16,10 +16,45 @@ it("chỉ cho phép kết nối trực tiếp trong môi trường cục bộ đ
   });
 });
 
+it("chỉ xin cổng TURN qua UDP, thêm TCP/TLS khi được yêu cầu hoặc khi không có UDP", () => {
+  const urls = ["turn:r.example:3478?transport=udp", "turn:r.example:3478?transport=tcp", "turns:r.example:443"];
+  const grant = create(VoiceAccessSchema, { username: "u", credential: "c", urls });
+  expect(iceConfig(grant, false).iceServers?.[0]?.urls).toEqual([urls[0]]);
+  expect(iceConfig(grant, false, true).iceServers?.[0]?.urls).toEqual(urls);
+  const tcp = create(VoiceAccessSchema, { username: "u", credential: "c", urls: urls.slice(1) });
+  expect(iceConfig(tcp, false).iceServers?.[0]?.urls).toEqual(urls.slice(1));
+});
+
+it("bật DTX, FEC, một kênh và giới hạn bitrate cho Opus, giữ nguyên phần còn lại", () => {
+  const sdp = [
+    "v=0",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111 63 0",
+    "a=rtpmap:111 opus/48000/2",
+    "a=fmtp:111 minptime=10;useinbandfec=1;stereo=1",
+    "a=rtpmap:63 red/48000/2",
+    "a=fmtp:63 111/111",
+    "a=rtpmap:0 PCMU/8000",
+    "",
+  ].join("\r\n");
+  const tuned = tuneOpus(sdp, 20_000);
+  expect(tuned).toContain(
+    "a=fmtp:111 minptime=10;useinbandfec=1;stereo=0;usedtx=1;sprop-stereo=0;maxaveragebitrate=20000",
+  );
+  expect(tuned).toContain("a=fmtp:63 111/111\r\n");
+  expect(tuned.endsWith("\r\n")).toBe(true);
+  expect(tuneOpus(tuned, 20_000)).toBe(tuned);
+  const bare = tuneOpus("v=0\nm=audio 9 RTP/AVP 109\na=rtpmap:109 opus/48000/2\n");
+  expect(bare).toContain("a=rtpmap:109 opus/48000/2\na=fmtp:109 usedtx=1;useinbandfec=1;stereo=0;sprop-stereo=0;");
+  expect(tuneOpus("v=0\nm=audio 9 RTP/AVP 0\n")).toBe("v=0\nm=audio 9 RTP/AVP 0\n");
+});
+
 function setup() {
   const events = new Map<string, (data: unknown) => void>();
   const target = new EventTarget();
-  vi.stubGlobal("window", Object.assign(target, { isSecureContext: true, setInterval, clearInterval }));
+  vi.stubGlobal(
+    "window",
+    Object.assign(target, { isSecureContext: true, setInterval, clearInterval, setTimeout, clearTimeout }),
+  );
   vi.stubGlobal("location", { hostname: "127.0.0.1" });
   vi.stubGlobal("RTCPeerConnection", class {});
   const conn = {
@@ -88,3 +123,57 @@ it.each(["roomRemoved", "state", "signedOut", "pagehide"])(
     }
   },
 );
+
+it("lỗi tạm thời của nhịp hiện diện không cắt cuộc gọi, lỗi quyền thì dừng ngay", async () => {
+  vi.useFakeTimers();
+  const { call, signalVoice, state, issue } = setup();
+  try {
+    await call.join();
+    await vi.advanceTimersByTimeAsync(0);
+    const busy = new GatewayError(ErrorCode.UNAVAILABLE, "bận", 0, 0, { retryable: true });
+    signalVoice.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(state.at(-1)?.phase).toBe("joined");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(state.at(-1)?.phase).toBe("joined");
+    expect(issue).not.toHaveBeenCalled();
+    signalVoice.mockRejectedValueOnce(
+      new GatewayError(ErrorCode.PERMISSION_DENIED, "mất quyền", 0, 0, { retryable: false }),
+    );
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(issue).toHaveBeenCalledWith("permission");
+    expect(state.at(-1)?.phase).toBe("idle");
+  } finally {
+    call.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("báo hiện diện thưa và xin lại quyền TURN khi đã dùng ba phần tư thời hạn", async () => {
+  vi.useFakeTimers();
+  const { call, signalVoice } = setup();
+  signalVoice.mockImplementation(async () =>
+    create(VoiceAccessSchema, { localOnly: true, players: [22n, 23n], ttlSeconds: 120 }),
+  );
+  try {
+    await call.join();
+    await vi.advanceTimersByTimeAsync(0);
+    const kinds = () => signalVoice.mock.calls.map(([s]) => s.kind);
+    expect(kinds()).toEqual([VoiceKind.JOIN, VoiceKind.PRESENCE]);
+    await vi.advanceTimersByTimeAsync(75_000);
+    expect(kinds()).toEqual([
+      VoiceKind.JOIN,
+      VoiceKind.PRESENCE,
+      VoiceKind.PRESENCE,
+      VoiceKind.PRESENCE,
+      VoiceKind.PRESENCE,
+    ]);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(kinds().at(-1)).toBe(VoiceKind.JOIN);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(kinds().at(-1)).toBe(VoiceKind.PRESENCE);
+  } finally {
+    call.dispose();
+    vi.useRealTimers();
+  }
+});
