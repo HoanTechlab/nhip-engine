@@ -1,0 +1,42 @@
+# Vận hành mục Game
+
+Server Hub có mục **Game** tại `/game/` sau đăng nhập. Người chơi mở [danh mục công khai](https://game.hoanit.io.vn/) và [Gián Điệp](https://game.hoanit.io.vn/gian-diep/) trực tiếp. Hub không chuyển cookie tài khoản quản trị cho game. Bản phát hành dùng phiên khách, không phục vụ trình mô phỏng, API tạo bot hay ví.
+
+## Đường đi
+
+Cấu hình một [ứng dụng HTTP của Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/) với hostname `game.hoanit.io.vn`, không đặt đường dẫn, đích `http://127.0.0.1:3087`. Giữ nguyên Host. Nginx chỉ lắng nghe tại địa chỉ nội bộ. Chuyển HTTP sang HTTPS và kiểm tra Origin cho API cùng [WebSocket](https://developers.cloudflare.com/network/websockets/).
+
+| Thành phần | Cổng nội bộ | Phạm vi |
+| --- | --- | --- |
+| Web | 3087 | Phục vụ danh mục và tài nguyên web từ thư mục `www`. Chỉ cổng này nhận Tunnel |
+| Định danh | 3088 | `/identity/guest` và `/identity/refresh`. Trạng thái định danh ở `/health` |
+| Gateway | 3089 | `/ws` qua WSS. Xác thực người chơi, truyền lệnh, sự kiện và báo hiệu |
+| PostgreSQL | 3090 | Kho phòng và kho định danh tách quyền truy cập |
+| NATS | 3091 | Truyền thông điệp trong cụm. Dịch vụ `region` trả lời kiểm tra kết nối |
+
+Dùng `ss -ltunp` trước khi khởi động hoặc thay đổi cổng. Cụm dùng các dịch vụ systemd của người dùng `bzn-games@identity`, `bzn-games@gateway`, `bzn-games@rooms`, `bzn-games@web` và [Compose](compose.yaml) riêng. Biến `BZN_STATE` trỏ tới vùng riêng `bzn-games` trong XDG_STATE_HOME. Mật khẩu, khóa ký, cấu hình NATS và TURN nằm ngoài mã nguồn.
+
+## Bản phát hành
+
+1. Chạy các kiểm tra chuẩn của kho mã. Tạo bản cài Java bằng Gradle với các tác vụ `:server:services:identity:installDist`, `:server:services:gateway:installDist`, `:server:services:cell:installDist`, `:server:games:spy:jar`. Mỗi bản phát hành giữ thư mục `identity`, `gateway`, `cell` cùng `cell/lib/spy.jar`. Không ghi đè gói luật khác đang chạy trên một phòng.
+2. Trong bản phát hành có [service.sh](service.sh), `java-home`, `hostname`, các thư mục `temp`, `www` và `games.conf` kết xuất từ [mẫu Nginx](games.conf.in) với `GAME_HOST` là tên miền thật. Dùng `nginx -t` với đúng thư mục gốc và cấu hình của bản này trước khi đổi.
+3. Cơ sở dữ liệu `guests` và `rooms` thuộc hai tài khoản giới hạn riêng. Dịch vụ định danh dùng khóa ký EC riêng và cho phép khách. Gateway chỉ sử dụng bộ khóa công khai lấy từ `/identity/jwks` nội bộ. Với kho phòng mới, chạy `bash service.sh migrate` rồi [cấp ghế](provision.sql) khi chưa có người chơi. Mỗi phòng 6100–6115 có tám ghế và thời hạn không hoạt động 300 giây.
+4. Chạy `pnpm --filter @bzn/spy exec vite build --base=/gian-diep/` sau khi sinh mã giao thức. Chép nội dung `client/packages/spy/dist` vào `www/gian-diep`, nội dung [public](public/) và `client/packages/spy/src/night.svg` vào `www`. Đưa tài nguyên có mã băm lên trước, sau đó đổi tệp HTML nguyên tử. Không phục vụ `dev/dist` trên Internet.
+5. Với game tiếp theo, dành đường dẫn và dải phòng riêng, đăng ký luật, khai báo tệp tĩnh được phục vụ, thêm thẻ vào danh mục và cập nhật bản hiển thị tại Server Hub. Giữ bản phát hành trước để hoàn tác. Không xóa volume dữ liệu khi đổi phiên bản.
+
+## Xác minh
+
+```bash
+ss -ltunp
+systemctl --user is-active bzn-games@{web,identity,rooms,gateway}
+curl -fsS --retry 3 https://game.hoanit.io.vn/health
+BZN_GAMES_QA_ORIGIN=https://game.hoanit.io.vn pnpm --filter @bzn/spy exec playwright test browser/public.spec.ts --project=chromium
+```
+
+Trạng thái HTTP chỉ kiểm tra dịch vụ định danh. Kịch bản trình duyệt mới kiểm tra trọn tuyến bằng phiên khách, phòng trống, liên kết mời, tin nhắn trong phòng và quyền người xem. Kịch bản tự rời phòng sau khi thử. Nếu máy chủ sẵn sàng mà trình duyệt báo không tìm thấy tên miền, so sánh bản ghi A và AAAA ở DNS mạng hiện tại và DNS công cộng, kiểm tra lại sau khi bộ nhớ đệm cập nhật.
+
+## Thoại
+
+[Hướng dẫn thoại](../../docs/VOICE.md) mô tả hai lựa chọn TURN. Để dùng coturn, chuẩn bị `turn-urls` và `turn-secret` trong thư mục trạng thái. Nếu chọn Cloudflare Realtime TURN, chạy `bzn-game-turn` đã cài từ [turn.py](turn.py) ở terminal máy chủ. Hai giá trị nhập ẩn là mã khóa TURN và token TURN. Không dùng khóa Tunnel hoặc token quản trị toàn tài khoản. Lệnh kiểm tra cấp quyền tạm thời trước khi lưu, kiểm tra phòng trống và khởi động lại dịch vụ phòng. `bzn-game-turn --status` chỉ kiểm tra sự hiện diện của tệp. Dịch vụ này có thể phát sinh chi phí.
+
+Không có TURN thì vẫn chơi được, thảo luận qua tin nhắn và thử thiết bị cục bộ. Micro được tắt ngay sau khi thử. Kiểm tra hai thiết bị khác mạng trước khi công bố thoại sẵn sàng.

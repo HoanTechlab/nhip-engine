@@ -16,12 +16,17 @@ pnpm demo:spy
 
 - **Chơi với máy** mở phòng riêng gồm bạn và ba máy. Lật thẻ riêng và chọn **Đã nhớ**. Khi cần, bấm **Xem từ** để lật lại. Chuyển thẻ trình duyệt sẽ đóng thẻ bí mật. Đến lượt, viết gợi ý ngắn rồi nhấn **Gửi mô tả**. Khi bỏ phiếu, chọn một người và nhấn **Chốt phiếu**. Chờ lật bài, có thể xem lại diễn biến hoặc chơi lại.
 - **Tạo phòng** cho nhóm bạn. Dùng **Sao chép link** rồi dán vào thẻ mới trên cùng máy, hoặc bấm **Vào phòng** và nhập mã bốn chữ số. Dùng thẻ mới thay vì nhân bản thẻ đang chơi để mỗi người có phiên riêng. Đặt các biệt danh khác nhau cho dễ phân biệt. Có thể thêm máy nếu chưa đủ người. Mỗi người chọn **Sẵn sàng**, sau đó chủ phòng chọn **Bắt đầu**.
-- **Vào thoại** sau khi đã ngồi ghế trong phòng nhóm. Vào nghe với mic tắt. Có thể bật mic, tắt loa, bấm trạng thái mic của người khác để tắt tiếng riêng hoặc chọn **Rời thoại**. Vẫn cần gửi gợi ý bằng chữ để chốt lượt. Khi bị loại, người chơi sẽ rời kênh thoại. Xem [quyền và vòng đời cuộc gọi](VOICE.md).
+- **Trò chuyện ở sảnh** để tìm nhóm. Mọi người ở sảnh đều xem được tin nhắn. Mỗi khách xuất hiện dưới một số rút gọn. Khi vào phòng, **Thảo luận phòng** hiển thị biệt danh và đánh dấu chủ phòng. Trên điện thoại, chạm **Thảo luận** ở cuối màn hình để mở. Tin nhắn không hoàn thành lượt mô tả. Khán giả chỉ đọc. Ứng dụng khóa ô nhập của người đã bị loại cho đến khi kết thúc ván. Máy chủ kiểm vai trò thành viên và lệnh cấm chat, chưa kiểm tình trạng bị loại đối với chat chữ.
+- **Chỉ nghe** để vào thoại với mic tắt hoặc **Bật mic** để vào và yêu cầu quyền micro. Khi máy chủ chưa cấp kênh thoại, **Thử mic** kiểm tra riêng thiết bị rồi tắt ngay. Có thể bật mic, tắt loa, bấm trạng thái mic của người khác để tắt tiếng riêng hoặc chọn **Rời thoại**. Vẫn cần gửi gợi ý bằng chữ để chốt lượt. Khi bị loại, người chơi sẽ rời kênh thoại. Xem [quyền và vòng đời cuộc gọi](VOICE.md).
 - **Vào làm khán giả** để xem diễn biến. Khán giả không nhận từ, không bỏ phiếu, không xem lịch sử riêng của người trong ván. Người bị loại còn được theo dõi và nhận điểm theo phe.
 - **Xin dừng ván** và **Xin chơi lại** chỉ có hiệu lực khi toàn bộ người tham gia đồng ý. Máy đồng ý với đề nghị này trong bản thử. Phiếu quản lý phòng tách biệt với phiếu tìm gián điệp. Chủ phòng có thể mời ra trước trận hoặc hẹn mời ra khi trận kết thúc.
 - **Tải lại trang** trong cùng thẻ để vào lại ván. Nếu đã thoát vì không hoạt động, xem thông báo rồi vào lại theo quyền của phòng. Đọc màn hình không tính là thao tác. Khi còn dưới một phút trước hạn tự rời phòng, bấm **Tôi vẫn ở đây** để xác nhận.
 
 Mã nhóm là mã phòng công khai trong môi trường thử. Địa chỉ chỉ phục vụ chính máy chạy lệnh. Đóng máy chủ thử sẽ mất kết quả. Nếu khởi động lại trên cổng cũ, mở một thẻ mới để có phiên mới.
+
+## Bản web qua Server Hub
+
+Mở mục **Game** trong Hub, chọn **Gián Điệp** và bấm **Vào sảnh**. Có thể dùng trực tiếp [trang chọn game](https://game.hoanit.io.vn/) hoặc [Gián Điệp](https://game.hoanit.io.vn/gian-diep/). Khách nhận phiên riêng với thời hạn một giờ. Trong bản phát hành, tải lại toàn bộ trang có thể làm mất tư cách thành viên của phiên khách. Không chia sẻ tài khoản quản trị Hub. Xem [cấu hình cụm Game](../deploy/game-hub/README.md).
 
 ## Luật và dữ liệu
 

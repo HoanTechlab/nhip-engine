@@ -34,14 +34,57 @@ export interface LobbySnapshot {
   readonly onlinePlayers: number;
 }
 
+/** Kênh chữ của một game độc lập hoặc của sảnh đã xác thực cấu hình. */
+export class ChatClient {
+  constructor(
+    protected readonly connection: Connection,
+    protected readonly chatExpiry = Number.POSITIVE_INFINITY,
+  ) {}
+
+  protected ensureValid(): void {
+    if (this.chatExpiry <= this.connection.serverNow()) throw new Error("Cấu hình sảnh hết hạn");
+  }
+
+  /** Đăng ký nhận tin sảnh trên gateway hiện tại. Không cần lấy hết danh mục phòng. */
+  async openLobby() {
+    this.ensureValid();
+    await this.connection.requestMessage(SystemOp.LOBBY_LIST, LobbyListRequestSchema, {}, LobbyListResponseSchema);
+  }
+
+  async chat(room: bigint, text: string): Promise<void> {
+    const body = toBinary(RoomChatRequestSchema, create(RoomChatRequestSchema, { text }));
+    this.ensureValid();
+    await this.connection.request(room === BigInt(0) ? SystemOp.LOBBY_CHAT : SystemOp.ROOM_CHAT, body, { room });
+  }
+
+  history(room: bigint) {
+    this.ensureValid();
+    return this.connection.requestMessage(SystemOp.CHAT_HISTORY, ChatHistoryRequestSchema, {}, ChatHistorySchema, {
+      room,
+    });
+  }
+
+  watchChat(room: bigint, listener: (event: RoomChatEvent) => void): () => void {
+    return this.connection.subscribeMessage(SystemOp.CHAT_EVENT, RoomChatEventSchema, (event, frame) => {
+      if (
+        BigInt(frame.room) === room &&
+        BigInt(event.roomId) === room &&
+        this.connection.pendingOwner &&
+        this.connection.serverNow() < this.chatExpiry &&
+        (room === BigInt(0) || this.connection.joinedRooms.includes(room))
+      ) {
+        listener(event);
+      }
+    });
+  }
+}
+
 /** Dùng cùng kết nối với ví và các phòng. Truyền cấu hình đã qua verifyAppConfig. */
-export class Lobby {
+export class Lobby extends ChatClient {
   private readonly names: ReadonlyMap<string, string>;
 
-  constructor(
-    private readonly connection: Connection,
-    private readonly config: AppConfig,
-  ) {
+  constructor(connection: Connection, config: AppConfig) {
+    super(connection, config.expiresAtMs);
     this.names = new Map(config.games.map(({ id, name }) => [id, name]));
   }
 
@@ -82,7 +125,7 @@ export class Lobby {
       const at = Number(snapshot.serverTimeMs);
       if (
         !this.connection.pendingOwner ||
-        now >= this.config.expiresAtMs ||
+        now >= this.chatExpiry ||
         at <= last ||
         at <= now - 4000 ||
         at > now + 1000 ||
@@ -129,19 +172,6 @@ export class Lobby {
     return { roomId: BigInt(reply.roomId), seat: reply.seat };
   }
 
-  async chat(room: bigint, text: string): Promise<void> {
-    const body = toBinary(RoomChatRequestSchema, create(RoomChatRequestSchema, { text }));
-    this.ensureValid();
-    await this.connection.request(room === BigInt(0) ? SystemOp.LOBBY_CHAT : SystemOp.ROOM_CHAT, body, { room });
-  }
-
-  history(room: bigint) {
-    this.ensureValid();
-    return this.connection.requestMessage(SystemOp.CHAT_HISTORY, ChatHistoryRequestSchema, {}, ChatHistorySchema, {
-      room,
-    });
-  }
-
   async moderate(
     room: bigint,
     command: {
@@ -155,24 +185,6 @@ export class Lobby {
     this.ensureValid();
     const body = toBinary(ChatModerationSchema, create(ChatModerationSchema, command));
     await this.connection.request(SystemOp.CHAT_MODERATE, body, { room });
-  }
-
-  watchChat(room: bigint, listener: (event: RoomChatEvent) => void): () => void {
-    return this.connection.subscribeMessage(SystemOp.CHAT_EVENT, RoomChatEventSchema, (event, frame) => {
-      if (
-        BigInt(frame.room) === room &&
-        BigInt(event.roomId) === room &&
-        this.connection.pendingOwner &&
-        this.connection.serverNow() < this.config.expiresAtMs &&
-        (room === BigInt(0) || this.connection.joinedRooms.includes(room))
-      ) {
-        listener(event);
-      }
-    });
-  }
-
-  private ensureValid(): void {
-    if (this.config.expiresAtMs <= this.connection.serverNow()) throw new Error("Cấu hình sảnh hết hạn");
   }
 }
 

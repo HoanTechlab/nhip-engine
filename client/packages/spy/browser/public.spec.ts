@@ -1,0 +1,44 @@
+import { expect, test } from "@playwright/test";
+
+// Cần chỉ định đích rõ ràng. Không tạo tài khoản khách bên ngoài khi chạy bộ kiểm tra mặc định.
+const origin = process.env.BZN_GAMES_QA_ORIGIN;
+if (origin) {
+  const base = new URL(origin);
+  if (base.protocol !== "https:" || base.origin !== origin) throw new Error("Cần một origin HTTPS của cụm Game");
+  test("trang Game, kết nối khách, phòng, chat và liên kết mời thật", async ({ page, browser }) => {
+    const mobile = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    try {
+      await page.goto(base.href);
+      await expect(page.getByRole("heading", { name: "Gián Điệp" })).toBeVisible();
+      await page.getByRole("link", { name: /Vào sảnh/ }).click();
+      await expect(page).toHaveURL(new URL("/gian-diep/", base).href);
+      await expect(page.locator("#online")).toHaveClass("ok");
+      await expect(page.locator("#solo")).toHaveCount(0);
+      await page.locator("#nickname").fill("QC chủ phòng");
+      await page.locator("#create").click();
+      const code = ((await page.locator(".number").textContent()) ?? "").split(" ").at(-1);
+      expect(code).toMatch(/^\d{4}$/);
+      await mobile.goto(`${page.url()}#room=${code}`);
+      await expect(mobile.locator("#code")).toHaveValue(code ?? "");
+      await mobile.locator("#nickname").fill("QC người xem");
+      await mobile.locator("#observer").check();
+      await mobile.getByRole("button", { name: "Tham gia", exact: true }).click();
+      await expect(mobile.locator("#chat-toggle")).toHaveText("Thảo luận");
+      await expect(mobile.locator("#voice")).toBeHidden();
+      await expect(mobile.locator("#mic-test")).toBeHidden();
+      await page.locator("#chat-input").fill("Kiểm tra kênh thảo luận");
+      await page.locator("#chat-input").press("Enter");
+      await expect(mobile.locator("#chat-toggle b")).toHaveText("1");
+      await mobile.locator("#chat-toggle").click();
+      await expect(mobile.locator("#chat-input")).toBeDisabled();
+      await expect(mobile.locator("#chat-log")).toContainText("Kiểm tra kênh thảo luận");
+    } finally {
+      if (await mobile.locator("#chat-close").isVisible()) await mobile.locator("#chat-close").click();
+      for (const p of [mobile, page]) {
+        if (await p.locator(".number").isVisible())
+          await p.getByRole("button", { name: "Rời phòng", exact: true }).click();
+      }
+      await mobile.close();
+    }
+  });
+}

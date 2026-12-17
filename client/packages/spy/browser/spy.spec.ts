@@ -75,6 +75,53 @@ test("màn hẹp, xem từ riêng, nối lại, chơi với ba máy đến lật
   await click(page, "Rời phòng");
   await expect(page.locator("#home")).toBeVisible();
 });
+test("sảnh và phòng tách kênh, lưu lịch sử, báo tin mới và giữ nháp trên điện thoại", async ({ browser, page }) => {
+  const phone = await browser.newPage({ viewport: { width: 360, height: 740 } });
+  const lobbyText = `Tìm bạn chơi ${Date.now()}`;
+  const send = async (p: Page, text: string) => {
+    await p.locator("#chat-input").fill(text);
+    await click(p, "Gửi tin nhắn");
+    await expect(p.locator("#chat-input")).toHaveValue("");
+  };
+  try {
+    await Promise.all([page.goto(url), phone.goto(url)]);
+    await expect(page.locator("#chat-title")).toHaveText("Trò chuyện ở sảnh");
+    await send(page, lobbyText);
+    await phone.locator("#chat-toggle").click();
+    await expect(phone.locator("#chat-log")).toContainText(lobbyText);
+    await click(phone, "Đóng trò chuyện");
+    await click(page, "Tạo phòng");
+    const code = ((await page.locator(".number").textContent()) ?? "").split(" ").at(-1);
+    await phone.goto(`${url}#room=${code}`);
+    await expect(phone.locator("#code")).toHaveValue(code ?? "");
+    await click(phone, "Tham gia");
+    await expect(phone.locator("#chat-toggle")).toContainText("Thảo luận");
+    await expect(page.locator("#chat-log")).not.toContainText(lobbyText);
+    const phrase = "<img src=x> Chào bạn";
+    await send(page, phrase);
+    await expect(phone.locator("#chat-toggle b")).toHaveText("1");
+    await phone.locator("#chat-toggle").click();
+    await expect(phone.locator("#chat-log")).toContainText(phrase);
+    await expect(phone.locator("#chat-log img")).toHaveCount(0);
+    expect(await fits(phone)).toBe(true);
+    await page.locator("#chat-input").fill("Nháp");
+    await send(phone, "Đã vào phòng");
+    await expect(page.locator("#chat-log")).toContainText("Đã vào phòng");
+    await expect(page.locator("#chat-input")).toHaveValue("Nháp");
+    await phone.reload();
+    await expect(phone.locator("#chat-toggle")).toContainText("Thảo luận");
+    await phone.locator("#chat-toggle").click();
+    await expect(phone.locator(".chat-line")).toHaveCount(2);
+    await click(phone, "Đóng trò chuyện");
+    await click(page, "Rời phòng");
+    await expect(page.locator("#chat-log")).toContainText(lobbyText);
+    await expect(page.locator("#chat-log")).not.toContainText(phrase);
+    await expect(page.locator("#chat-input")).toHaveValue("");
+  } finally {
+    for (const p of [phone, page]) if (await p.locator(".number").isVisible()) await click(p, "Rời phòng");
+    await phone.close();
+  }
+});
 test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòng và bỏ phiếu", async ({ browser, page }) => {
   await page.goto(url);
   await page.locator("#nickname").fill("An");
@@ -110,6 +157,12 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
         return word;
       }),
     );
+    await expect(spectator.locator("#chat-input")).toBeDisabled();
+    await page.locator("#chat-input").fill("Chú ý mô tả của mỗi người nhé");
+    const turn = await page.locator("#table").getAttribute("data-turn");
+    await page.locator("#chat-input").press("Enter");
+    for (const p of [...players, spectator]) await expect(p.locator("#chat-log")).toContainText("Chú ý mô tả");
+    await expect(page.locator("#table")).toHaveAttribute("data-turn", turn ?? "");
     await page.locator(".room-tools summary").click();
     await expect(page.getByRole("button", { name: "Hẹn mời ra" })).toHaveCount(3);
     const suspect = hands.findIndex((w) => hands.filter((x) => x === w).length === 1);
@@ -209,7 +262,7 @@ test.describe("Thoại trong phòng", () => {
       await other.goto(`${url}#room=${code}`);
       await other.locator("#nickname").fill("Sơn");
       await click(other, "Tham gia");
-      await Promise.all(pages.map((p) => click(p, "Vào thoại")));
+      await Promise.all(pages.map((p) => click(p, "Chỉ nghe")));
       await Promise.all(pages.map((p) => expect(p.locator("#voice")).toHaveAttribute("data-connected", "1")));
       for (const p of pages) expect((await audioState(p)).live).toBe(0);
       await other.evaluate(() => {
@@ -221,7 +274,7 @@ test.describe("Thoại trong phòng", () => {
         };
       });
       await click(other, "Bật mic");
-      await expect(other.locator("#notice")).toContainText("Mic bị chặn");
+      await expect(other.locator("#mic-hint")).toContainText("Mic bị chặn");
       expect((await audioState(other)).live).toBe(0);
       await Promise.all(pages.map((p) => click(p, "Bật mic")));
       for (const p of pages) {
@@ -243,9 +296,8 @@ test.describe("Thoại trong phòng", () => {
       await click(other, "Rời thoại");
       await expect.poll(() => audioState(other)).toMatchObject({ open: 0, live: 0 });
       await expect(page.locator("audio")).toHaveCount(0);
-      await click(other, "Vào thoại");
-      await expect(other.locator("#voice")).toHaveAttribute("data-connected", "1");
       await click(other, "Bật mic");
+      await expect(other.locator("#voice")).toHaveAttribute("data-connected", "1");
       await expect.poll(async () => (await audioState(other)).live).toBe(1);
       await click(page, "Mời ra");
       await expect(other.locator("#home")).toBeVisible();
@@ -277,7 +329,7 @@ if (process.env.BZN_TEST_VOICE_FULL === "1") {
         link = `${url}#room=${code}`;
         await click(p, "Sẵn sàng");
       }
-      await Promise.all(peers.map((p) => click(p, "Vào thoại")));
+      await Promise.all(peers.map((p) => click(p, "Chỉ nghe")));
       await Promise.all(
         peers.map((p) => expect(p.locator("#voice")).toHaveAttribute("data-connected", "7", { timeout: 45_000 })),
       );

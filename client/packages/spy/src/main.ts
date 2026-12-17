@@ -2,6 +2,7 @@ import { equals } from "@bufbuild/protobuf";
 import { Connection, GatewayError, HostedRoom, IdentityError, WebIdentity } from "@bzn/net";
 import { ErrorCode, type RoomMatch, RoomRole, type RoomView, RoomViewSchema } from "@bzn/protocol";
 import { snow } from "./art.js";
+import { discussion } from "./chat.js";
 import { freeSeat, seats } from "./game.js";
 import { clearCard, hideCard } from "./secret.js";
 import { display, tick } from "./table.js";
@@ -140,6 +141,7 @@ async function start() {
     waiting = false;
   let solo = false;
   const names = new Map<bigint, string>();
+  const chat = discussion(conn, names);
   const redraw = () => {
     if (!room || !view) return;
     display({
@@ -157,7 +159,10 @@ async function start() {
       solo,
       message,
     });
-    if (!solo) voice.sync(room, me, view);
+    if (!solo) {
+      voice.sync(room, me, view);
+      chat.sync(me, view);
+    }
   };
   const reset = () => {
     clearCard();
@@ -170,6 +175,7 @@ async function start() {
     view = undefined;
     result = undefined;
     names.clear();
+    if (me) chat.sync(me);
     sessionStorage.removeItem("spy-room");
     sessionStorage.removeItem("spy-mode");
     if (location.hash) history.replaceState(null, "", location.pathname);
@@ -310,6 +316,7 @@ async function start() {
     sessionStorage.setItem("spy-room", String(room.roomId));
     sessionStorage.setItem("spy-mode", solo ? "solo" : observer ? "watch" : "group");
     off = room.onChange(() => void refresh());
+    chat.clear();
     home.hidden = true;
     table.hidden = false;
     table.textContent = mode === "solo" ? "Đang mời ba người máy vào phòng…" : "Đang mở phòng…";
@@ -335,8 +342,9 @@ async function start() {
   }
 
   conn.on("authenticated", ({ userId }) => {
-    if (me && me !== userId) reset();
+    const different = me && me !== userId;
     me = userId;
+    if (different) reset();
   });
   conn.on("state", ({ state }) => {
     const ready = state === "ready";
@@ -345,6 +353,7 @@ async function start() {
     lockHome(!ready || busy);
     if (!ready) hideCard();
     if (ready) {
+      if (!room && me) chat.sync(me);
       if (room && view && !solo) voice.sync(room, me, view);
       void refresh();
     }
@@ -364,7 +373,14 @@ async function start() {
     e.preventDefault();
     void run(() => open("join"));
   };
-  const shared = new URLSearchParams(location.hash.slice(1)).get("room");
+  const invitedRoom = () => new URLSearchParams(location.hash.slice(1)).get("room");
+  window.addEventListener("hashchange", () => {
+    if (room || busy) return;
+    const invitation = invitedRoom();
+    code.value = invitation ?? "";
+    joining(!!invitation);
+  });
+  const shared = invitedRoom();
   const previous = sessionStorage.getItem("spy-room");
   if (previous && (!shared || shared === previous)) {
     code.value = previous;

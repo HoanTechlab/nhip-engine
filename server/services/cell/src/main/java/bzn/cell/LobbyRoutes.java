@@ -57,7 +57,7 @@ public final class LobbyRoutes implements AutoCloseable {
     private final LobbyJobs chat = new LobbyJobs("chat", 4, 320, 64);
     private final LobbyJobs seats = new LobbyJobs("seats", 2, 128, 64);
     // Báo hiệu thoại không chờ chat hay ghế. Khóa theo người nên tín hiệu của một máy vẫn giữ thứ tự.
-    private final LobbyJobs voiceJobs = new LobbyJobs("voice", 2, 512, 16);
+    private final LobbyJobs voiceJobs;
     private static final long QUEUE_NANOS = 1_000_000_000L;
 
     public LobbyRoutes(Connection nats, DataSource db, Clock clock) {
@@ -78,6 +78,8 @@ public final class LobbyRoutes implements AutoCloseable {
                         boolean local) {
         this.nats = nats;
         voice = new RoomVoice(matches, clock, local);
+        // Tối đa tám luồng chờ cấp quyền từ xa, vẫn còn hai luồng xử lý báo hiệu.
+        voiceJobs = new LobbyJobs("voice", voice.remoteCredentials() ? 10 : 2, 512, 16);
         hosted = new HostedRooms(db, nats, matches, voice.enabled());
         this.db = db;
         this.clock = clock;
@@ -242,6 +244,7 @@ public final class LobbyRoutes implements AutoCloseable {
         chat.close();
         seats.close();
         voiceJobs.close();
+        voice.close();
         hosted.close();
     }
 }
