@@ -129,7 +129,7 @@ test("đo thoại hai người: thời gian vào, cổng TURN, băng thông, s�
     await other.locator("#nickname").fill("Sơn");
     await click(other, "Tham gia");
     const start = Date.now();
-    await Promise.all(pages.map((p) => click(p, "Vào thoại")));
+    await Promise.all(pages.map((p) => click(p, "Chỉ nghe")));
     await Promise.all(pages.map((p) => expect(p.locator("#voice")).toHaveAttribute("data-connected", "1")));
     const connectMs = Date.now() - start;
     await Promise.all(pages.map((p) => click(p, "Bật mic")));

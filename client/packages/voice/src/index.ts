@@ -1,7 +1,41 @@
 import { type Connection, createActionId, GatewayError, type HostedRoom } from "@bzn/net";
 import { ErrorCode, VoiceKind as Kind, type RoomView, type VoiceAccess, type VoiceSignal } from "@bzn/protocol";
 
-export type VoiceIssue = "permission" | "unavailable" | "mic-blocked" | "device" | "removed";
+export type VoiceIssue =
+  | "permission"
+  | "unavailable"
+  | "mic-blocked"
+  | "mic-missing"
+  | "mic-busy"
+  | "device"
+  | "removed";
+function microphoneIssue(e: unknown): VoiceIssue {
+  const name = e instanceof DOMException ? e.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError") return "mic-blocked";
+  if (name === "NotFoundError") return "mic-missing";
+  if (name === "NotReadableError") return "mic-busy";
+  return "device";
+}
+const openMicrophone = () =>
+  navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: false,
+  });
+
+/** Kiểm tra quyền và thiết bị theo yêu cầu, luôn đóng nguồn thu ngay cả khi đã rời trang. */
+export async function checkMicrophone(): Promise<VoiceIssue | undefined> {
+  try {
+    const stream = await openMicrophone();
+    try {
+      return stream.getAudioTracks().some((t) => t.readyState === "live") ? undefined : "device";
+    } finally {
+      for (const track of stream.getTracks()) track.stop();
+    }
+  } catch (error) {
+    return microphoneIssue(error);
+  }
+}
+
 export interface CallState {
   supported: boolean;
   eligible: boolean;
@@ -284,10 +318,12 @@ export class RoomCall {
   private nonce() {
     return createActionId(this.conn.serverNow());
   }
-  async join() {
+  /** Chỉ yêu cầu micro khi người chơi chọn nói và máy chủ đã chấp nhận cuộc gọi này. */
+  async join(options: { mic?: boolean } = {}) {
     const room = this.room;
     if (!room || this.call || !enabled()) return;
-    this.call = this.nonce();
+    const callId = this.nonce();
+    this.call = callId;
     this.started = performance.now();
     this.stopWatching = room.watchVoice((event) => {
       if (!this.ice || event.peer === this.me) return;
@@ -301,6 +337,7 @@ export class RoomCall {
     });
     this.paint();
     await this.pulse("join");
+    if (options.mic && callId === this.call && this.ice && !this.track) await this.toggleMic();
   }
   /**
    * Báo hiện diện và đối soát quyền. "join" xin quyền TURN lần đầu. "ask" chào lại để bên đề nghị dò lại đường.
@@ -418,10 +455,7 @@ export class RoomCall {
     this.requesting = true;
     this.paint();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: false,
-      });
+      const stream = await openMicrophone();
       const track = stream.getAudioTracks()[0];
       if (!track || callId !== this.call) {
         for (const t of stream.getTracks()) t.stop();
@@ -434,8 +468,8 @@ export class RoomCall {
       await Promise.all([...this.peers.values()].map((p) => this.attach(p)));
       if (callId === this.call) void this.pulse();
     } catch (e) {
-      if (callId === this.call)
-        this.options.issue(e instanceof DOMException && e.name === "NotAllowedError" ? "mic-blocked" : "device");
+      if (callId !== this.call) return;
+      this.options.issue(microphoneIssue(e));
     } finally {
       if (callId === this.call) {
         this.requesting = false;

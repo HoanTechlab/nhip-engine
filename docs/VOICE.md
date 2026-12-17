@@ -18,13 +18,18 @@ const call = new RoomCall(conn, {
   audioContainer: audioRoot
 });
 call.sync(room, authenticatedUserId, view);
-joinButton.onclick = () => void call.join();
+listenButton.onclick = () => void call.join();
+speakButton.onclick = () => void call.join({ mic: true });
 micButton.onclick = () => void call.toggleMic();
 speakerButton.onclick = () => call.toggleSound();
 leaveButton.onclick = () => call.hangup();
 ```
 
-`changed` nhận `CallState` với quyền hiện tại, trạng thái kết nối, yêu cầu cấp quyền, mic, loa và từng người bên kia. `silence(userId)` tắt hoặc bật lại tiếng một người trên máy mình. `toggleSound()` xử lý cả trình duyệt chặn tự phát âm thanh. `issue` trả một trong các mã `permission`, `removed`, `unavailable`, `mic-blocked`, `device`. Thư viện không truy cập camera. Vào thoại chỉ mở chiều nghe. Tắt mic dừng nguồn thu, kể cả khi đã rời phòng trước lúc hộp thoại xin quyền trả kết quả.
+`changed` nhận `CallState` với quyền hiện tại, trạng thái kết nối, yêu cầu cấp quyền, mic, loa và từng người bên kia. `silence(userId)` tắt hoặc bật lại tiếng một người trên máy mình. `toggleSound()` xử lý cả trình duyệt chặn tự phát âm thanh. `issue` trả một trong các mã `permission`, `removed`, `unavailable`, `mic-blocked`, `mic-missing`, `mic-busy`, `device`. Thư viện không truy cập camera. `join()` chỉ mở chiều nghe. Chọn `join({ mic: true })` để yêu cầu mic sau khi máy chủ xác nhận quyền của cùng cuộc gọi. Nếu đã vào kênh, dùng `toggleMic()`. Hàm `checkMicrophone()` dùng riêng khi người chơi bấm thử thiết bị. Nó tắt tất cả các nguồn thu ngay khi trình duyệt trả lời. Tắt mic dừng nguồn thu, kể cả khi đã rời phòng trước lúc hộp thoại xin quyền trả kết quả.
+
+## Chọn cách chuyển tiếp
+
+WebSocket bảo mật mang thông điệp phòng và báo hiệu thiết lập cuộc gọi. WebRTC truyền âm thanh. Ứng dụng web phát hành chỉ đặt kết nối qua TURN. Có thể dùng coturn tự quản lý theo cấu hình dưới đây hoặc [Cloudflare Realtime TURN](https://developers.cloudflare.com/realtime/turn/generate-credentials/). Chỉ chọn một cách. Với Cloudflare, đặt `BZN_VOICE_CLOUDFLARE_FILE` tại dịch vụ phòng trỏ đến tệp hai dòng lần lượt là TURN Key ID và TURN Key API Token. Chỉ tài khoản dịch vụ được đọc. Xem [quyết định 0069](agile/architecture/decisions/0069-managed-turn.md). Chưa cấu hình thì vẫn chơi và chat chữ được.
 
 ## Cấu hình hạ tầng
 

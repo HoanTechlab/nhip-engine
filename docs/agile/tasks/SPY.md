@@ -58,3 +58,15 @@ Mục tiêu là đưa cuộc gọi vào engine để luật khác dùng được
 Hai ca chuyển chủ phòng ở tầng dịch vụ gặp lỗi thời gian khi chạy đồng thời nhiều bộ kiểm. Bộ Java chạy lại thành công, giữ nguyên các ngưỡng. Một lần biên dịch lại thay tệp JAR của tiến trình thử đang chạy, khiến lớp chat đội không nạp được khi mở trận. Mỗi lần khởi động máy chủ thử nay giữ riêng các JAR trong dự án.
 
 Chưa dùng kết quả một phòng để cam kết tải thương mại. Cần thử nhiều phòng liên mạng trong thời gian dài, đo âm thanh với thiết bị thật, đánh giá chi phí TURN, quản lý khiếu nại và diễn tập vận hành trước mở rộng.
+
+## Đợt đưa Game lên Hub ngày 17/12/2026
+
+| Phạm vi | Kết quả |
+| --- | --- |
+| Trò chuyện | Sảnh và phòng dùng cùng kết nối. Tách bản nháp, bỏ đăng ký cũ khi chuyển kênh. Giữ 50 tin gần nhất, bỏ trùng theo mã, xử lý tin bị gỡ. Khán giả chỉ đọc. Mật Hội khóa ô nhập của người bị loại trong ván. |
+| Trình duyệt | Chromium, Firefox và WebKit qua các bài chơi, vào lại và chat trên màn hình nhỏ. Chromium thêm gọi hai chiều với mic mô phỏng. Mười bài đạt, năm cấu hình bỏ qua theo điều kiện của bộ thử. |
+| Web công khai | Từ danh mục vào Gián Điệp qua HTTPS, cấp phiên khách, kết nối WSS. Bốn người chơi và một khán giả cùng nhận tin. Cả bốn người gửi mô tả và bỏ phiếu đến khi có kết quả. Kiểm lại đường đi bằng [bài thử riêng](../../../client/packages/spy/browser/public.spec.ts) sau triển khai. |
+| Mic | Hồ sơ Chrome mới không yêu cầu quyền khi mở phòng, chọn Thử mic hiện hộp quyền trên tên miền công khai. Sau khi được cấp, nguồn thu mô phỏng kết thúc. Bật mic trực tiếp và Chỉ nghe đã kiểm ở cụm nội bộ có thoại. |
+| Giới hạn | DNS mặc định của mạng kiểm thử từng trả trống bản ghi A trong khi hai trình phân giải công cộng trả đúng. Cần theo dõi. TURN của nhà cung cấp chỉ kiểm với phản hồi mô phỏng. Chưa có khóa thực, chưa nghiệm thu thoại hai mạng Internet. |
+
+Đường triển khai nằm trong [hướng dẫn vận hành](../../../deploy/game-hub/README.md).

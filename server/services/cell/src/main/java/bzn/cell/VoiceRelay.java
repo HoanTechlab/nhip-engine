@@ -13,7 +13,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /** Thông tin TURN REST chỉ cấp trong phản hồi trực tiếp. Không trả khóa dùng chung cho máy khách. */
-final class VoiceRelay {
+final class VoiceRelay implements TurnCredentials {
     static final int DEFAULT_TTL = 3600;
     private final List<String> urls;
     private final SecretKeySpec key;
@@ -35,9 +35,18 @@ final class VoiceRelay {
         this.ttl = ttl;
     }
 
-    static VoiceRelay configured() {
+    static TurnCredentials configured() {
         String urls = System.getenv("BZN_VOICE_TURN_URLS");
         String file = System.getenv("BZN_VOICE_TURN_SECRET_FILE");
+        String managed = System.getenv("BZN_VOICE_CLOUDFLARE_FILE");
+        if (managed != null) {
+            if (urls != null || file != null) throw new IllegalArgumentException("Chỉ chọn một dịch vụ TURN");
+            try {
+                return new CloudflareTurn(Files.readAllLines(Path.of(managed), UTF_8));
+            } catch (IOException e) {
+                throw new IllegalStateException("Không đọc được khóa TURN", e);
+            }
+        }
         if (urls == null && file == null) return null;
         if (urls == null || file == null) throw new IllegalArgumentException("Thiếu cấu hình TURN");
         String ttl = System.getenv("BZN_VOICE_TURN_TTL_SECONDS");
@@ -49,13 +58,14 @@ final class VoiceRelay {
         }
     }
 
-    void grant(VoiceAccess.Builder access, long now, long user) {
+    @Override public boolean grant(VoiceAccess.Builder access, long now, long user) {
         String name = (now / 1000 + ttl) + ":" + user;
         try {
             Mac mac = Mac.getInstance("HmacSHA1");
             mac.init(key);
             access.addAllUrls(urls).setUsername(name).setTtlSeconds(ttl)
                     .setCredential(Base64.getEncoder().encodeToString(mac.doFinal(name.getBytes(UTF_8))));
+            return true;
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }

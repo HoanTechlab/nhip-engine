@@ -30,7 +30,7 @@ import javax.sql.DataSource;
  * Báo hiệu cuộc gọi, không lưu SDP hay luồng âm thanh. Mỗi lệnh kiểm lại quyền trên dữ liệu đã commit mới nhất.
  * Báo hiệu không ghi dữ liệu nên không giữ khóa phòng, tránh tranh khóa với nước đi và biểu quyết (ADR-0066).
  */
-final class RoomVoice {
+final class RoomVoice implements AutoCloseable {
     /** Số tín hiệu một người được gửi liên tiếp và tốc độ hồi lại mỗi giây. Đủ cho một lần vào phòng tám ghế. */
     static final int BURST = 24;
     static final double REFILL_PER_SECOND = 4;
@@ -49,7 +49,7 @@ final class RoomVoice {
     private final Map<Long, HostedRooms.Binding> matches;
     private final Clock clock;
     private final boolean local;
-    private final VoiceRelay relay;
+    private final TurnCredentials relay;
     private final Map<Long, Speakers> speakers = new ConcurrentHashMap<>();
     private final Map<Long, Bucket> buckets = new ConcurrentHashMap<>();
 
@@ -67,6 +67,14 @@ final class RoomVoice {
         this.clock = clock;
         this.local = local;
         relay = local ? null : VoiceRelay.configured();
+    }
+
+    boolean remoteCredentials() {
+        return relay instanceof CloudflareTurn;
+    }
+
+    @Override public void close() {
+        if (relay != null) relay.close();
     }
 
     boolean enabled() {
@@ -150,7 +158,7 @@ final class RoomVoice {
         }
         if (input.getKind() == VoiceKind.VOICE_KIND_JOIN) {
             if (local) access.setLocalOnly(true);
-            else relay.grant(access, clock.millis(), user);
+            else if (!relay.grant(access, clock.millis(), user)) return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
         }
         if (recipients.length() > 0) {
             var headers = new Headers();

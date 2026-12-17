@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { type Connection, GatewayError, type HostedRoom } from "@bzn/net";
 import { ErrorCode, RoomViewSchema, VoiceAccessSchema, VoiceKind } from "@bzn/protocol";
 import { afterEach, expect, it, vi } from "vitest";
-import { type CallState, iceConfig, RoomCall, tuneOpus } from "../src/index.js";
+import { type CallState, checkMicrophone, iceConfig, RoomCall, tuneOpus } from "../src/index.js";
 
 afterEach(() => vi.unstubAllGlobals());
 it("chỉ cho phép kết nối trực tiếp trong môi trường cục bộ được bật rõ ràng", () => {
@@ -48,6 +48,17 @@ it("bật DTX, FEC, một kênh và giới hạn bitrate cho Opus, giữ nguyên
   expect(tuneOpus("v=0\nm=audio 9 RTP/AVP 0\n")).toBe("v=0\nm=audio 9 RTP/AVP 0\n");
 });
 
+it("thử mic tại máy luôn tắt nguồn thu, phân biệt lỗi quyền và thiết bị", async () => {
+  const track = { readyState: "live", stop: vi.fn() };
+  const getUserMedia = vi
+    .fn()
+    .mockResolvedValueOnce({ getAudioTracks: () => [track], getTracks: () => [track] })
+    .mockRejectedValueOnce(new DOMException("Từ chối", "NotAllowedError"));
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  expect(await checkMicrophone()).toBeUndefined();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(await checkMicrophone()).toBe("mic-blocked");
+});
 function setup() {
   const events = new Map<string, (data: unknown) => void>();
   const target = new EventTarget();
@@ -77,6 +88,35 @@ function setup() {
   return { call, room, view, signalVoice, off, state, events, issue, target };
 }
 
+it("chỉ hỏi mic khi được chọn và cuộc gọi vẫn còn quyền sau phản hồi", async () => {
+  const { call, signalVoice, state, issue } = setup();
+  const open = vi
+    .fn()
+    .mockRejectedValueOnce(new DOMException("Thiếu thiết bị", "NotFoundError"))
+    .mockRejectedValueOnce(new DOMException("Mic bận", "NotReadableError"));
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: open } });
+  try {
+    await call.join();
+    expect(open).not.toHaveBeenCalled();
+    call.hangup();
+    const joining = call.join({ mic: true });
+    call.hangup();
+    await joining;
+    expect(open).not.toHaveBeenCalled();
+    await call.join({ mic: true });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(issue).toHaveBeenCalledWith("mic-missing");
+    expect(state.at(-1)).toMatchObject({ phase: "joined", mic: false, requesting: false });
+    await call.toggleMic();
+    expect(issue).toHaveBeenCalledWith("mic-busy");
+    call.hangup();
+    signalVoice.mockRejectedValueOnce(new Error("Không vào được thoại"));
+    await call.join({ mic: true });
+    expect(open).toHaveBeenCalledTimes(2);
+  } finally {
+    call.dispose();
+  }
+});
 it("thu hồi quyền ngay khi đổi lượt, từ chối phiên cũ và dọn bộ lắng nghe", async () => {
   const { call, room, view, signalVoice, off, state, events, issue } = setup();
   try {

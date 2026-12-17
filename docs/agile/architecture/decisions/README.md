@@ -73,3 +73,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0066 | Thoại tiết kiệm băng thông, cổng chuyển tiếp và báo hiệu | K2–K7 | [0066-voice-efficiency.md](0066-voice-efficiency.md) |
 | 0067 | Giới hạn kết nối, phiên và gửi tràn ở gateway | K2–K7 | [0067-gateway-connection-limits.md](0067-gateway-connection-limits.md) |
 | 0068 | Biểu quyết dừng trận theo người còn thi đấu | K2–K6 | [0068-vote-active-roster.md](0068-vote-active-roster.md) |
+| 0069 | Cấp quyền TURN tạm thời qua nhà cung cấp | K2–K7 | [0069-managed-turn.md](0069-managed-turn.md) |

@@ -1,0 +1,52 @@
+name: bzn-games
+services:
+  db:
+    image: postgres:18.7
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin
+    secrets: [admin]
+    ports: ["127.0.0.1:3090:5432"]
+    volumes: [games:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres -h 127.0.0.1"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+    restart: unless-stopped
+  bus:
+    image: nats:2.15.3-alpine
+    command: ["-c", "/run/secrets/bus"]
+    secrets: [bus]
+    ports: ["127.0.0.1:3091:4222"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+    restart: unless-stopped
+  region:
+    image: natsio/nats-box@sha256:5162fca0f56ebe6f78e612e1ded143ce978e088393476033020e6251358dba6f
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export NATS_URL="nats://$$(cat /run/secrets/token)@bus:4222"
+        exec nats reply bzn.games.health ok --queue games-health >/dev/null 2>&1
+    secrets: [token]
+    depends_on:
+      bus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", 'NATS_URL="nats://$$(cat /run/secrets/token)@bus:4222" nats request bzn.games.health "" >/dev/null 2>&1']
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  games:
+secrets:
+  token:
+    file: ${BZN_STATE:?}/token
+  admin:
+    file: ${BZN_STATE:?}/admin
+  bus:
+    file: ${BZN_STATE:?}/bus.conf

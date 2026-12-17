@@ -1,0 +1,74 @@
+worker_processes 1;
+pid temp/nginx.pid;
+error_log stderr warn;
+events { worker_connections 2048; }
+http {
+  access_log off;
+  server_tokens off;
+  include /etc/nginx/mime.types;
+  default_type application/octet-stream;
+  client_body_temp_path temp/client;
+  proxy_temp_path temp/proxy;
+  fastcgi_temp_path temp/fastcgi;
+  uwsgi_temp_path temp/uwsgi;
+  scgi_temp_path temp/scgi;
+  client_max_body_size 2k;
+  client_header_timeout 10s;
+  client_body_timeout 10s;
+  keepalive_timeout 25s;
+  send_timeout 20s;
+  gzip on;
+  gzip_types application/javascript text/css image/svg+xml;
+  map $http_cf_connecting_ip $key {
+    default $http_cf_connecting_ip;
+    "" $remote_addr;
+  }
+  limit_req_zone $key zone=guests:2m rate=2r/s;
+  limit_conn_zone $key zone=links:2m;
+  limit_req_status 429;
+  limit_conn_status 429;
+  server {
+    listen 127.0.0.1:3087 default_server;
+    server_name _;
+    return 404;
+  }
+  server {
+    listen 127.0.0.1:3087;
+    server_name GAME_HOST;
+    root www;
+    absolute_redirect off;
+    if ($http_x_forwarded_proto = http) { return 308 https://GAME_HOST$request_uri; }
+    add_header Strict-Transport-Security "max-age=86400" always;
+    add_header Permissions-Policy "microphone=(self), camera=(), display-capture=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' wss://GAME_HOST; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Cache-Control no-store always;
+    location = / { try_files /index.html =404; }
+    location = /gian-diep { return 308 /gian-diep/; }
+    location = /gian-diep/ { try_files /gian-diep/index.html =404; }
+    location ~ ^/(games\.css|night\.svg|gian-diep/assets/[a-zA-Z0-9_-]+\.(js|css|svg|woff2))$ { try_files $uri =404; }
+    location = /health { proxy_pass http://127.0.0.1:3088/identity/health; }
+    location ~ ^/identity/(guest|refresh)$ {
+      if ($request_method != POST) { return 405; }
+      if ($http_origin != "https://GAME_HOST") { return 403; }
+      limit_req zone=guests burst=40 nodelay;
+      proxy_pass http://127.0.0.1:3088;
+    }
+    location = /ws {
+      if ($http_origin != "https://GAME_HOST") { return 403; }
+      if ($http_upgrade !~* "^websocket$") { return 400; }
+      limit_req zone=guests burst=40 nodelay;
+      limit_conn links 48;
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header Cookie "";
+      proxy_read_timeout 75s;
+      proxy_send_timeout 75s;
+      proxy_buffering off;
+      proxy_pass http://127.0.0.1:3089;
+    }
+    location / { return 404; }
+  }
+}
