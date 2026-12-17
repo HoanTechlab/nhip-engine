@@ -1,6 +1,7 @@
 #chat[hidden],
 #chat-toggle[hidden],
 #chat-close,
+#chat-stage,
 #chat-toggle,
 #mic-hint[hidden] {
   display: none;
@@ -200,6 +201,27 @@ body:has(#online:not(.ok)) .chat-head::after {
   }
 }
 @media (max-width: 979px) {
+  #chat-stage:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 13px 11px;
+    background: #1a182a;
+    color: var(--accent, var(--gold));
+    border-bottom: 1px solid var(--edge);
+    font-size: 0.91rem;
+  }
+  #chat-clock {
+    font-variant-numeric: tabular-nums;
+  }
+  #chat-return {
+    color: var(--ink);
+  }
+  #chat-ready,
+  #chat-return {
+    margin-left: auto;
+    padding: 6px 12px;
+  }
   #chat-toggle,
   #chat-close {
     display: flex;
@@ -255,7 +277,7 @@ body:has(#online:not(.ok)) .chat-head::after {
   #chat-form input {
     font-size: 16px;
   }
-  #chat-toggle[aria-expanded="true"] ~ #chat {
+  main:has(#chat-toggle[aria-expanded="true"]) #chat {
     animation: chat-open 0.18s ease-out;
   }
   body:has(#chat:not([hidden])) {
@@ -269,7 +291,7 @@ body:has(#online:not(.ok)) .chat-head::after {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #chat-toggle[aria-expanded="true"] ~ #chat {
+  main:has(#chat-toggle[aria-expanded="true"]) #chat {
     animation: none;
   }
 }
@@ -285,6 +307,33 @@ body:has(#online:not(.ok)) .chat-head::after {
   #chat-toggle {
     right: max(3vw, calc(50vw - 310px));
     bottom: max(15px, env(safe-area-inset-bottom));
+  }
+  .phase:has(#chat-toggle) {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    padding: 6px;
+    background: #201e36;
+    border-radius: 6px;
+  }
+  .phase #chat-toggle {
+    position: relative;
+    inset: auto;
+    padding: 7px 10px;
+    min-height: 38px;
+    flex: none;
+  }
+  .phase #chat-toggle span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .phase #chat-toggle b {
+    position: absolute;
+    top: -7px;
+    right: -7px;
   }
 }
 #mic-test:not([hidden]) {

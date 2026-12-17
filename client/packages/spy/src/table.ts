@@ -2,6 +2,7 @@ import type { Connection, HostedRoom } from "@bzn/net";
 import { type RoomMatch, RoomOperation, RoomRole, type RoomView } from "@bzn/protocol";
 import { avatar } from "./art.js";
 import { type Board, boardOf, choices, freeSeat, handOf, move, Outcome, Phase, seats } from "./game.js";
+import { endStage, enterStage, stageOf } from "./phase.js";
 import { newCard, showCard } from "./secret.js";
 
 type Action = () => Promise<unknown>;
@@ -43,7 +44,6 @@ function micBadge(s: Screen, id: bigint) {
   badge.hidden = true;
   return badge;
 }
-const stage = (b: Board) => (b.phase === Phase.CLUE ? "Mô tả" : b.phase === Phase.RUNOFF ? "Bầu phụ" : "Bỏ phiếu");
 function action(s: Screen, text: string, task: Action, css = "") {
   const b = node("button", text, css);
   b.type = "button";
@@ -228,16 +228,36 @@ function evidence(s: Screen, board: Board) {
 
 const voteCount = (board: Board) => `${board.submitted}/${board.active.length} người đã bỏ phiếu`;
 
+function updateReady(table: HTMLElement, board: Board, me: bigint) {
+  const total = `${board.readyToVote.length}/${board.active.length}`;
+  const count = table.querySelector(".ready-count");
+  if (count) count.textContent = `${total} người đã sẵn sàng`;
+  for (const tile of table.querySelectorAll<HTMLElement>("[data-discussant]")) {
+    const ready = board.readyToVote.includes(BigInt(tile.dataset.discussant ?? "0"));
+    tile.classList.toggle("confirmed", ready);
+    const flag = tile.querySelector(".ready-flag");
+    if (flag) flag.textContent = ready ? "✓ Sẵn sàng" : "Đang trao đổi";
+  }
+  const button = table.querySelector<HTMLButtonElement>("#ready-to-vote");
+  if (button && board.readyToVote.includes(me)) {
+    button.textContent = "✓ Đã sẵn sàng";
+    button.disabled = true;
+  }
+}
+
 function input(s: Screen, board: Board, match: RoomMatch) {
   const { view, me, room, conn } = s;
   const hand = handOf(view);
   const box = wrap("panel control");
+  const count = node("strong", "", "ready-count");
+  count.setAttribute("role", "status");
   if (!hand) {
     box.append(
       label("KHÁN GIẢ"),
       title("Đang quan sát"),
       note("Bạn có thể xem các gợi ý. Chỉ người trong ván nhận từ và được bỏ phiếu."),
     );
+    if (board.phase === Phase.DISCUSSION) box.append(count);
     return box;
   }
   const open = node("button", "Xem từ", "small see-word");
@@ -246,6 +266,7 @@ function input(s: Screen, board: Board, match: RoomMatch) {
   box.append(open);
   if (!board.active.includes(me)) {
     box.append(title("Bạn đã bị loại"), note("Tiếp tục quan sát. Bạn vẫn nhận điểm nếu phe mình thắng."));
+    if (board.phase === Phase.DISCUSSION) box.append(count);
     return box;
   }
   if (board.phase === Phase.CLUE) {
@@ -281,6 +302,14 @@ function input(s: Screen, board: Board, match: RoomMatch) {
       void s.run(() => move(room, conn, match, { clue: field.value.trim() }));
     };
     box.append(form);
+  } else if (board.phase === Phase.DISCUSSION) {
+    const confirm = action(s, "Sẵn sàng bỏ phiếu", () => move(room, conn, match, { readyToVote: true }), "primary");
+    confirm.id = "ready-to-vote";
+    box.append(
+      title(s.solo ? "Xem lại các gợi ý" : "Cùng bàn xem ai đáng ngờ"),
+      note("Bỏ phiếu bắt đầu khi tất cả sẵn sàng hoặc hết giờ."),
+      wrap("discussion-actions", count, confirm),
+    );
   } else {
     box.append(
       title(board.phase === Phase.VOTE ? "Ai đáng ngờ nhất?" : "Bầu lại giữa các ghế hòa"),
@@ -344,6 +373,9 @@ function tiles(s: Screen, board: Board, match: RoomMatch, animate: boolean) {
     }
     if (!live) {
       card.append(node("span", "BỊ LOẠI", "stamp"));
+    } else if (board.phase === Phase.DISCUSSION) {
+      card.dataset.discussant = String(id);
+      card.append(node("span", "", "ready-flag"));
     } else if (turn) {
       card.append(wrap("typing", node("i"), node("i"), node("i")));
     } else if (!clues.length && board.phase === Phase.CLUE) card.append(node("small", "Chưa có gợi ý", "empty"));
@@ -414,6 +446,10 @@ export function tick(room: HostedRoom, view: RoomView, now: number) {
     if (secret) secret.textContent = `Lượt hiện tại còn ${seconds} giây`;
     clock.textContent = `${seconds}s`;
     clock.classList.toggle("urgent", seconds <= 7);
+    const chatClock = document.getElementById("chat-clock");
+    if (chatClock) chatClock.textContent = clock.textContent;
+    for (const ready of document.querySelectorAll<HTMLElement>("#ready-to-vote, #chat-ready"))
+      ready.inert = seconds === 0;
     const form = document.querySelector<HTMLFormElement>(".control form");
     if (form) form.inert = seconds === 0;
   }
@@ -426,11 +462,13 @@ export function display(s: Screen) {
   const match = view.current;
   const marker = `${String(view.roomId)}-${match?.match ?? 0n}`;
   const turn = `${marker}-${match?.turn}`;
+  const changed = table.dataset.turn !== turn;
   // Giữ nguyên biểu mẫu khi các phiếu đến đồng thời, kể cả giữa lúc nhấn và thả chuột.
   // Engine chấp nhận phiên bản ban đầu suốt lượt chung và chỉ cho mỗi người gửi một lần.
   const voted = String(handOf(view)?.votedFor ?? 0n);
-  if (match && table.dataset.turn === turn && table.dataset.voted === voted && table.querySelector(".control")) {
+  if (match && !changed && table.dataset.voted === voted && table.querySelector(".control")) {
     const board = boardOf(match);
+    if (board.phase === Phase.DISCUSSION) updateReady(table, board, me);
     const submitted = table.querySelector(".submitted");
     if (submitted) submitted.textContent = voteCount(board);
     table.querySelector(".roster")?.replaceWith(roster(s, board));
@@ -470,6 +508,7 @@ export function display(s: Screen) {
   table.replaceChildren(bar);
   if (match) {
     const board = boardOf(match);
+    table.dataset.phase = Phase[board.phase];
     const clock = node("span", "", "clock");
     clock.id = "clock";
     const hand = handOf(view);
@@ -481,14 +520,14 @@ export function display(s: Screen) {
           ? me === match.turnPlayer
             ? "Đến lượt bạn"
             : `${person(s, match.turnPlayer)} đang mô tả`
-          : stage(board),
+          : stageOf(board.phase).label,
       ),
       clock,
     );
     header.querySelector("h3")?.setAttribute("aria-live", "polite");
     const progress = node("progress");
     progress.id = "time-left";
-    progress.max = board.phase === Phase.CLUE ? 40000 : board.phase === Phase.VOTE ? 25000 : 15000;
+    progress.max = stageOf(board.phase).millis;
     progress.setAttribute("aria-label", "Thời gian còn lại");
     const deck = tiles(s, board, match, !prev || board.clues.length > prevClues);
     const controls = input(s, board, match);
@@ -498,6 +537,7 @@ export function display(s: Screen) {
     tools.open = !!rosterOpen;
     tools.append(node("summary", view.host === me ? "Quản lý phòng" : "Thành viên"), roster(s, board));
     table.append(header, progress, deck, controls);
+    if (board.phase === Phase.DISCUSSION) updateReady(table, board, me);
     if (board.tallies.length) {
       const tally = board.tallies.at(-1);
       if (tally?.eliminated) {
@@ -509,8 +549,12 @@ export function display(s: Screen) {
     table.append(ballot(s, match), wrap("extras", history, tools));
     table.dataset.round = String(board.round);
     table.dataset.clues = String(board.clues.length);
+    if (changed)
+      enterStage(board, match.turnPlayer === me, !prev || prevRound !== String(board.round), board.active.includes(me));
     newCard(marker, hand?.word);
   } else {
+    if (table.dataset.phase) endStage(!!s.result);
+    delete table.dataset.phase;
     newCard(marker);
     table.append(lobby(s));
     if (s.result && table.dataset.result !== String(s.result.match)) {

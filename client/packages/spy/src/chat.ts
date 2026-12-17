@@ -11,6 +11,8 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     log = get("chat-log"),
     toggle = get("chat-toggle");
   const badge = toggle.querySelector("b") as HTMLElement;
+  const ready = get<HTMLButtonElement>("chat-ready");
+  const back = get<HTMLButtonElement>("chat-return");
   const form = get<HTMLFormElement>("chat-form"),
     input = get<HTMLInputElement>("chat-input");
   const submit = form.querySelector("button") as HTMLButtonElement;
@@ -51,6 +53,12 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
   narrow.addEventListener("change", () => expand(false));
   toggle.onclick = () => expand(true);
   get("chat-close").onclick = close;
+  back.onclick = () => {
+    close();
+    const target = document.querySelector<HTMLElement>("#ready-to-vote:enabled, #clue, .pick input");
+    if (target) target.focus();
+    else document.querySelector(".phase")?.scrollIntoView({ block: "nearest" });
+  };
   panel.onkeydown = (e) => {
     if (e.key === "Escape" && narrow.matches) close();
   };
@@ -188,6 +196,24 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
   }
   function sync(user: bigint, next?: RoomView) {
     const room = next ? BigInt(next.roomId) : 0n;
+    // Trong ván, đặt nút chat cạnh đồng hồ để không đè lên nút xác nhận hoặc quản lý.
+    const header = next?.current && document.querySelector("#table .phase");
+    if (header) {
+      if (toggle.parentElement !== header) header.append(toggle);
+    } else if (toggle.nextElementSibling !== panel) panel.before(toggle);
+    // Dùng cùng nút của lượt hiện tại để giữ nguyên kiểm tra quyền và hạn chót.
+    const confirm = document.querySelector<HTMLButtonElement>("#ready-to-vote");
+    ready.hidden = !confirm || confirm.disabled;
+    ready.onclick = () => {
+      if (confirm?.isConnected && !confirm.closest("[inert]")) confirm.click();
+    };
+    back.hidden = !ready.hidden;
+    const count = get("chat-count");
+    count.hidden = !confirm;
+    if (confirm && next?.current) {
+      const board = boardOf(next.current);
+      count.textContent = `${board.readyToVote.length}/${board.active.length}`;
+    }
     if (me === user && channel === room && next?.membershipId === view?.membershipId) {
       const changed =
         next?.host !== view?.host ||

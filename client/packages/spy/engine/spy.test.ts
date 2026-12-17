@@ -95,9 +95,33 @@ it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả v�
       expect(boardOf(match).reveal).toBeUndefined();
       view = await move(p.room, p.conn, match, { clue: `Điều tôi nghĩ đến ${i}` });
     }
-    const ballot = view.current;
+    const discussion = view.current;
+    if (!discussion) throw new Error("Thiếu lượt thảo luận");
+    expect(boardOf(discussion)).toMatchObject({ phase: Phase.DISCUSSION, candidates: [], readyToVote: [] });
+    expect(discussion.turnPlayer).toBe(0n);
+    await expect(move(viewer.room, viewer.conn, discussion, { readyToVote: true })).rejects.toMatchObject({
+      code: ErrorCode.PERMISSION_DENIED,
+    });
+    const first = find(21n);
+    await expect(move(host, first.conn, discussion, { vote: 22n })).rejects.toMatchObject({
+      code: ErrorCode.INVALID_ARGUMENT,
+    });
+    const ready = await move(host, first.conn, discussion, { readyToVote: true });
+    expect(ready.current?.turnDeadlineMs).toBe(discussion.turnDeadlineMs);
+    await expect(move(host, first.conn, discussion, { readyToVote: true })).rejects.toMatchObject({
+      code: ErrorCode.STALE_STATE,
+    });
+    const watching = (await viewer.room.view()).current;
+    if (!watching) throw new Error("Khán giả mất ván");
+    expect(boardOf(watching)).toMatchObject({ readyToVote: [21n], submitted: 0, candidates: [] });
+    await Promise.all(players.slice(1, 4).map((p) => move(p.room, p.conn, discussion, { readyToVote: true })));
+    const ballot = (await host.view()).current;
     if (!ballot) throw new Error("Thiếu lượt bầu");
-    expect(boardOf(ballot).phase).toBe(Phase.VOTE);
+    expect(ballot.turn).toBe(discussion.turn + 1n);
+    expect(boardOf(ballot)).toMatchObject({ phase: Phase.VOTE, submitted: 0, readyToVote: [] });
+    await expect(move(host, first.conn, discussion, { readyToVote: true })).rejects.toMatchObject({
+      code: ErrorCode.STALE_STATE,
+    });
     const other = players.find((p) => p.id !== spy);
     if (!other) throw new Error("Thiếu dân");
     const firstVote = await move(other.room, other.conn, ballot, { vote: spy });
@@ -123,6 +147,7 @@ it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả v�
     expect((await viewer.room.history()).history).toHaveLength(0);
     const frames = [];
     for await (const frame of host.frames(result.match)) frames.push(boardOf(frame));
+    expect(frames.some((f) => f.phase === Phase.DISCUSSION && f.readyToVote.length === 3)).toBe(true);
     expect(frames.at(-1)?.reveal?.spies).toEqual([spy]);
     expect(frames.slice(0, -2).every((f) => !f.reveal)).toBe(true);
   } finally {
@@ -163,7 +188,10 @@ it("mất quyền thoại từ lúc bị loại và không gia hạn ghế chỉ
       if (!match || !player) throw new Error("Thiếu lượt");
       view = await move(player.room, player.conn, match, { pass: true });
     }
-    const ballot = view.current;
+    const discussion = view.current;
+    if (!discussion) throw new Error("Thiếu thảo luận");
+    await Promise.all(team.map((p) => move(p.room, p.conn, discussion, { readyToVote: true })));
+    const ballot = (await host.room.view()).current;
     if (!ballot) throw new Error("Thiếu phiếu");
     await Promise.all(
       team.map((p) => move(p.room, p.conn, ballot, { vote: p === loser ? (p.id === 31n ? 32n : 31n) : loser.id })),

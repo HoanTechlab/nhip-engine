@@ -20,13 +20,13 @@ export function move(
   room: HostedRoom,
   connection: Connection,
   match: RoomMatch,
-  action: { clue: string } | { vote: bigint } | { pass: true },
+  action: { clue: string } | { vote: bigint } | { pass: true } | { readyToVote: true },
 ) {
   const [code, data] =
     "clue" in action
       ? ([1, action.clue] as const)
       : "vote" in action
         ? ([2, String(action.vote)] as const)
-        : ([3, ""] as const);
+        : (["pass" in action ? 3 : 4, ""] as const);
   return room.playTurn(match, createActionId(connection.serverNow()), code, new TextEncoder().encode(data));
 }
