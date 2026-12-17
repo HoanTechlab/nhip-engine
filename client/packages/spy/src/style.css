@@ -389,7 +389,6 @@ button:where(:disabled) {
 @media (hover: hover) {
   button:where(:hover:not(:disabled)) {
     filter: brightness(1.13);
-    transform: translateY(-2px);
   }
 }
 button:where(:active:not(:disabled)) {
@@ -735,11 +734,84 @@ summary {
 }
 .phase h3 {
   overflow-wrap: anywhere;
+  color: var(--accent, var(--ink));
   text-align: center;
   animation: arrive 0.2s ease-out;
 }
 .phase .eyebrow {
   flex-shrink: 0;
+}
+[data-phase="DISCUSSION"] {
+  --accent: var(--green);
+}
+[data-phase="VOTE"],
+[data-phase="RUNOFF"] {
+  --accent: var(--gold);
+}
+/* Lời nhắc độc lập với bàn và khung chat, không che thao tác của người chơi. */
+#phase-alert {
+  position: fixed;
+  inset: max(16px, env(safe-area-inset-top)) 0 auto;
+  margin-inline: auto;
+  width: min(390px, 92vw);
+  z-index: 12;
+  pointer-events: none;
+}
+.phase-cue {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 17px;
+  color: var(--accent, var(--violet));
+  background: linear-gradient(110deg, #383151, #211d36 85%);
+  border: 2px solid currentColor;
+  border-radius: 8px;
+  box-shadow:
+    0 5px #110e20,
+    0 12px 28px #0a071ba8;
+  animation: announce 3.4s ease-out both;
+}
+.phase-cue svg {
+  width: 42px;
+  height: 42px;
+  padding: 7px;
+  background: #17132d;
+  border-radius: 5px;
+  box-shadow: 0 3px currentColor;
+  animation: stamp-in 0.45s ease-out;
+}
+.phase-cue strong {
+  display: block;
+  font-size: clamp(1.04rem, 4vw, 1.32rem);
+  line-height: 1.25;
+}
+.phase-cue span {
+  font-size: 0.87rem;
+  color: var(--ink);
+}
+@keyframes announce {
+  0% {
+    transform: translateY(-35px) scale(0.92);
+    opacity: 0;
+  }
+  9%,
+  88% {
+    transform: none;
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-14px);
+    opacity: 0;
+  }
+}
+@keyframes stamp-in {
+  0%,
+  40% {
+    transform: scale(0.55) rotate(-15deg);
+  }
+  75% {
+    transform: scale(1.12) rotate(5deg);
+  }
 }
 .clock {
   display: inline-grid;
@@ -778,11 +850,11 @@ summary {
   background: #33304b;
 }
 #time-left::-webkit-progress-value {
-  background: var(--gold);
+  background: var(--accent, var(--gold));
   transition: width 0.25s linear;
 }
 #time-left::-moz-progress-bar {
-  background: var(--gold);
+  background: var(--accent, var(--gold));
 }
 .tiles {
   display: grid;
@@ -864,6 +936,7 @@ summary {
   min-width: 0;
 }
 .hint b {
+  flex-shrink: 0;
   font-size: 0.77rem;
   letter-spacing: 0.05em;
   color: var(--gold);
@@ -1001,6 +1074,42 @@ summary {
 }
 .control .tally {
   margin-top: 10px;
+}
+.discussion-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  clear: both;
+  gap: 9px;
+  margin-top: 12px;
+}
+.ready-count,
+.ready-flag {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--green);
+}
+.ready-flag {
+  font-size: 0.8rem;
+  margin-top: 9px;
+  color: var(--dim);
+}
+.tile.confirmed {
+  border-color: #4a897d;
+  background: #1c323c;
+}
+.confirmed .ready-flag {
+  color: var(--green);
+  animation: arrive 0.22s ease-out;
+}
+#ready-to-vote:disabled {
+  color: var(--green);
+  background: #173534;
+  border-color: #436660;
+  box-shadow: none;
+  opacity: 1;
+  filter: none;
 }
 .manage {
   justify-content: center;
@@ -1315,6 +1424,16 @@ button.card.flipped {
   .control h3 {
     font-size: 0.98rem;
   }
+  .discussion-actions {
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+  #ready-to-vote {
+    flex: 1 0 auto;
+    min-height: 42px;
+    padding: 8px 11px;
+    font-size: 0.93rem;
+  }
   .control .note {
     font-size: 0.81rem;
   }
@@ -1428,6 +1547,9 @@ button.card.flipped {
     display: none;
   }
   .clock.urgent,
+  .phase-cue,
+  .phase-cue svg,
+  .confirmed .ready-flag,
   .speaking .avatar,
   .typing i,
   dialog,
@@ -1441,6 +1563,9 @@ button.card.flipped {
   button.card,
   .tile {
     transition: none;
+  }
+  button:where(:active:not(:disabled)) {
+    transform: none;
   }
   #time-left::-webkit-progress-value {
     transition: none;

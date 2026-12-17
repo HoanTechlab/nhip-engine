@@ -24,6 +24,14 @@ pnpm demo:spy
 
 Mã nhóm là mã phòng công khai trong môi trường thử. Địa chỉ chỉ phục vụ chính máy chạy lệnh. Đóng máy chủ thử sẽ mất kết quả. Nếu khởi động lại trên cổng cũ, mở một thẻ mới để có phiên mới.
 
+## Thảo luận và bỏ phiếu
+
+Sau lượt mô tả cuối cùng của mỗi vòng, kể cả khi người cuối bỏ lượt hoặc hết giờ, phòng có **45 giây thảo luận**. Xem lại gợi ý và trao đổi trong kênh phòng. Khi đã có quyết định, bấm **Sẵn sàng bỏ phiếu** một lần. Bạn vẫn có thể trò chuyện. Trên bàn có số người đã xác nhận và dấu tích ở từng ghế.
+
+Máy chủ mở bỏ phiếu ngay khi mọi người còn trong vòng đều sẵn sàng, hoặc tự mở khi hết giờ. Khán giả và người bị loại chỉ theo dõi. Xác nhận không chọn ai để loại. Mỗi người còn chơi có trọn **25 giây** để chọn người khác và chốt phiếu kín, kể cả người chưa xác nhận khi hết giờ thảo luận. Nếu hòa, mở **15 giây bầu phụ** trực tiếp. Vòng mới bắt đầu lại từ bước mô tả.
+
+Thông báo đầu màn hình và tiêu đề thẻ trình duyệt báo đổi giai đoạn. Trên điện thoại, chạm biểu tượng chat cạnh đồng hồ để mở cuộc trò chuyện. Bạn có thể bấm **Sẵn sàng** ngay trong khung chat, theo dõi số người đã xác nhận và bấm **Đi bỏ phiếu** khi mở phiếu. Tin chưa gửi được giữ lại khi quay về bàn. Chế độ giảm chuyển động giữ lại nội dung thông báo.
+
 ## Bản web qua Server Hub
 
 Mở mục **Game** trong Hub, chọn **Gián Điệp** và bấm **Vào sảnh**. Có thể dùng trực tiếp [trang chọn game](https://game.hoanit.io.vn/) hoặc [Gián Điệp](https://game.hoanit.io.vn/gian-diep/). Khách nhận phiên riêng với thời hạn một giờ. Trong bản phát hành, tải lại toàn bộ trang có thể làm mất tư cách thành viên của phiên khách. Không chia sẻ tài khoản quản trị Hub. Xem [cấu hình cụm Game](../deploy/game-hub/README.md).
@@ -39,7 +47,9 @@ Mở mục **Game** trong Hub, chọn **Gián Điệp** và bấm **Vào sảnh*
 | [Giao diện TypeScript](../client/packages/spy/src/main.ts) | Mỗi thẻ giữ khóa phiên thử riêng, tự nối lại, đọc thông báo đổi phòng và lấy lại trạng thái. Dựng màn hình bằng [table.ts](../client/packages/spy/src/table.ts) |
 | [Máy chơi thử](../client/packages/spy/dev/bots.ts) | Mỗi máy nhận vé mời một lần, kết nối riêng và dùng đúng lệnh của người thật. Chọn gợi ý từ danh mục, bỏ phiếu dựa vào gợi ý công khai và yếu tố ngẫu nhiên. Danh mục không được đóng gói vào trang web |
 
-Các lệnh dùng [đồng hồ chung](MATCH-CLOCK.md) và `HostedRoom.playTurn`. Lệnh 1 gửi mô tả bằng UTF-8, lệnh 2 gửi mã người bị nghi dưới dạng chuỗi chữ số, lệnh 3 bỏ lượt với nội dung rỗng. Mỗi thao tác có mã UUIDv7, mã trận, lượt và phiên bản. Khi nhiều người bỏ phiếu sát nhau, giữ nguyên biểu mẫu cho đến khi chính người đó gửi hoặc máy chủ đổi lượt. Không chuyển phiếu cũ sang vòng mới.
+Các lệnh dùng [đồng hồ chung](MATCH-CLOCK.md) và `HostedRoom.playTurn`. Lệnh 1 gửi mô tả bằng UTF-8, lệnh 2 gửi mã người bị nghi dưới dạng chuỗi chữ số, lệnh 3 bỏ lượt và lệnh 4 xác nhận sẵn sàng bỏ phiếu đều dùng nội dung rỗng. Mỗi thao tác có mã UUIDv7, mã trận, lượt và phiên bản. Khi nhiều người bỏ phiếu sát nhau, giữ nguyên biểu mẫu cho đến khi chính người đó gửi hoặc máy chủ đổi lượt. Không chuyển phiếu cũ sang vòng mới.
+
+Luật phiên bản 2 bổ sung `PHASE_DISCUSSION` và `Board.ready_to_vote`. Mỗi lần xác nhận giữ nguyên số lượt và hạn chót. Vào lượt bỏ phiếu sẽ tăng số lượt, xóa danh sách xác nhận và mở danh sách ứng viên. Dữ liệu của luật 1 vẫn đọc được. Khi triển khai cần [nâng gói cho phòng trống](ENGINE-MODULES.md#nâng-luật-trong-bảo-trì) và cập nhật trang web cùng đợt.
 
 Để tránh lộ đáp án qua lỗi, bộ lọc chỉ đối chiếu gợi ý với từ của người gửi và các gợi ý đã công bố. Máy chủ không phát vai, hai từ hay đích từng phiếu trong lúc chơi. Khi khóa phiếu, phòng thấy tổng theo từng ứng viên. Khi kết thúc tự nhiên, người tham gia đọc lời giải và điểm từ lịch sử. Không thể ngăn người chơi tự tiết lộ, thông đồng hoặc dùng các cách viết lách luật chỉ bằng bộ lọc này.
 

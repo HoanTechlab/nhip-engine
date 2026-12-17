@@ -4,6 +4,7 @@ import static bzn.protocol.spy.v1.Outcome.OUTCOME_CITIZENS;
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_DRAW;
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_SPIES;
 import static bzn.protocol.spy.v1.Phase.PHASE_CLUE;
+import static bzn.protocol.spy.v1.Phase.PHASE_DISCUSSION;
 import static bzn.protocol.spy.v1.Phase.PHASE_OVER;
 import static bzn.protocol.spy.v1.Phase.PHASE_RUNOFF;
 import static bzn.protocol.spy.v1.Phase.PHASE_VOTE;
@@ -31,7 +32,7 @@ import java.util.function.IntUnaryOperator;
 
 /** Không giữ trạng thái của trận ở đối tượng luật. Mỗi lệnh chỉ sửa bản sao dữ liệu đã lưu. */
 final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRules.Scored, StateRules.Voice {
-    private static final int DESCRIBE = 1, VOTE = 2, PASS = 3;
+    private static final int DESCRIBE = 1, VOTE = 2, PASS = 3, READY_TO_VOTE = 4;
     private final List<List<String>> pairs;
     private final IntUnaryOperator random;
 
@@ -40,6 +41,9 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         this.random = random;
     }
 
+    @Override public int version() { return 2; }
+    // Vẫn đọc được bản lưu cũ, kể cả lượt bỏ phiếu đã mở theo luật 1.
+    @Override public boolean readsVersion(int previous) { return previous == 1 || previous == version(); }
     @Override public byte[] initialState() { return new byte[0]; }
 
     @Override
@@ -97,6 +101,7 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         var board = game.getBoard();
         return switch (board.getPhase()) {
             case PHASE_CLUE -> new Turn(game.getTurn(), board.getActive(game.getSpeaker()), 40_000);
+            case PHASE_DISCUSSION -> new Turn(game.getTurn(), 0, 45_000);
             case PHASE_VOTE -> new Turn(game.getTurn(), 0, 25_000);
             case PHASE_RUNOFF -> new Turn(game.getTurn(), 0, 15_000);
             default -> throw new IllegalArgumentException("Không có lượt đang mở");
@@ -116,6 +121,10 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
                 require(command == DESCRIBE);
                 describe(game, clue(payload, word(saved, user), board));
             }
+        } else if (board.getPhase() == PHASE_DISCUSSION) {
+            require(command == READY_TO_VOTE && payload.length == 0 && !board.getReadyToVoteList().contains(user));
+            var discussion = game.getBoardBuilder().addReadyToVote(user);
+            if (discussion.getReadyToVoteCount() == discussion.getActiveCount()) openPoll(game);
         } else {
             require(command == VOTE && (board.getPhase() == PHASE_VOTE || board.getPhase() == PHASE_RUNOFF));
             require(payload.length > 0 && payload.length <= 19 && !saved.containsBallots(user));
@@ -164,6 +173,7 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         var game = read(state).toBuilder();
         switch (game.getBoard().getPhase()) {
             case PHASE_CLUE -> describe(game, "");
+            case PHASE_DISCUSSION -> openPoll(game);
             case PHASE_VOTE, PHASE_RUNOFF -> closePoll(game);
             default -> throw new IllegalArgumentException("Không còn lượt");
         }
@@ -176,8 +186,14 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
                 .setPlayer(board.getActive(game.getSpeaker())).setText(text));
         game.setTurn(game.getTurn() + 1).setSpeaker(game.getSpeaker() + 1);
         if (game.getSpeaker() == board.getActiveCount()) {
-            board.setPhase(PHASE_VOTE).addAllCandidates(board.getActiveList());
+            board.setPhase(PHASE_DISCUSSION);
         }
+    }
+
+    private static void openPoll(SavedMatch.Builder game) {
+        game.setTurn(game.getTurn() + 1);
+        var board = game.getBoardBuilder();
+        board.clearReadyToVote().setPhase(PHASE_VOTE).addAllCandidates(board.getActiveList());
     }
 
     private static void closePoll(SavedMatch.Builder game) {

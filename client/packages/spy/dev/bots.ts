@@ -356,6 +356,8 @@ export class TrialBots {
       if (board.phase === Phase.CLUE && match.turnPlayer === me) {
         const clue = suggest(hand.word, board);
         await move(room, conn, match, clue ? { clue } : { pass: true });
+      } else if (board.phase === Phase.DISCUSSION && board.active.includes(me) && !board.readyToVote.includes(me)) {
+        await move(room, conn, match, { readyToVote: true });
       } else if (board.phase === Phase.VOTE || board.phase === Phase.RUNOFF) {
         const vote = suspect(me, hand.word, board);
         if (vote) await move(room, conn, match, { vote });

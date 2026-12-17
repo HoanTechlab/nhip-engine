@@ -12,6 +12,7 @@ enum Phase {
   PHASE_VOTE = 2;
   PHASE_RUNOFF = 3;
   PHASE_OVER = 4;
+  PHASE_DISCUSSION = 5;
 }
 
 enum Outcome {
@@ -55,6 +56,7 @@ message Board {
   uint32 submitted = 6;
   repeated Tally tallies = 7;
   Reveal reveal = 8; // Chỉ khi ván kết thúc tự nhiên.
+  repeated int64 ready_to_vote = 9; // Chỉ trong thảo luận. Không chứa đích lá phiếu.
 }
 
 // Chỉ đưa vào personal_state của đúng người nhận.

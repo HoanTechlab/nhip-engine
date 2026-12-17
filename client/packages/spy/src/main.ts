@@ -4,6 +4,7 @@ import { ErrorCode, type RoomMatch, RoomRole, type RoomView, RoomViewSchema } fr
 import { snow } from "./art.js";
 import { discussion } from "./chat.js";
 import { freeSeat, seats } from "./game.js";
+import { endStage } from "./phase.js";
 import { clearCard, hideCard } from "./secret.js";
 import { display, tick } from "./table.js";
 import { voiceControls } from "./voice.js";
@@ -129,7 +130,7 @@ async function start() {
     urls: init.urls,
     wallet: false,
     environment: trial ? "spy-trial" : "spy",
-    clientVersion: "spy-2",
+    clientVersion: "spy-3",
     platform: "web",
     getToken: init.getToken,
   });
@@ -166,8 +167,10 @@ async function start() {
   };
   const reset = () => {
     clearCard();
+    endStage();
     delete table.dataset.match;
     delete table.dataset.turn;
+    delete table.dataset.phase;
     voice.clear();
     off?.();
     off = undefined;

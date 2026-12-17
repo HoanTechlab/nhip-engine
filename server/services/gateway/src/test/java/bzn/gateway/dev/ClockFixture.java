@@ -29,7 +29,7 @@ final class ClockFixture {
         try (var c = db.getConnection();
                 var module = c.prepareStatement("""
                         INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms)
-                        VALUES(?,?,1,'state',0,0)
+                        VALUES(?,?,?,'state',0,0)
                         """);
                 var seats = c.prepareStatement("INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(?,?,15000)");
                 var enable = c.prepareStatement("SELECT bzn_enable_hosted(?,300)")) {
@@ -43,6 +43,7 @@ final class ClockFixture {
                 bindings.put(id, new HostedRooms.Binding(name, null, rules));
                 module.setLong(1, id);
                 module.setString(2, name);
+                module.setInt(3, rules.version());
                 module.executeUpdate();
                 seats.setLong(1, id);
                 seats.setInt(2, game ? 8 : 2);

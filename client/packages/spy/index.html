@@ -11,6 +11,7 @@
   <body>
     <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
       <symbol id="bubble" viewBox="0 0 24 24"><path d="M3 4h18v13H10l-6 4v-4H3Z"/><path d="M7 9h10m-10 4h6"/></symbol>
+      <symbol id="ballot-box" viewBox="0 0 24 24"><path d="M5 11H3v10h18V11h-2M8 15h8M6 11V3h12v8M9 7l2 2 4-4"/></symbol>
       <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.5"/></symbol>
       <symbol id="rules" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1Zm0 0v14"/></symbol>
       <symbol id="robot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M9 12v3m6-3v3M1 12v3m22-3v3"/></symbol>
@@ -75,6 +76,11 @@
           <h2 id="chat-title">Trò chuyện</h2>
           <button type="button" id="chat-close" aria-label="Đóng trò chuyện" class="bare">×</button>
         </div>
+        <div id="chat-stage" hidden>
+          <strong id="chat-phase"></strong><span id="chat-count" hidden></span><span id="chat-clock"></span>
+          <button type="button" class="small primary" id="chat-ready" aria-label="Sẵn sàng bỏ phiếu trong chat" hidden>Sẵn sàng</button>
+          <button type="button" class="small" id="chat-return">Về bàn</button>
+        </div>
         <div id="chat-log" role="log" aria-live="polite" tabindex="-1" aria-label="Tin nhắn"></div>
         <button type="button" id="chat-latest" class="small" hidden>Tin mới ↓</button>
         <div id="chat-status" role="status" hidden></div>
@@ -91,12 +97,14 @@
       <ol>
         <li><strong>Nhận từ riêng.</strong> Dân cùng một từ. Gián điệp có một từ gần nghĩa. Không ai biết trước phe mình. Có một gián điệp trong nhóm 4–6 người, hai trong nhóm 7–8 người.</li>
         <li><strong>Mô tả trong 40 giây.</strong> Nói khéo để đồng đội nhận ra. Tránh nhắc từ bí mật hay lặp lại gợi ý cũ. Quá giờ là bỏ lượt.</li>
+        <li><strong>Thảo luận trong 45 giây.</strong> Khi cả vòng đã mô tả xong, cùng xem lại gợi ý và trao đổi trong phòng. Bấm <strong>Sẵn sàng bỏ phiếu</strong> khi đã cân nhắc xong. Cả nhóm sẵn sàng thì mở phiếu ngay, nếu chưa thì chờ hết giờ.</li>
         <li><strong>Bỏ phiếu kín trong 25 giây.</strong> Chọn một người khác. Ai nhiều phiếu nhất bị loại và chỉ được xem. Hòa thì bầu phụ 15 giây. Vẫn hòa thì không ai bị loại.</li>
         <li><strong>Lật bài.</strong> Dân thắng nếu bắt hết gián điệp. Gián điệp thắng khi đông ngang hoặc hơn dân. Hai vòng liền không ai bị loại hoặc hết sáu vòng chưa phân thắng bại thì hòa.</li>
       </ol>
       <p>Thảo luận trong phòng để cùng suy đoán. Cả khán giả cũng đọc được. Giữ kín từ của bạn và gửi gợi ý bằng nút Gửi mô tả khi đến lượt.</p>
       <p>Nếu phòng có thoại, chọn Chỉ nghe hoặc Bật mic khi bạn đã ngồi vào ghế. Nút Thử mic chỉ kiểm tra quyền trên thiết bị. Người bị loại và khán giả không vào kênh thoại. Bạn vẫn cần gửi mô tả bằng chữ để hoàn thành lượt.</p>
     </dialog>
+    <div id="phase-alert" role="status" aria-atomic="true"></div>
     <div id="notice" role="status" hidden></div>
     <script type="module" src="./src/main.ts"></script>
   </body>

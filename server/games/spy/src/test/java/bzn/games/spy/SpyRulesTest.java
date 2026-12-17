@@ -4,6 +4,7 @@ import static bzn.protocol.spy.v1.Outcome.OUTCOME_CITIZENS;
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_DRAW;
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_SPIES;
 import static bzn.protocol.spy.v1.Phase.PHASE_CLUE;
+import static bzn.protocol.spy.v1.Phase.PHASE_DISCUSSION;
 import static bzn.protocol.spy.v1.Phase.PHASE_RUNOFF;
 import static bzn.protocol.spy.v1.Phase.PHASE_VOTE;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -31,8 +32,14 @@ class SpyRulesTest {
         state = rules.apply(state, id, command, data.getBytes(UTF_8)).state();
     }
     private void vote(long id, long target) { act(id, 2, Long.toString(target)); }
+    private void ready(long id) { act(id, 4, ""); }
     private void describeAll() throws Exception {
         while (board().getPhase() == PHASE_CLUE) state = rules.timeout(state);
+        assertThat(board().getPhase()).isEqualTo(PHASE_DISCUSSION);
+    }
+    private void discussUntilTimeout() throws Exception {
+        describeAll();
+        state = rules.timeout(state);
     }
 
     @Test
@@ -51,7 +58,7 @@ class SpyRulesTest {
         assertThat(hand(22).getWord()).isEqualTo("Cà phê");
         assertThat(rules.forPlayer(state, 900)).isEmpty();
         assertThat(new String(rules.view(state), UTF_8)).doesNotContain("Trà sữa", "Cà phê");
-        describeAll();
+        discussUntilTimeout();
         var before = state;
         vote(21, 22);
         assertThat(hand(21).getVotedFor()).isEqualTo(22);
@@ -80,9 +87,48 @@ class SpyRulesTest {
         act(22, 3, "");
         describeAll();
         assertThat(board().getCluesCount()).isEqualTo(4);
-        assertThat(board().getPhase()).isEqualTo(PHASE_VOTE);
         assertThat(rules.turn(state).number()).isEqualTo(5);
+        assertThat(rules.turn(state).millis()).isEqualTo(45_000);
+        assertThat(rules.turn(state).player()).isZero();
+        ready(21);
+        state = rules.timeout(state);
+        assertThat(board().getPhase()).isEqualTo(PHASE_VOTE);
+        assertThat(board().getReadyToVoteList()).isEmpty();
+        assertThat(board().getCandidatesList()).isEqualTo(PLAYERS);
+        assertThat(rules.turn(state).number()).isEqualTo(6);
         assertThat(rules.turn(state).millis()).isEqualTo(25_000);
+        vote(21, 22);
+        vote(22, 21);
+    }
+
+    @Test
+    void readyIsPublicButNeverCastsAVoteOrExtendsDiscussion() throws Exception {
+        assertThatIllegalArgumentException().isThrownBy(() -> ready(21));
+        for (long id : PLAYERS) act(id, 1, "Gợi ý " + id);
+        var turn = rules.turn(state);
+        assertThat(board().getPhase()).isEqualTo(PHASE_DISCUSSION);
+        assertThat(board().getCandidatesList()).isEmpty();
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(21, 22));
+        assertThatIllegalArgumentException().isThrownBy(() -> act(22, 4, "21"));
+        assertThatIllegalArgumentException().isThrownBy(() -> act(22, 3, ""));
+        assertThatIllegalArgumentException().isThrownBy(() -> ready(99));
+        ready(23);
+        assertThatIllegalArgumentException().isThrownBy(() -> ready(23));
+        ready(21);
+        ready(24);
+        assertThat(board().getReadyToVoteList()).containsExactly(23L, 21L, 24L);
+        assertThat(rules.turn(state)).isEqualTo(turn);
+        assertThat(hand(21).getVotedFor()).isZero();
+        assertThat(board().getSubmitted()).isZero();
+        var onDeadline = rules.timeout(state);
+        ready(22);
+        assertThat(state).isEqualTo(onDeadline);
+        assertThat(board().getPhase()).isEqualTo(PHASE_VOTE);
+        assertThat(board().getReadyToVoteCount()).isZero();
+        assertThatIllegalArgumentException().isThrownBy(() -> ready(22));
+        assertThat(rules.version()).isEqualTo(2);
+        assertThat(rules.readsVersion(1)).isTrue();
+        assertThat(rules.readsVersion(3)).isFalse();
     }
 
     @Test
@@ -97,7 +143,7 @@ class SpyRulesTest {
 
     @Test
     void runoffRestrictsCandidatesAndScoresOnlyAtFinish() throws Exception {
-        describeAll();
+        discussUntilTimeout();
         vote(21, 22);
         vote(22, 21);
         vote(23, 21);
@@ -118,12 +164,18 @@ class SpyRulesTest {
 
     @Test
     void eliminatedMemberCannotActAndParityEndsMatch() throws Exception {
-        describeAll();
+        discussUntilTimeout();
         vote(21, 22);
         state = rules.timeout(state);
         assertThat(rules.turn(state).player()).isEqualTo(23);
         assertThatIllegalArgumentException().isThrownBy(() -> act(22, 1, "Thử xem"));
         describeAll();
+        assertThat(board().getReadyToVoteList()).isEmpty();
+        assertThatIllegalArgumentException().isThrownBy(() -> ready(22));
+        ready(21);
+        ready(23);
+        ready(24);
+        assertThat(board().getPhase()).isEqualTo(PHASE_VOTE);
         assertThatIllegalArgumentException().isThrownBy(() -> vote(22, 21));
         assertThatIllegalArgumentException().isThrownBy(() -> vote(21, 22));
         vote(21, 23);
@@ -135,14 +187,14 @@ class SpyRulesTest {
 
     @Test
     void tieThenSilenceCannotHang() throws Exception {
-        describeAll();
+        discussUntilTimeout();
         for (int i = 0; i < 2; i++) {
             vote(21, 22);
             vote(22, 21);
             state = rules.timeout(state);
         }
         assertThat(board().getRound()).isEqualTo(2);
-        describeAll();
+        discussUntilTimeout();
         state = rules.timeout(state);
         assertThat(board().getReveal().getOutcome()).isEqualTo(OUTCOME_DRAW);
         assertThat(rules.scores(state, PLAYERS).values()).containsOnly(0);
@@ -162,6 +214,8 @@ class SpyRulesTest {
                     assertThat(board().hasReveal()).isFalse();
                     if (turn.player() > 0) {
                         act(turn.player(), 1, "ế".repeat(56) + actions);
+                    } else if (board().getPhase() == PHASE_DISCUSSION) {
+                        for (long player : board().getActiveList()) ready(player);
                     } else {
                         var choices = board().getCandidatesList();
                         var target = choices.get(random.nextInt(choices.size()));

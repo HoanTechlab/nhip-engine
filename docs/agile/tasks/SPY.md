@@ -8,6 +8,7 @@ Một nhóm có thể mở phòng, suy luận qua mô tả, nghi ngờ nhau và 
 
 - 4–8 người ngồi ghế và sẵn sàng. Khách xem ngoài danh sách. 4–6 người có một gián điệp, 7–8 người có hai. Máy chủ đảo hai từ và chọn ghế bí mật cho từng ván.
 - Mỗi vòng, lần lượt mô tả tối đa 60 ký tự trong 40 giây. Không nhắc trực tiếp từ của mình. Hết giờ được ghi bỏ lượt. Người bị loại chỉ theo dõi. Mỗi vòng đổi người mở đầu.
+- Sau khi cả vòng hoàn thành mô tả, người còn chơi có 45 giây trao đổi và xác nhận **Sẵn sàng bỏ phiếu**. Chỉ mở phiếu khi tất cả người còn chơi đã xác nhận hoặc máy chủ báo hết giờ. Người quan sát và người bị loại không có quyền xác nhận. Bầu phụ mở ngay sau khi hòa.
 - Phiếu kín trong 25 giây. Chọn một người khác còn chơi. Máy chủ chốt sớm khi đủ phiếu, phiếu thiếu tính là trắng. Chỉ công bố tổng phiếu theo ứng viên sau khi khóa. Đồng hạng cao nhất thì bỏ phiếu lại một lần trong 15 giây giữa những người đó. Vẫn hòa hoặc không có phiếu thì không loại ai.
 - Dân thắng khi loại hết gián điệp. Gián điệp thắng khi số còn lại ít nhất bằng số dân. Hai vòng liên tiếp không loại ai hoặc hết sáu vòng mà chưa phân thắng bại thì hòa. Bên thắng được 1 điểm mỗi người kể cả người đã bị loại, còn lại 0. Không suy ra phe từ điểm giữa ván. Hủy bằng biểu quyết của phòng không công bố bí mật hoặc ghi điểm.
 - Người chơi không điều khiển máy chủ qua đồng hồ trên màn hình. Ngắt mạng rồi vào lại nhận đúng lượt và phiếu riêng. Người quan sát được đọc diễn biến công khai. Lịch sử kết quả chỉ dành cho người đã chơi theo quyền của engine.
@@ -20,6 +21,7 @@ Một nhóm có thể mở phòng, suy luận qua mô tả, nghi ngờ nhau và 
 | GD-2 · Phòng chạy thử | Dùng máy chủ phòng, hai cổng kết nối, cơ sở dữ liệu tạm, tài khoản thử tách nhau. Máy chơi qua cùng giao thức | Mở một mình được, mở nhiều cửa sổ được, hết giờ và vào lại qua máy chủ thật. Chỉ lắng nghe trên máy thử |
 | GD-3 · Giao diện (FE) | Màn vào chơi, tên, tạo và vào bằng mã, khán giả, sẵn sàng, xem và giấu từ, mô tả, bỏ phiếu, kết quả, chơi lại | Thao tác được bằng chuột và bàn phím, dùng được trên màn hình hẹp, không mất câu đang gõ khi nhận cập nhật |
 | GD-4 · Kiểm thử và bàn giao | Kiểm thử luật, nhiều kết nối, trình duyệt, hồi quy engine, hướng dẫn chạy | Có bằng chứng đến hết ván và kiểm quyền. Phân biệt rõ giới hạn thử cục bộ với phát hành công khai |
+| GD-5 · Thảo luận và báo chuyển giai đoạn | Lượt thảo luận độc lập, số người xác nhận, thông báo trên bàn và trong khung chat điện thoại | Không cho bầu sớm, xác nhận lặp hoặc cả phòng chờ quá hạn. Lấy lại đúng số xác nhận khi nối lại. Giữ tin nháp và không phát lại hiệu ứng mỗi khi có người xác nhận. |
 
 ## Phạm vi sau buổi thử
 
@@ -70,3 +72,10 @@ Chưa dùng kết quả một phòng để cam kết tải thương mại. Cần
 | Giới hạn | DNS mặc định của mạng kiểm thử từng trả trống bản ghi A trong khi hai trình phân giải công cộng trả đúng. Cần theo dõi. TURN của nhà cung cấp chỉ kiểm với phản hồi mô phỏng. Chưa có khóa thực, chưa nghiệm thu thoại hai mạng Internet. |
 
 Đường triển khai nằm trong [hướng dẫn vận hành](../../../deploy/game-hub/README.md).
+
+## GD-5 · Thảo luận và xác nhận trước khi bỏ phiếu ngày 17/12/2026
+
+- Máy chủ dùng lượt chung 45 giây và lưu các ghế đã xác nhận. Kiểm thử luật có cả người đã bị loại, lệnh trùng, bầu sớm, hết giờ, bầu phụ và vòng kế tiếp. Hai bài kết nối thật xác nhận quyền của khán giả, hạn chót không đổi, nhận nhiều lệnh cùng lúc và phát lại.
+- Kịch bản bốn người cùng một khán giả đã đạt trên Chromium, Firefox và WebKit. Sau khi vào lại bằng phiên thử, ghế đã xác nhận vẫn giữ dấu tích. Người dùng màn hình hẹp có thể bấm sẵn sàng từ khung chat và quay lại bỏ phiếu mà không mất nháp.
+- Có 11 lượt kiểm trình duyệt đạt. Bài chờ đủ 45 giây khi chỉ ba trong bốn người xác nhận và bài gọi thoại bằng thiết bị mô phỏng chỉ chạy trên Chromium. Bốn lượt tương ứng trên Firefox và WebKit được bỏ qua theo cấu hình.
+- Đã thử nâng luật trên bản sao dữ liệu của 16 phòng trống bằng lệnh nâng phiên bản của engine, kiểm tra đủ lịch sử đăng ký gói và giữ lại ván đã hoàn thành.

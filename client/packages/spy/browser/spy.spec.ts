@@ -44,17 +44,21 @@ test("màn hẹp, xem từ riêng, nối lại, chơi với ba máy đến lật
   await expect(secret.locator("strong")).toBeEmpty();
   await click(page, "Xem sau");
   const input = page.locator("#clue");
+  const ready = page.locator("#ready-to-vote");
   const poll = page.locator(".poll");
   const result = page.locator(".words");
   let clues = 0,
     votes = 0;
-  for (let i = 0; i < 16; i++) {
-    await input.or(poll).or(result).first().waitFor({ timeout: 25_000 });
+  for (let i = 0; i < 25; i++) {
+    await input.or(ready).or(poll).or(result).first().waitFor({ timeout: 25_000 });
     if (await result.isVisible()) break;
     const turn = await page.locator("#table").getAttribute("data-turn");
     if (await input.isVisible()) {
       await input.fill(`Gợi ý số ${++clues}`);
       await click(page, "Gửi mô tả");
+    } else if (await ready.isVisible()) {
+      expect(await fits(page)).toBe(true);
+      await click(page, "Sẵn sàng bỏ phiếu");
     } else {
       await page.getByRole("radio").first().check();
       await click(page, "Chốt phiếu");
@@ -74,6 +78,25 @@ test("màn hẹp, xem từ riêng, nối lại, chơi với ba máy đến lật
   await expect(result).toHaveCount(0);
   await click(page, "Rời phòng");
   await expect(page.locator("#home")).toBeVisible();
+});
+test("thảo luận hết giờ tự mở bỏ phiếu kể cả khi người chơi chưa bấm sẵn sàng", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Chạy đồng hồ thật một lần");
+  await page.goto(url);
+  await click(page, "Chơi với máy");
+  await click(page, "Xem sau");
+  await click(page, "Bỏ lượt");
+  await expect(page.locator(".ready-count")).toHaveText("3/4 người đã sẵn sàng");
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  await expect(page.locator("#time-left")).toHaveAttribute("max", "45000");
+  await expect(page.locator("#ready-to-vote")).toBeEnabled();
+  await expect(page.locator("#table")).toHaveAttribute("data-phase", "VOTE", { timeout: 51_000 });
+  await expect(page.locator("#phase-alert")).toContainText("Bắt đầu bỏ phiếu");
+  await expect(page.locator("#time-left")).toHaveAttribute("max", "25000");
+  await expect(page.getByRole("radio")).toHaveCount(3);
+  await expect(page.locator("#ready-to-vote")).toHaveCount(0);
+  await click(page, "Xin dừng ván");
+  await expect(page.locator(".welcome")).toBeVisible();
+  await click(page, "Rời phòng");
 });
 test("sảnh và phòng tách kênh, lưu lịch sử, báo tin mới và giữ nháp trên điện thoại", async ({ browser, page }) => {
   const phone = await browser.newPage({ viewport: { width: 360, height: 740 } });
@@ -131,7 +154,7 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
   const others: Page[] = [];
   try {
     for (const n of ["Bình", "Chi", "Dũng", "Khán giả"]) {
-      const p = await browser.newPage();
+      const p = await browser.newPage({ reducedMotion: "reduce" });
       others.push(p);
       await p.goto(`${url}#room=${code}`);
       await expect(p.locator("#code")).toHaveValue(code ?? "");
@@ -146,7 +169,7 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
     if (!spectator) throw new Error("Thiếu khán giả");
     await click(page, "Sẵn sàng");
     await click(page, "Bắt đầu");
-    await expect(spectator.getByText("Đang quan sát")).toBeVisible();
+    await expect(spectator.getByRole("heading", { name: "Đang quan sát" })).toBeVisible();
     await expect(spectator.locator("#secret")).toHaveCount(0);
     await expect(spectator.locator("#voice")).toBeHidden();
     const hands = await Promise.all(
@@ -168,6 +191,9 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
     const suspect = hands.findIndex((w) => hands.filter((x) => x === w).length === 1);
     expect(suspect).toBeGreaterThanOrEqual(0);
     const names = ["An", "Bình", "Chi", "Dũng"];
+    const mobile = others[0];
+    if (!mobile) throw new Error("Thiếu người chơi trên điện thoại");
+    await mobile.setViewportSize({ width: 360, height: 760 });
     for (let i = 0; i < 4; i++) {
       await expect
         .poll(
@@ -181,6 +207,41 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
       await click(p, "Gửi mô tả");
       await expect(p.locator("#clue")).not.toBeVisible();
     }
+    await expect(page.locator("#phase-alert")).toContainText("Cùng thảo luận");
+    await expect(mobile.locator(".phase-cue")).toHaveCSS("animation-name", "none");
+    await expect(spectator.locator(".ready-count")).toHaveText("0/4 người đã sẵn sàng");
+    await expect(spectator.locator("#ready-to-vote")).toHaveCount(0);
+    await expect(page.getByRole("radio")).toHaveCount(0);
+    await expect(page.locator(".ready-flag")).toHaveCount(4);
+    await click(page, "Sẵn sàng bỏ phiếu");
+    await expect(page.locator("#ready-to-vote")).toBeDisabled();
+    await expect(spectator.locator(".confirmed")).toHaveCount(1);
+    await page.reload();
+    await click(page, "Xem sau");
+    await expect(page.locator("#ready-to-vote")).toBeDisabled();
+    expect(await fits(mobile)).toBe(true);
+    await mobile.locator("#chat-toggle").click();
+    await expect(mobile.locator("#chat-phase")).toHaveText("Thảo luận");
+    await expect(mobile.locator("#chat-count")).toHaveText("1/4");
+    await mobile.locator("#chat-input").fill("Gợi ý nào lạ nhất?");
+    await mobile.locator("#chat-input").press("Enter");
+    await expect(page.locator("#chat-log")).toContainText("Gợi ý nào lạ nhất?");
+    await mobile.locator("#chat-input").fill("Nháp trong phòng");
+    await click(mobile, "Sẵn sàng bỏ phiếu trong chat");
+    await expect(mobile.locator("#chat-count")).toHaveText("2/4");
+    await expect(mobile.locator("#chat-ready")).toBeHidden();
+    await click(players[2] as Page, "Sẵn sàng bỏ phiếu");
+    await expect(page.locator(".ready-count")).toHaveText("3/4 người đã sẵn sàng");
+    await expect(page.locator(".poll")).toHaveCount(0);
+    await click(players[3] as Page, "Sẵn sàng bỏ phiếu");
+    await expect(page.locator("#phase-alert")).toContainText("Bắt đầu bỏ phiếu");
+    await expect(mobile.locator("#chat-phase")).toHaveText("Bỏ phiếu");
+    await expect(mobile.locator("#chat-clock")).toHaveText(/^\d+s$/);
+    await expect(mobile.locator("#chat-input")).toHaveValue("Nháp trong phòng");
+    await click(mobile, "Đi bỏ phiếu");
+    await expect(mobile.locator("#chat")).toBeHidden();
+    await expect(spectator.getByRole("radio")).toHaveCount(0);
+    await expect(page.locator(".ready-flag")).toHaveCount(0);
     await Promise.all(
       players.map(async (p, i) => {
         const candidate = names[i === suspect ? (i + 1) % 4 : suspect] ?? "";
@@ -196,7 +257,9 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
     await expect(spectator.locator(".words")).toHaveCount(0);
   } finally {
     for (const p of [...others, page]) {
-      if (await p.getByRole("button", { name: "Rời phòng" }).isVisible()) await click(p, "Rời phòng");
+      if (await p.locator("#secret").isVisible()) await p.keyboard.press("Escape");
+      if (await p.locator("#chat-close").isVisible()) await click(p, "Đóng trò chuyện");
+      if (await p.locator(".number").isVisible()) await click(p, "Rời phòng");
       if (p !== page) await p.close();
     }
   }
