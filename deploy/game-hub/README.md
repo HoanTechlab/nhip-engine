@@ -33,7 +33,7 @@ curl -fsS --retry 3 https://game.hoanit.io.vn/health
 BZN_GAMES_QA_ORIGIN=https://game.hoanit.io.vn pnpm --filter @bzn/spy exec playwright test browser/public.spec.ts --project=chromium
 ```
 
-Trạng thái HTTP chỉ kiểm tra dịch vụ định danh. Kịch bản trình duyệt mới kiểm tra trọn tuyến bằng phiên khách, phòng trống, liên kết mời, tin nhắn trong phòng và quyền người xem. Kịch bản tự rời phòng sau khi thử. Nếu máy chủ sẵn sàng mà trình duyệt báo không tìm thấy tên miền, so sánh bản ghi A và AAAA ở DNS mạng hiện tại và DNS công cộng, kiểm tra lại sau khi bộ nhớ đệm cập nhật.
+Trạng thái HTTP chỉ kiểm tra dịch vụ định danh. Hai kịch bản trình duyệt kiểm tra trọn tuyến bằng các phiên khách. Kịch bản đầu kiểm tra danh sách công khai, liên kết, tin nhắn trong phòng và quyền người xem. Kịch bản sau kiểm tra ẩn phòng riêng, từ chối mã và chấp nhận vé người chơi. Mỗi kịch bản tự rời phòng sau khi thử. Nếu máy chủ sẵn sàng mà trình duyệt báo không tìm thấy tên miền, so sánh bản ghi A và AAAA ở DNS mạng hiện tại và DNS công cộng, kiểm tra lại sau khi bộ nhớ đệm cập nhật.
 
 ## Thoại
 

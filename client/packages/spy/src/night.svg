@@ -1,44 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 168 92" shape-rendering="crispEdges">
-  <title>Điệp viên mèo dưới trăng bên những mái nhà thành phố</title>
-  <defs>
-    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#211e40"/><stop offset=".62" stop-color="#514681"/><stop offset="1" stop-color="#c9759d"/></linearGradient>
-    <pattern id="lit" width="10" height="9" patternUnits="userSpaceOnUse"><path fill="#554c8a" d="M1 1h2v3H1zM6 6h2v2H6z"/><path fill="#ffcf8c" d="M6 1h2v2H6z"/></pattern>
-    <path id="star" d="M0-3h1v3h2v1H1v2H0V1h-2V0h2z"/>
-    <path id="moon" d="M72 6h23v2h6v3h5v4h4v4h3v6h2v21h-2v6h-3v5h-5v4h-5v3H67v-3h-5v-4h-5v-5h-3v-6h-2V25h2v-6h3v-4h4v-4h5V8h6z"/>
-    <path id="town" d="M0 36h7v3h4v18h5V46h7v-7h3V25h2v14h4v7h6v17h4V47h4v-4h9v4h3v18h8V54h6v4h7v8h16V54h10v10h8V44h9v13h5V38h4v-5h4V19h2v14h4v5h3v23h6V45h9V30h9v62H0z"/>
-    <path id="spy" d="M72 12h24v2h5v4h3v6h2v9h5v2h7v2h4v6h-4v2h-9v4h2v9h-3v5h-5v2h9v6h-4v4h5v3h6v5h3v9H45v-9h3v-5h6v-3h5v-4h-4v-6h9v-2h-5v-5h-3v-9h2v-4h-9v-2h-4v-6h4v-2h7v-2h5v-9h2v-6h3v-4h6z"/>
-  </defs>
-  <path fill="url(#sky)" d="M0 0h168v92H0z"/>
-  <path fill="#7762bc" d="M0 61h168v2H0zm25-35h11v-3h7v-3h9v4h9v4H25zm91-8h8v-3h9v3h3v2h-20z"/>
-  <path fill="#b493de" d="M0 27h19v2H0zm34 8h15v2H34zm83-9h30v2h-30zm15-4h36v2h-36zM4 16h7v1H4zm58-8h2v1h-2zm93 4h2v2h-2z"/>
-  <use xlink:href="#moon" fill="#f6c485" transform="translate(0 2)"/>
-  <use xlink:href="#moon" fill="#fff1b9"/>
-  <path fill="#ffda91" d="M62 17h4v3h-4zm48 8h3v7h-3zm-7-6h4v3h-4zM69 10h3v2h-3z"/>
-  <g fill="#fff3ca"><use xlink:href="#star" x="37" y="11"/><use xlink:href="#star" x="149" y="34"/><use xlink:href="#star" x="18" y="22"/><use xlink:href="#star" x="124" y="8"/><path d="M8 7h2v2H8zm38 6h1v1h-1zm-6 25h2v2h-2zm105-28h1v1h-1zm-6 17h1v1h-1zm-30-20h1v1h-1z"/></g>
-  <use xlink:href="#town" fill="#25203e"/>
-  <use xlink:href="#town" fill="url(#lit)"/>
-  <path fill="#131326" d="M0 60h9v-5h4v5h7v11h5v-8h9v9h6v-5h15v14h57V69h14v-5h4v10h10V58h11v11h10V49h7v43H0z"/>
-  <path fill="#9879be" d="M3 65h5v2H3zm8 0h5v2h-5zm15 3h4v2h-4zm118-6h4v3h-4zm0 6h4v3h-4zm-23 7h2v3h-2zm43-21h3v2h-3z"/>
-  <path fill="#ffb16b" d="M136 17h2v2h-2zM26 23h2v2h-2zM3 71h5v3H3zm145 4h3v3h-3z"/>
-  <use xlink:href="#spy" fill="#110f21"/>
-  <path fill="#6455a1" d="M72 15h23v2h5v4h2v5h2v9H63v-9h2v-5h3v-4h4z"/>
-  <path fill="#403665" d="M76 18h12v2h6v-2h4v5h-5v2H78v-2H67v-3h9zM63 25h9v2h29v2h3v6H63z"/>
-  <path fill="#a495eb" d="M72 15h18v2H72zm-5 3h5v2h-5zm-2 3h2v6h-2z"/>
-  <path fill="#ffbc49" d="M63 28h41v5H63z"/><path fill="#fff0a6" d="M65 28h22v2H65z"/>
-  <path fill="#7862b7" d="M58 35h51v2h7v2h3v2H48v-2h3v-2h7z"/>
-  <path fill="#b79afd" d="M58 35h24v2H58zm-7 2h10v2H51z"/>
-  <path fill="#342c56" d="M61 45h45v6h2v6h-3v4h-5v3H67v-3h-5v-4h-3v-6h2z"/>
-  <path fill="#191527" d="M64 45h35v4h7v7h-3v4h-4v3H70v-3h-5v-3h-3V47h2z"/>
-  <g fill="#ffcb58">
-    <path d="M67 48h5v2h6v6h-8v-2h-3zm33 0h-5v2h-6v6h8v-2h3z"/>
-  </g>
-  <path fill="#fff1aa" d="M68 49h3v3h-3zm22 2h3v3h-3z"/>
-  <path fill="#ac8297" d="M82 57h4v2h-4z"/><path fill="#917cc7" d="M53 55h9v1h-9zm3 4h7v1h-7zm48-4h10v1h-10zm-1 4h8v1h-8z"/>
-  <path fill="#7561bc" d="M57 67h16v3h5v4h12v-4h5v-3h15v3h-4v5h-5v3h11v3h5v4h3v7H48v-7h3v-4h5v-3h11v-3h-6v-5h-4z"/>
-  <path fill="#483e7b" d="M49 86h5v-4h8v-2h10v-5h4v4h14v-5h6v5h13v3h6v5h3v5H49z"/>
-  <path fill="#211a38" d="M60 68h8v3h6v3h4v4h13v-4h4v-3h5v-3h7v2h-4v4h-3v4h-4v3h-4v4h-4v7h-8v-7h-4v-4h-4v-3h-4v-4h-4v-4h-4z"/>
-  <path fill="#ffb842" d="M73 66h21v4h-4v4H78v-4h-5zm8 13h6v5h-6zm1 6h4v7h-4z"/>
-  <path fill="#ffe99a" d="M73 66h12v2H73zm8 13h3v3h-3zM63 84h3v3h-3zm39 0h3v3h-3z"/>
-  <path fill="#a491f0" d="M58 67h11v2H58zm41 0h11v2H99zM54 79h8v2h-8zm52 0h7v2h-7z"/>
-  <path fill="#201931" d="M0 85h39v-3h8v10H0zm168 0h-43v7h43z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" fill="none">
+ <title>Mèo điệp viên dưới ánh trăng</title>
+ <defs>
+  <linearGradient id="night" x2=".6" y2="1"><stop stop-color="#363099"/><stop offset=".55" stop-color="#7160da"/><stop offset="1" stop-color="#bf90ed"/></linearGradient>
+  <linearGradient id="moon" x2=".22" y2="1"><stop stop-color="#fffbe2"/><stop offset="1" stop-color="#ffd592"/></linearGradient>
+  <linearGradient id="coat" x1="0" y1="1" x2=".87" y2=".1"><stop stop-color="#121332"/><stop offset=".8" stop-color="#2e2a69"/><stop offset="1" stop-color="#6157a7"/></linearGradient>
+  <linearGradient id="hat" x2=".25" y2="1"><stop stop-color="#6255aa"/><stop offset="1" stop-color="#191838"/></linearGradient>
+  <pattern id="windows" width="16" height="22" patternUnits="userSpaceOnUse"><path fill="#8880ec" d="M1 2h6v11H1z"/></pattern>
+  <pattern id="small" width="13" height="14" patternUnits="userSpaceOnUse"><path fill="#d9acfc" d="M2 2h5v6H2z"/></pattern>
+  <path id="shine" d="M0-8Q.7-.7 6 0 .7.7 0 8-.7.7-6 0-.7-.7 0-8" fill="#fff9cf"/>
+ </defs>
+ <path fill="url(#night)" d="M0 0h760v300H0z"/>
+ <circle cx="529" cy="145" r="171" fill="#cbc0ff" opacity=".09"/>
+ <circle cx="529" cy="145" r="146" fill="#ffe7e5" opacity=".16"/>
+ <circle cx="529" cy="145" r="122" fill="url(#moon)"/>
+ <g fill="#ffdf99" opacity=".5"><circle cx="584" cy="63" r="15"/><circle cx="557" cy="47" r="6"/><circle cx="601" cy="88" r="5"/></g>
+ <g fill="#ffeed1" opacity=".35"><path d="M573 117h74q11-26 38-11 10-5 25 5h29l-5 6zM260 98h42q19-23 42-9 13-2 25 6h38l-19 5H255zM591 78h95l-53 4zM148 145l215-9-29 10z"/></g>
+ <g fill="#f4ddff"><circle cx="386" cy="59" r="2"/><circle cx="668" cy="32" r="2.6"/><circle cx="230" cy="71" r="2.4"/><circle cx="706" cy="83" r="1.8"/><circle cx="310" cy="48" r="1.9"/><circle cx="421" cy="21" r="1.7"/><circle cx="612" cy="15" r="1.4"/><circle cx="253" cy="187" r="2.8"/><circle cx="382" cy="118" r="1.8"/><circle cx="537" cy="11" r="1.5"/><circle cx="728" cy="22" r="1.7"/></g>
+ <use href="#shine" x="336" y="39"/><use href="#shine" x="659" y="60"/><use href="#shine" x="272" y="121"/><use href="#shine" x="388" y="155"/><use href="#shine" x="183" y="35"/><use href="#shine" x="734" y="49"/>
+ <path fill="#8670d5" d="M0 172h124v-26h71v46h35v-28h29v30h62v-22h49v-13h29v-15h56v30h86v-13h53v-20h73v-7h58v-31h35v197H0z"/>
+ <path fill="#5949b0" d="M0 192h219v23h48v-47h35v54h34v-28h38v-14h23v27h184v-35h44v-18h40v59h38v-84h57v171H0z"/>
+ <path fill="url(#small)" opacity=".55" d="M271 174h25v52h-25zM585 182h24v55h-24zM630 162h28v87h-28zM351 196h39v43h-39z"/>
+ <path fill="#34317e" d="M0 230h188v-40h37v62h71V145h9v-10h9v-23h3v23h10v10h8v90h23v-22h54v70h162v-65h34v-16h65v-62h12v-17h4V92h3v31h4v17h13v56h14v-30h37v134H0z"/>
+ <path fill="url(#windows)" opacity=".66" d="M302 151h28v82h-28zM677 150h27v70h-27zM609 206h56v72h-56zM360 218h32v50h-32zM192 194h32v65h-32z"/>
+ <path fill="#ffce87" d="M305 156h6v11h-6zM321 200h6v11h-6zM369 222h6v11h-6zM689 178h6v11h-6zM641 222h6v11h-6zM308 147h18v3h-18z"/>
+ <path fill="#22205d" d="M0 262h177v-20h60v-29h34v31h34v21h44v-14h32v12h288v-34h46v-23h26v-16h19v110H0z"/>
+ <path fill="url(#small)" d="M244 221h23v56h-23zm436 18h31v56h-31zm48-27h32v52h-32z"/>
+ <path fill="#15163f" d="m128 300 92-10 34-12h42v-23h11v22h17l58-17 60 18 167 10 73-26 78 12v26z"/>
+ <!-- Đuôi và áo choàng -->
+ <path stroke="#171634" stroke-width="25" stroke-linecap="round" d="M589 298q100-18 71-78c-13-27-5-47 4-51"/>
+ <path stroke="#9f82dc" stroke-width="4" stroke-linecap="round" d="M672 262q12-20-1-46c-8-17-7-26-3-32"/>
+ <path fill="#ffce7f" d="M633 191 591 263l-194-2-53-76 96 21 73-3z"/>
+ <path fill="#1c1a44" d="m360 191 94 21 116-12 61-8-32 51q40 6 47 57H339q9-42 63-59z"/>
+ <path fill="url(#coat)" d="m359 191 77 17 96 37-41 55H321q13-39 83-58zM616 202l-21 42q54 6 55 56H512z"/>
+ <path fill="#7160b5" d="m359 191 85 24 15 42-49-17zM635 191l-37 49-54 32 13-50z"/>
+ <path fill="#11112d" d="m386 204 76 24 72 7 75-28-45 54-63 39z"/>
+ <path fill="#aba4ef" d="m453 244 53 9-32 24zm109-4-38 37-20-24z"/>
+ <path fill="#ffc269" d="m490 258 16-6 15 7-10 16 16 25h-46l16-25z"/>
+ <path fill="#e98959" d="m497 275 14 0 16 25h-10l-10-20-14 20h-9z"/>
+ <path fill="#494390" d="m355 191 55 48-30 18 83 43h35zm280 0-41 51 26 14-65 44h-41z"/>
+ <path fill="#27245f" d="m437 242-57 15 83 43h22zm144 0 39 14-65 44h-26z"/>
+ <path fill="#ffd18d" d="m635 191-40 52 26 13-10 5 4-5-27-12z"/>
+ <circle cx="397" cy="284" r="5" fill="#ecb769"/><circle cx="613" cy="283" r="5" fill="#ecb769"/>
+ <!-- Mèo điệp viên -->
+ <path fill="#12112c" d="M411 147q-26-36-10-74 32 10 59 31l70 4 62-35q17 51-3 79l10 28-10-2 8 16-15-2c-28 68-151 69-179 5l-16 3 9-17-11 2z"/>
+ <path fill="#332b66" d="M418 130c36-13 127-13 164-5l-2 37q9 3 13 13l-12-2 9 15-17-3q-23 45-91 56 80-81-64-111Z"/>
+ <path fill="#14132e" d="M392 157q101-50 196-7l-5 10q-80-22-172 10Z"/>
+ <path fill="#cc88b3" d="M404 87q3 31 13 43l19-20zm181 2q6 28-3 39l-21-17z"/>
+ <path fill="#ffd58b" d="M593 74q14 45-4 78l9 27-9-2 7 17-16-3q-15 35-67 45 43-13 62-50l13 3-7-17 9 1-7-23q13-30 10-76Z"/>
+ <path fill="#ffdf87" d="M424 165q23 0 47 13c-16 19-44 12-47-13zm125-7q-23 3-46 20c19 16 46 6 46-20Z"/>
+ <g fill="#191532"><ellipse cx="446" cy="176" rx="4" ry="11"/><ellipse cx="525" cy="172" rx="4" ry="12"/></g>
+ <path fill="#edac95" d="M480 194q6-4 13-1l-6 6Z"/>
+ <path stroke="#7a679e" stroke-width="2.4" stroke-linecap="round" d="m425 198-59-5m61 14-51 8m176-22 60-11m-60 20 52 4"/>
+ <!-- Mũ phớt -->
+ <path fill="url(#hat)" d="m421 132 21-72q4-12 17-11l24 4 43-13q15-3 22 11l22 68z"/>
+ <path fill="#28234e" d="m441 62 37 9q18-13 56-26l-53 13-27-5q-10 0-13 9Z"/>
+ <path fill="#fbd68d" d="M531 39q13-1 18 13l22 66-8-1-20-62q-3-11-12-16z"/>
+ <path fill="#ed9859" d="m430 100-7 24 149-12-8-27q-74 2-134 15z"/>
+ <path fill="#ffd17b" d="m482 93 81-8 7 21-80 8z"/>
+ <path fill="#13112d" d="M357 142c8-16 87-29 131-33s127-4 137 10c9 20-247 48-268 23z"/>
+ <path fill="#8070bd" d="M357 141c9-26 236-58 268-22-34-19-227-2-268 22Z"/>
+ <path fill="#ffe295" d="M505 104q107-6 120 15-26-17-120-15Z"/>
 </svg>

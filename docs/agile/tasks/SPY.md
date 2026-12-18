@@ -79,3 +79,21 @@ Chưa dùng kết quả một phòng để cam kết tải thương mại. Cần
 - Kịch bản bốn người cùng một khán giả đã đạt trên Chromium, Firefox và WebKit. Sau khi vào lại bằng phiên thử, ghế đã xác nhận vẫn giữ dấu tích. Người dùng màn hình hẹp có thể bấm sẵn sàng từ khung chat và quay lại bỏ phiếu mà không mất nháp.
 - Có 11 lượt kiểm trình duyệt đạt. Bài chờ đủ 45 giây khi chỉ ba trong bốn người xác nhận và bài gọi thoại bằng thiết bị mô phỏng chỉ chạy trên Chromium. Bốn lượt tương ứng trên Firefox và WebKit được bỏ qua theo cấu hình.
 - Đã thử nâng luật trên bản sao dữ liệu của 16 phòng trống bằng lệnh nâng phiên bản của engine, kiểm tra đủ lịch sử đăng ký gói và giữ lại ván đã hoàn thành.
+
+## GD-6 · Sảnh công khai và mời vào phòng riêng ngày 18/12/2026
+
+Người chơi cần tìm bàn còn chỗ hoặc rủ nhóm riêng mà không công khai tên chủ phòng. Bố cục dùng [lưới đáp ứng](https://mui.com/material-ui/react-grid/), [hộp thoại](https://mui.com/material-ui/react-dialog/) và [ngăn tạm thời](https://mui.com/material-ui/react-drawer/) theo Material UI. Giao diện dùng HTML, CSS và TypeScript hiện có, kèm Roboto tự phục vụ. Luật chơi và thời hạn lượt được giữ nguyên.
+
+| Tình huống | Điều kiện nghiệm thu |
+|---|---|
+| Tìm phòng | Chỉ hiện các phòng công khai đang phục vụ, có chủ, thuộc đúng trò chơi. Lọc còn chỗ và đang chơi. Đếm ghế riêng với khán giả. Hỗ trợ vào chơi hoặc xem khi đủ ghế. |
+| Tạo phòng | Chọn công khai hoặc riêng tư và sửa biệt danh trước khi gửi. Phòng riêng bị loại ngay tại truy vấn sảnh. Người ngoài không vào được bằng mã. |
+| Chia sẻ | Liên kết công khai cho phép chọn vai trò. Chủ phòng riêng cấp vé theo vai trò, dùng một lần. Khóa không được gửi qua truy vấn HTTP hoặc lưu trong bộ nhớ phiên. |
+| Bàn chơi | Luật, thoại, kênh chữ, thảo luận, nhắc lượt và bỏ phiếu tiếp tục hoạt động trên màn hình rộng và hẹp. |
+| Phát hành | Thay dịch vụ phòng, giao thức và tài nguyên web trên cụm trống. Giữ gói luật và dữ liệu hiện có. Kiểm tra người chơi khách từ tên miền thật. |
+
+Kết quả kiểm tra ngày 18/12/2026
+
+- Bản dựng Java, kiểm tra mã, kiểu dữ liệu và giao thức đạt. Có 160 bài kiểm thử ứng dụng và ba bài kết nối engine đạt. Bài kiểm tra phân quyền đọc trực tiếp trang danh mục từ máy chủ với một khách khác.
+- Bộ kiểm tra trình duyệt có 17 lượt đạt. Hai tình huống đồng hồ thật và thiết bị thoại mô phỏng chỉ chạy trên Chromium nên có bốn lượt bỏ qua trên Firefox và WebKit. Sau chỉnh sửa cuối, chạy lại chín lượt về danh sách, phòng riêng và chat trên cả ba trình duyệt, đều đạt. Kích thước màn hình được mô phỏng trên máy kiểm thử.
+- Hai tình huống qua tên miền công khai đã đạt trên Chromium. Một tình huống kiểm tra phòng công khai với khán giả và thảo luận. Tình huống còn lại xác nhận phòng riêng ẩn khỏi sảnh, từ chối nhập mã và cho phép vào bằng liên kết. Khi đóng phiên thử, cả 16 phòng đã sẵn sàng, không còn người thử hay trận đang chơi.

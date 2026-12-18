@@ -2,6 +2,7 @@ import type { Connection, HostedRoom } from "@bzn/net";
 import { type RoomMatch, RoomOperation, RoomRole, type RoomView } from "@bzn/protocol";
 import { avatar } from "./art.js";
 import { type Board, boardOf, choices, freeSeat, handOf, move, Outcome, Phase, seats } from "./game.js";
+import { inviteTo } from "./invitations.js";
 import { endStage, enterStage, stageOf } from "./phase.js";
 import { newCard, showCard } from "./secret.js";
 
@@ -19,7 +20,6 @@ interface Screen {
   replay: Action;
   leave: Action;
   solo: boolean;
-  message: (text: string) => void;
 }
 const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", css = "") => {
   const n = document.createElement(tag);
@@ -466,7 +466,13 @@ export function display(s: Screen) {
   // Giữ nguyên biểu mẫu khi các phiếu đến đồng thời, kể cả giữa lúc nhấn và thả chuột.
   // Engine chấp nhận phiên bản ban đầu suốt lượt chung và chỉ cho mỗi người gửi một lần.
   const voted = String(handOf(view)?.votedFor ?? 0n);
-  if (match && !changed && table.dataset.voted === voted && table.querySelector(".control")) {
+  if (
+    match &&
+    !changed &&
+    table.dataset.host === String(view.host) &&
+    table.dataset.voted === voted &&
+    table.querySelector(".control")
+  ) {
     const board = boardOf(match);
     if (board.phase === Phase.DISCUSSION) updateReady(table, board, me);
     const submitted = table.querySelector(".submitted");
@@ -478,6 +484,7 @@ export function display(s: Screen) {
     tick(room, view, s.conn.serverNow());
     return;
   }
+  table.dataset.host = String(view.host);
   table.dataset.voted = voted;
   const prev = table.dataset.match === marker;
   const rosterOpen = table.querySelector<HTMLDetailsElement>(".room-tools")?.open;
@@ -488,18 +495,13 @@ export function display(s: Screen) {
   const bar = wrap("strip");
   bar.append(node("strong", s.solo ? "Chơi với máy" : `Phòng ${room.roomId}`, "number"));
   if (!s.solo) {
-    const share = action(
-      s,
-      "Sao chép link",
-      async () => {
-        const url = new URL(location.href);
-        url.hash = `room=${room.roomId}`;
-        await navigator.clipboard.writeText(url.href);
-        s.message("Đã sao chép liên kết phòng.");
-      },
-      "bare small",
-    );
-    bar.append(share);
+    bar.append(node("span", view.inviteOnly ? "Riêng tư" : "Công khai", "privacy"));
+    if (!view.inviteOnly || me === view.host) {
+      const share = node("button", "Mời bạn", "small");
+      share.id = "share";
+      share.onclick = () => inviteTo(room, view.inviteOnly);
+      bar.append(share);
+    }
   }
   const stay = action(s, "Tôi vẫn ở đây", () => room.stay(), "small");
   stay.id = "stay";

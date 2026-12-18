@@ -1,5 +1,13 @@
 import { createActionId, HostedRoom } from "@bzn/net";
-import { ErrorCode, RoomRole, VoiceKind, type VoiceSignal } from "@bzn/protocol";
+import {
+  ErrorCode,
+  LobbyListRequestSchema,
+  LobbyListResponseSchema,
+  RoomRole,
+  SystemOp,
+  VoiceKind,
+  type VoiceSignal,
+} from "@bzn/protocol";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { Harness, makeClient } from "../../net/test-integration/support/harness.js";
 import { boardOf, handOf, move, Outcome, Phase } from "../src/game.js";
@@ -10,6 +18,48 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await h?.stop();
+});
+
+it("máy chủ ẩn phòng riêng khỏi danh mục, mã phòng không thay lời mời, khán giả không chiếm ghế", async () => {
+  const a = makeClient(h, 42, [h.url("A")], { wallet: false }).conn;
+  const b = makeClient(h, 43, [h.url("B")], { wallet: false }).conn;
+  const host = new HostedRoom(a, 6100n),
+    guest = new HostedRoom(b, 6100n);
+  a.start();
+  b.start();
+  const listed = async () =>
+    (
+      await b.requestMessage(
+        SystemOp.LOBBY_LIST,
+        LobbyListRequestSchema,
+        { afterRoomId: 6099n },
+        LobbyListResponseSchema,
+      )
+    ).rooms.find((r) => r.roomId === 6100n);
+  try {
+    await Promise.all([a.whenReady(), b.whenReady()]);
+    await host.create("Ẩn", true);
+    expect(await listed()).toBeUndefined();
+    await expect(guest.enter("Khách")).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    await expect(guest.enter("Xem", RoomRole.OBSERVER)).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    await host.leave();
+    await host.create("Mai");
+    await host.takeSeat(0);
+    await guest.enter("Xem", RoomRole.OBSERVER);
+    expect(await listed()).toMatchObject({
+      occupied: true,
+      hostNickname: "Mai",
+      seatedPlayers: 1,
+      seatCapacity: 8,
+      inMatch: false,
+    });
+    await guest.leave();
+    await host.leave();
+    expect(await listed()).toMatchObject({ occupied: false, hostNickname: "", seatedPlayers: 0 });
+  } finally {
+    a.stop();
+    b.stop();
+  }
 });
 
 it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả và phát lại", async () => {

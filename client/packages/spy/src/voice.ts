@@ -61,7 +61,7 @@ export function voiceControls(conn: Connection, notify: (text: string) => void) 
     status.textContent = !s.supported
       ? "Cần HTTPS và WebRTC"
       : !active
-        ? "Chọn cách tham gia"
+        ? "Chưa tham gia"
         : !joined
           ? "Đang vào thoại…"
           : blocked

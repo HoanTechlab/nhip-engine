@@ -14,6 +14,7 @@ const types: Record<string, string> = {
   css: "text/css",
   svg: "image/svg+xml",
   woff2: "font/woff2",
+  txt: "text/plain; charset=utf-8",
 };
 const ports = () => execFileSync("ss", ["-ltnpH"], { encoding: "utf8" });
 
@@ -49,7 +50,7 @@ export async function serve() {
         }
         return;
       }
-      if (!/^(index\.html|assets\/[A-Za-z0-9._-]+)$/.test(rel)) {
+      if (rel !== "Roboto-OFL.txt" && !/^(index\.html|assets\/[A-Za-z0-9._-]+)$/.test(rel)) {
         res.writeHead(404).end();
         return;
       }

@@ -305,6 +305,9 @@ importers:
       '@bzn/voice':
         specifier: workspace:*
         version: link:../voice
+      '@fontsource-variable/roboto':
+        specifier: 5.3.1
+        version: 5.3.1
     devDependencies:
       '@bufbuild/buf':
         specifier: 1.75.0
@@ -548,6 +551,9 @@ packages:
 
   '@bufbuild/protoplugin@2.17.0':
     resolution: {integrity: sha512-4ExU8AGygKkwIx3U8D5kyBOn9rcCM1qnj4wCP95RbP1CRe73QvVGHQ/lOp6IQiyvQMh9BGrYGht+ZDa8gwC2fg==}
+
+  '@fontsource-variable/roboto@5.3.1':
+    resolution: {integrity: sha512-EwmnbMFAw4WSkTuo6P2UFdOxW5EEN/A2dVMWy1w22/NXbH2yo0opHgaN95lbdKYoGsWBv11LbTesm8oX42DijQ==}
 
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
@@ -1202,6 +1208,8 @@ snapshots:
       typescript: 5.4.5
     transitivePeerDependencies:
       - supports-color
+
+  '@fontsource-variable/roboto@5.3.1': {}
 
   '@jridgewell/resolve-uri@3.1.3': {}
 

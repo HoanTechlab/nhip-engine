@@ -41,6 +41,13 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     toggle.hidden = channel === undefined || !narrow.matches || open;
     toggle.setAttribute("aria-expanded", String(open));
     panel.hidden = channel === undefined || (narrow.matches && !open);
+    if (open) {
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-modal", "true");
+    } else {
+      panel.removeAttribute("role");
+      panel.removeAttribute("aria-modal");
+    }
     if (!panel.hidden) {
       bottom();
       if (open) (input.disabled ? log : input).focus();
@@ -52,6 +59,9 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
   }
   narrow.addEventListener("change", () => expand(false));
   toggle.onclick = () => expand(true);
+  panel.parentElement?.addEventListener("click", (event) => {
+    if (narrow.matches && !panel.hidden && event.target === panel.parentElement) close();
+  });
   get("chat-close").onclick = close;
   back.onclick = () => {
     close();
@@ -60,7 +70,20 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     else document.querySelector(".phase")?.scrollIntoView({ block: "nearest" });
   };
   panel.onkeydown = (e) => {
-    if (e.key === "Escape" && narrow.matches) close();
+    if (!narrow.matches) return;
+    if (e.key === "Escape") close();
+    if (e.key === "Tab") {
+      const controls = Array.from(panel.querySelectorAll<HTMLElement>("button:enabled, input:enabled")).filter(
+        (el) => el.getClientRects().length,
+      );
+      const first = controls[0],
+        last = controls.at(-1);
+      if (!first || !last) return;
+      if ((e.shiftKey && e.target === first) || (!e.shiftKey && e.target === last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    }
   };
   latest.onclick = bottom;
   const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;

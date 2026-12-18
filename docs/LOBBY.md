@@ -119,6 +119,10 @@ COMMIT;
 
 ### Tạo, mời và chơi
 
+Máy chủ loại phòng riêng đang có chủ hoặc đang chơi khỏi kết quả `LOBBY_LIST` trước khi chia trang. Khi nhóm giải tán, mã phòng trống quay lại danh mục để tái sử dụng. Giá trị `host_nickname` là biệt danh chủ phòng công khai và `seated_players` đếm ghế đã xác nhận chưa trả. Số kết nối trực tuyến có thể khác số ghế đã ngồi.
+
+Game độc lập dùng `publicRooms(connection, "spy")` của `@bzn/net` để lấy các phòng công khai đã có chủ qua mọi trang. Ứng dụng lọc tiếp theo dải phòng và trạng thái phục vụ. Máy chủ kiểm tra lại quyền vào phòng và giành ghế cho từng yêu cầu kể cả khi danh sách vừa thay đổi.
+
 Chọn một mục có `hosted` bật và `occupied` tắt từ `Lobby.list()`. Làm mới danh sách khi nhóm khác tạo trước. Ví dụ dùng hai kết nối đã xác thực của hai người khác nhau. Thay địa chỉ ứng dụng bằng địa chỉ được tin cậy.
 
 ```ts

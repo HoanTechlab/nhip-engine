@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 152 104" fill="none">
+ <title>Tìm phòng công khai</title>
+ <path fill="#f1efff" d="M17 65c-2-21 15-27 29-39s28-23 48-12 25 24 38 35 9 36-11 39H38q-19-1-21-23Z"/>
+ <ellipse cx="76" cy="90" rx="59" ry="4" fill="#e3e1fa"/>
+ <path fill="#ccc5fa" d="M31 41q0-5 5-5h17l6 7h42q5 0 5 5v34H31Z"/>
+ <path fill="#988ced" d="m32 82-6-26q-1-4 4-4h62q5 0 6 4l5 26q.5 5-4 5H38q-5 0-6-5Z"/>
+ <path stroke="#e4e1ff" stroke-width="3" stroke-linecap="round" d="M41 62h17M43 68h8"/>
+ <path stroke="#5241bc" stroke-width="10" stroke-linecap="round" d="m98 65 21 21"/>
+ <circle cx="85" cy="50" r="24" fill="#fff" stroke="#6552d8" stroke-width="6"/>
+ <path d="M72 49a13 13 0 0 1 13-12" stroke="#dbd7fa" stroke-linecap="round" stroke-width="4"/>
+ <path fill="#8772eb" d="m117 20 2 7 7 2-7 2-2 7-2-7-7-2 7-2zM20 35l1 4 4 1-4 1-1 4-1-4-4-1 4-1z"/>
+ <circle cx="46" cy="22" r="3" fill="#ffc267"/><circle cx="132" cy="57" r="2" fill="#b1a7ef"/>
+</svg>

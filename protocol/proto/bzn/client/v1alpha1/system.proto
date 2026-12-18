@@ -121,6 +121,9 @@ message LobbyRoom {
   string season = 20;
   uint32 team_count = 21;
   uint32 replay_days = 22;
+  // Chỉ đếm ghế đã xác nhận. Khán giả và phiên kết nối phụ không chiếm chỗ.
+  uint32 seated_players = 23;
+  string host_nickname = 24;
 }
 
 message SeatGroup {
