@@ -6,9 +6,9 @@ Ngày đối chiếu 18/12/2026 · Mật Hội · Phòng 3–12 người
 
 ## Phạm vi quan sát
 
-Đã chơi trực tiếp một ván tại [Gián Điệp của Đấu Trí](https://dautri.com/gian-diep) từ tạo phòng đến kết quả và trở về phòng chờ. Ba phiên khách do cùng một người điều khiển bằng Playwright, công cụ tự động hóa trình duyệt, với ba khung nhìn 1280 × 820, 390 × 844 và 360 × 800. Cả ba chỉ tương tác với nhau trong phòng riêng và đều đã rời sau khi kết thúc. Không thử gọi trên trang tham khảo, không quan sát một nhóm người lạ, không đo rung vật lý. Phần đối chiếu sáu người dựa trên [hướng dẫn của Đấu Trí](https://dautri.com/huong-dan/gian-diep).
+Đã chơi trực tiếp một ván tại [Gián Điệp của Đấu Trí](https://dautri.com/gian-diep) từ tạo phòng đến kết quả và trở về phòng chờ. Ba phiên khách được điều khiển bằng Playwright, công cụ tự động hóa trình duyệt, với ba khung nhìn 1280 × 820, 390 × 844 và 360 × 800. Cả ba chỉ tương tác với nhau trong phòng riêng và đều đã rời sau khi kết thúc. Không thử gọi trên trang tham khảo, không quan sát một nhóm người lạ, không đo rung vật lý. Phần đối chiếu sáu người dựa trên [hướng dẫn của Đấu Trí](https://dautri.com/huong-dan/gian-diep).
 
-Phần đánh giá Mật Hội dựa trên mã nguồn và các ván chạy bằng trình duyệt tự động trên máy chủ thử nghiệm. Các nhận định về tâm lý người chơi là giả thuyết sản phẩm cần kiểm chứng với người thật.
+Phần đánh giá Mật Hội dựa trên mã nguồn, các ván ở máy chủ thử nghiệm và một ván ba khách chơi tới kết quả trên [trang Gián Điệp đã triển khai](https://game.hoanit.io.vn/gian-diep/). Các nhận định về tâm lý người chơi là giả thuyết sản phẩm cần kiểm chứng với người thật.
 
 ## Nhật ký ván trực tiếp
 
@@ -60,6 +60,13 @@ Ví dụ của Đấu Trí có sáu người, gồm bốn dân, một gián đi�
 | Đang chat dễ lỡ lượt. | Có thời gian còn lại, đường về bàn, xác nhận sẵn sàng và dẫn đến bỏ phiếu. | Mở hết màn khi chờ. Khi đến lượt bấm **Về bàn** để nhập mô tả. Nội dung chat không tự chuyển thành gợi ý. |
 | Người dùng phải nhìn màn hình liên tục. | Nhắc cá nhân mặc định tắt, có thể thử. Thông báo đổi màu, rung nhẹ trên màn hình và yêu cầu thiết bị rung hai nhịp nếu hỗ trợ. | Bấm chuông, chọn **Rung khi đến lượt tôi**. Thử riêng không đổi lựa chọn. Trình duyệt giảm chuyển động giữ màu và chữ. |
 | Khi trò chuyện trên màn hình hẹp, khung chat che mic và lời nhắc sắp rời phòng. | Dùng cùng nút mic khi đang gọi, hiện **Tôi vẫn ở đây** trong phút cuối. | Tắt mic trong chat rồi thu gọn. Mic vẫn tắt, cuộc gọi vẫn kết nối. Xác nhận ở lại chỉ sau khi người chơi bấm. |
+
+## Kiểm tra bản Mật Hội ngày 18/12/2026
+
+- Chromium, Firefox và WebKit đều qua bài phòng bốn người và một khách xem. Ba người bật nhắc lần lượt nhận một yêu cầu rung khi tới lượt. Người tắt nhắc và khách xem đã bật nhắc đều nhận 0. Đếm bằng cách ghi nhận lệnh rung trong các phiên thử. Trên Chromium còn tải lại trang giữa lượt, số lần nhắc giữ nguyên.
+- Khi tải lại ngay sau khi gửi tin, giao diện từng cho gửi sớm hơn mức một tin mỗi giây của máy chủ. Đã giữ hạn chờ qua lần tải lại. Đã sửa cả lỗi mất sự kiện thả khi kéo liên tiếp trên WebKit. Chạy lại bài chat trên ba trình duyệt đều qua. Thử lối xác nhận ở lại bằng cách mô phỏng thời điểm cảnh báo trên giao diện, sau đó gửi lệnh thật tới máy chủ thử nghiệm.
+- Trên tên miền triển khai, ba kịch bản riêng đều đạt. Phòng riêng ẩn khỏi danh sách, nhận vé mời hợp lệ. Một nhóm ba phiên chơi qua mô tả, chat, sẵn sàng, bầu và cùng nhận một kết quả. Một nhóm ba phiên khác kiểm tra chỉ nghe được khi tham gia thoại, dùng mic mô phỏng.
+- Chưa kiểm tra cảm giác rung trong tay, chất lượng thoại bằng mic thật hoặc bàn phím ảo trên thiết bị vật lý. Đây là những điểm cần xác minh khi thử trên điện thoại.
 
 ## Giới hạn và quyết định nghiệp vụ
 
