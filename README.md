@@ -11,6 +11,8 @@ Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm 
 
 [Đồng hồ lượt và mô phỏng thời gian thực](docs/MATCH-CLOCK.md) · [Nghiệm thu năng lực và phục hồi](docs/ENGINE-QUALIFICATION.md)
 
+Đề xuất [khung dùng chung cho Gián Điệp, Ma Sói và Nối Từ](docs/agile/architecture/SOCIAL-GAME-ENGINE.md) · [Thứ tự tách và tiêu chí nghiệm thu](docs/agile/tasks/SOCIAL-GAME-EXTRACTION.md)
+
 ## Chơi thử Gián điệp
 
 Trên máy có sẵn các công cụ xây dựng, Docker và lệnh `ss`, chạy `pnpm install --frozen-lockfile` rồi

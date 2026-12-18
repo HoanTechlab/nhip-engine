@@ -2,6 +2,8 @@
 
 16/12/2026 · Đã duyệt hướng triển khai · Kế thừa [kế hoạch 1.0](ENGINE-1.0-PLAN.md) và [tiêu chí lõi](ENGINE-CORE-2026-12-15.md).
 
+Đề xuất tiếp theo ngày 19/12/2026 về [khung game nhóm theo lượt và giai đoạn](SOCIAL-GAME-ENGINE.md) và [các bước tách khỏi Gián Điệp](../tasks/SOCIAL-GAME-EXTRACTION.md).
+
 **Mục tiêu đầu tiên** là nhóm bạn vào bằng biệt danh, tạo phòng, gửi mã hoặc liên kết, chơi nhiều trận, kết nối lại và xem lịch sử khi tắt ví. Một phòng tồn tại qua nhiều trận. Mỗi trận có mã, danh sách người chơi và phiên bản luật riêng.
 
 ## 1. Phân loại theo hai trục
