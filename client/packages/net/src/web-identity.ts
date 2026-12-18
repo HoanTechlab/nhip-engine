@@ -9,6 +9,27 @@ export interface PlayerAccount {
   nickname: string;
 }
 
+export type LoginProvider = "google" | "facebook";
+export type OAuthResult =
+  | { kind: "new" | "linked"; provider: LoginProvider }
+  | { kind: "login"; account: PlayerAccount };
+export interface AccountStatus {
+  hasPassword: boolean;
+  hasRecovery: boolean;
+  canSetPassword: boolean;
+  linked: LoginProvider[];
+  sessions: number;
+}
+interface AccessResponse {
+  accessToken?: unknown;
+  accessExpiresAtMs?: unknown;
+  account?: unknown;
+}
+function readProviders(data: unknown): LoginProvider[] {
+  if (!Array.isArray(data) || !data.every((value) => value === "google" || value === "facebook"))
+    throw new IdentityError(502, "INVALID_IDENTITY_RESPONSE");
+  return data;
+}
 function readAccount(input: unknown): PlayerAccount {
   const profile = input as Partial<PlayerAccount> | undefined;
   if (
@@ -122,6 +143,114 @@ export class WebIdentity {
     return !this.#access || this.#access.refreshAt <= this.now();
   }
 
+  async providers(): Promise<LoginProvider[]> {
+    const response = await this.post("account/providers", {});
+    return readProviders(((await response.json()) as { providers?: unknown }).providers);
+  }
+
+  startOAuth(provider: LoginProvider, currentPassword?: string): Promise<string> {
+    return this.serialized(async () => {
+      const fields: Record<string, string> = { provider, action: currentPassword === undefined ? "login" : "link" };
+      if (currentPassword !== undefined) fields.currentPassword = currentPassword;
+      const response = await this.post("account/oauth/start", fields);
+      const { url } = (await response.json()) as { url?: string };
+      const target = typeof url === "string" ? new URL(url) : undefined;
+      const expected = provider === "google" ? "https://accounts.google.com" : "https://www.facebook.com";
+      if (!target || target.origin !== expected || target.username || target.password)
+        throw new IdentityError(502, "INVALID_IDENTITY_RESPONSE");
+      return target.href;
+    });
+  }
+
+  finishOAuth(nickname?: string): Promise<OAuthResult> {
+    return this.serialized(async () => {
+      const response = await this.post(
+        "account/oauth/finish",
+        nickname === undefined ? {} : { action: "create", nickname },
+      );
+      const data = (await response.json()) as AccessResponse & { provider?: unknown; linked?: unknown };
+      if (data.account !== undefined) {
+        this.acceptGrant("oauth", response, data);
+        if (!this.#account) throw new IdentityError(502, "INVALID_IDENTITY_RESPONSE");
+        notifyAccountChange();
+        return { kind: "login", account: this.#account };
+      }
+      if ((data.provider !== "google" && data.provider !== "facebook") || typeof data.linked !== "boolean")
+        throw new IdentityError(502, "INVALID_IDENTITY_RESPONSE");
+      return { kind: data.linked ? "linked" : "new", provider: data.provider };
+    });
+  }
+
+  cancelOAuth(): Promise<void> {
+    return this.serialized(async () => {
+      await this.post("account/oauth/cancel", {});
+    });
+  }
+
+  accountStatus(): Promise<AccountStatus> {
+    return this.serialized(async () => {
+      const response = await this.post("account/status", {});
+      const data = (await response.json()) as AccountStatus;
+      if (
+        typeof data.hasPassword !== "boolean" ||
+        typeof data.hasRecovery !== "boolean" ||
+        typeof data.canSetPassword !== "boolean" ||
+        !Number.isSafeInteger(data.sessions) ||
+        data.sessions < 1
+      )
+        throw new IdentityError(502, "INVALID_IDENTITY_RESPONSE");
+      return { ...data, linked: readProviders(data.linked) };
+    });
+  }
+
+  rename(nickname: string): Promise<PlayerAccount> {
+    return this.serialized(async () => {
+      const response = await this.post("account/nickname", { nickname });
+      const person = readAccount(((await response.json()) as { account?: unknown }).account);
+      this.#account = person;
+      notifyAccountChange();
+      return person;
+    });
+  }
+
+  changePassword(currentPassword: string, password: string): Promise<PlayerAccount> {
+    return this.serialized(async () => {
+      await this.saveAccess("account/password", { currentPassword, password });
+      if (!this.#account) throw new IdentityError(502, "INVALID_IDENTITY_RESPONSE");
+      notifyAccountChange();
+      return this.#account;
+    });
+  }
+
+  newRecoveryCode(currentPassword: string): Promise<string> {
+    return this.serialized(async () => {
+      const response = await this.post("account/recovery", { currentPassword });
+      const data = (await response.json()) as { recoveryCode?: string };
+      if (typeof data.recoveryCode !== "string" || !/^[A-F0-9]{4}(-[A-F0-9]{4}){7}$/.test(data.recoveryCode))
+        throw new IdentityError(502, "INVALID_IDENTITY_RESPONSE");
+      return data.recoveryCode;
+    });
+  }
+
+  resetPassword(username: string, recoveryCode: string, password: string): Promise<void> {
+    return this.serialized(async () => {
+      await this.post("account/reset", { username, recoveryCode, password });
+      notifyAccountChange();
+    });
+  }
+
+  unlink(provider: LoginProvider, currentPassword: string): Promise<void> {
+    return this.serialized(async () => {
+      await this.post("account/unlink", { provider, currentPassword });
+    });
+  }
+
+  logoutOthers(): Promise<void> {
+    return this.serialized(async () => {
+      await this.post("account/logout-others", {});
+    });
+  }
+
   sessionProfile(): Promise<PlayerAccount | undefined> {
     return this.serialized(async () => {
       const response = await this.post("account/session", {});
@@ -184,7 +313,10 @@ export class WebIdentity {
 
   private async saveAccess(operation: string, data: Record<string, string>): Promise<string> {
     const response = await this.post(operation, data);
-    const result = (await response.json()) as { accessToken?: unknown; accessExpiresAtMs?: unknown; account?: unknown };
+    return this.acceptGrant(operation, response, (await response.json()) as AccessResponse);
+  }
+
+  private acceptGrant(operation: string, response: Response, result: AccessResponse): string {
     if (
       typeof result?.accessToken !== "string" ||
       !result.accessToken ||

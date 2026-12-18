@@ -26,7 +26,11 @@ Dùng `ss -ltunp` trước khi khởi động hoặc thay đổi cổng. Cụm d
 
 ## Tài khoản sảnh chung
 
-Sao lưu dữ liệu định danh trước khi cập nhật. Dịch vụ tự áp dụng [bản nâng cấp V3](../../server/services/identity/src/main/resources/db/identity/V3__player_accounts.sql). Tài khoản cũ giữ phương thức yêu cầu mã xác minh một lần. Bản công khai dùng `BZN_ID_PASSWORD_LOGIN=true` trong [service.sh](service.sh), đăng nhập bằng mật khẩu cho tài khoản đăng ký từ sảnh. Giữ tuyến xác minh cũ và hộp thư thử nghiệm ngoài phạm vi công khai. Cả Nginx và dịch vụ đều kiểm tra nguồn yêu cầu.
+Đợt HUB-2 bổ sung [hướng dẫn bật Google và Facebook](ACCOUNT-SETUP.md), [luồng quản lý tài khoản](../../docs/agile/tasks/PLAYER-ACCESS.md) và [kế hoạch thông báo](../../docs/agile/tasks/FIREBASE-NOTIFICATIONS.md). Bản [V4](../../server/services/identity/src/main/resources/db/identity/V4__player_access.sql) thêm liên kết, mã khôi phục và phiếu xác minh có hạn. Không hạ dịch vụ định danh xuống V3 nếu đã có người dùng chỉ đăng nhập qua OAuth.
+
+Nginx chỉ chuyển tiếp GET đến hai đường nhận kết quả của Google và Facebook. Các lệnh thay đổi hồ sơ, mật khẩu, mã khôi phục, phiên, thêm và gỡ liên kết dùng POST cùng nguồn. Cài [oauth.py](oauth.py) dưới tên `bzn-game-oauth` ở thư mục lệnh cá nhân của tài khoản vận hành, cấp quyền 0700. Chạy không tham số để xem trạng thái. Chỉ lưu khóa riêng trên máy chủ.
+
+Sao lưu dữ liệu định danh trước khi cập nhật. Dịch vụ tự áp dụng các bản nâng cấp, gồm [bản nâng cấp V3](../../server/services/identity/src/main/resources/db/identity/V3__player_accounts.sql). Tài khoản cũ giữ phương thức yêu cầu mã xác minh một lần. Bản công khai dùng `BZN_ID_PASSWORD_LOGIN=true` trong [service.sh](service.sh), đăng nhập bằng mật khẩu cho tài khoản đăng ký từ sảnh. Giữ tuyến xác minh cũ và hộp thư thử nghiệm ngoài phạm vi công khai. Cả Nginx và dịch vụ đều kiểm tra nguồn yêu cầu.
 
 Giữ nguyên bộ khóa ký, tên miền, kho định danh và kho phòng khi phát hành. Chờ các phòng trống nếu phải khởi động lại dịch vụ web. Kiểm tra cổng trước khi khởi động, sau đó kiểm tra tiến trình sở hữu cổng, `/health` và yêu cầu POST đến `/identity/account/session` từ cùng nguồn. Không cần khởi động lại phòng hoặc cổng kết nối nếu chỉ nâng cấp phần định danh và giao diện.
 

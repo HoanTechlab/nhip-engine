@@ -39,13 +39,15 @@ public final class IdentityService {
     }
 
     public enum Error {
-        INVALID_INPUT, INVALID_CREDENTIALS, ACCOUNT_EXISTS, OTP_THROTTLED, INVALID_OTP, INVALID_REFRESH, LOGIN_THROTTLED
+        INVALID_INPUT, INVALID_CREDENTIALS, ACCOUNT_EXISTS, OTP_THROTTLED, INVALID_OTP, INVALID_REFRESH, LOGIN_THROTTLED,
+        INVALID_RECOVERY, RECENT_LOGIN_REQUIRED, LINK_CONFLICT, ACCOUNT_CHANGED, OAUTH_EXPIRED,
+        PROVIDER_DISABLED, PASSWORD_REQUIRED, ALREADY_SIGNED_IN
     }
 
     public static final class Rejected extends RuntimeException {
         private final Error reason;
 
-        private Rejected(Error reason) {
+        Rejected(Error reason) {
             super(reason.name());
             this.reason = reason;
         }
@@ -76,6 +78,7 @@ public final class IdentityService {
     }
 
     private final IdentityStore store;
+    final PlayerAccess players;
     private final Clock clock;
     private final OtpSink otpSink;
     private final SecretKeySpec otpKey;
@@ -102,10 +105,15 @@ public final class IdentityService {
         this.tokens = new IdentityTokens(keys, activeKid, issuer, audience);
         this.store = new IdentityStore(source);
         store.migrate();
+        players = new PlayerAccess(this, store, clock, passwords);
     }
 
     public JWKSet publicKeys() {
         return tokens.publicKeys();
+    }
+
+    OAuthFlow oauth(java.util.Map<String,OAuthProvider> providers) {
+        return new OAuthFlow(this, store, clock, providers);
     }
 
     boolean ready() {
@@ -145,20 +153,25 @@ public final class IdentityService {
 
     Grant registerWithPassword(String username, String password, String nickname) {
         String normalized = normalizedUsername(username, password);
+        if (password.isBlank()) throw new Rejected(Error.INVALID_INPUT);
+        String display = displayName(normalized, nickname);
+        String hash = passwords.hash(password);
+        // Chốt chủ tài khoản trước khi yêu cầu khởi tạo ví. Nếu mất phản hồi vẫn đăng nhập lại cùng ID.
+        long user = store.inTransaction(c -> store.insertPlayer(c, normalized, hash, display));
+        if (user == 0) throw new Rejected(Error.ACCOUNT_EXISTS);
+        return store.inTransaction(c -> openSession(c, user, clock.millis(), true));
+    }
+
+    static String displayName(String normalized, String nickname) {
         String name = Normalizer.normalize(nickname, Normalizer.Form.NFKC).strip();
         if (name.isEmpty()) name = normalized;
-        if (normalized.length() > 16 || password.isBlank() || name.length() > 16
+        if (normalized.length() > 16 || name.length() > 16
                 || name.getBytes(StandardCharsets.UTF_8).length > 48
                 || name.codePoints().anyMatch(cp -> Character.isISOControl(cp)
                         || Character.getType(cp) == Character.FORMAT || cp == 0x2028 || cp == 0x2029)) {
             throw new Rejected(Error.INVALID_INPUT);
         }
-        String display = name;
-        String hash = passwords.hash(password);
-        // Chốt chủ tài khoản trước khi yêu cầu khởi tạo ví. Nếu mất phản hồi vẫn đăng nhập lại cùng ID.
-        long user = store.inTransaction(c -> store.insertPasswordAccount(c, normalized, hash, display));
-        if (user == 0) throw new Rejected(Error.ACCOUNT_EXISTS);
-        return store.inTransaction(c -> openSession(c, user, clock.millis(), true));
+        return name;
     }
 
     Grant loginWithPassword(String username, String password) {
@@ -168,7 +181,7 @@ public final class IdentityService {
         if (account == null) throw new Rejected(Error.INVALID_CREDENTIALS);
         Grant result = store.inTransaction(c -> {
             long now = clock.millis();
-            if (!store.recordLogin(c, account.userId(), now, correct)) throw new Rejected(Error.LOGIN_THROTTLED);
+            if (!store.recordLogin(c, account.userId(), now, correct, account.passwordHash())) throw new Rejected(Error.LOGIN_THROTTLED);
             return correct ? openSession(c, account.userId(), now, true) : null;
         });
         if (result == null) throw new Rejected(Error.INVALID_CREDENTIALS);
@@ -271,9 +284,13 @@ public final class IdentityService {
         return store.inTransaction(conn -> store.purgeExpired(conn, clock.millis()));
     }
 
-    private Grant openSession(Connection conn, long user, long now, boolean passwordLogin) throws SQLException {
+    Grant openSession(Connection conn, long user, long now, boolean passwordLogin) throws SQLException {
+        return openSession(conn, user, now, passwordLogin, 0);
+    }
+
+    Grant openSession(Connection conn, long user, long now, boolean passwordLogin, long verifiedUntil) throws SQLException {
         var session = new IdentityStore.Session(UUID.randomUUID(), user, now + SESSION_TTL, false);
-        store.insertSession(conn, session.sessionId(), user, session.expiresMs());
+        store.insertSession(conn, session.sessionId(), user, session.expiresMs(), verifiedUntil);
         return grant(conn, session, now, passwordLogin);
     }
 
@@ -296,6 +313,10 @@ public final class IdentityService {
                 || username.length() > 32) {
             throw new Rejected(Error.INVALID_INPUT);
         }
+        return normalizeLogin(username);
+    }
+
+    static String normalizeLogin(String username) {
         String normalized = username.toLowerCase(Locale.ROOT);
         if (!USERNAME.matcher(normalized).matches()) {
             throw new Rejected(Error.INVALID_INPUT);
@@ -313,7 +334,7 @@ public final class IdentityService {
         }
     }
 
-    private static byte[] tokenDigest(String token) {
+    static byte[] tokenDigest(String token) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
         } catch (GeneralSecurityException e) {

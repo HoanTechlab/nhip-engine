@@ -8,6 +8,35 @@ function grant(accessToken: string, now: number): Response {
 }
 
 describe("Web Identity", () => {
+  it("không chuyển hướng sang trang lạ và không gửi mật khẩu khi bắt đầu đăng nhập OAuth", async () => {
+    const http = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () =>
+        Response.json({ url: "https://accounts.google.com/o/oauth2/v2/auth?state=test" }),
+      )
+      .mockImplementationOnce(async () => Response.json({ url: "https://www.facebook.com.example.invalid/" }));
+    const auth = new WebIdentity(http);
+    expect(await auth.startOAuth("google")).toContain("https://accounts.google.com/");
+    expect(http.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ provider: "google", action: "login" }));
+    await expect(auth.startOAuth("facebook")).rejects.toMatchObject({ code: "INVALID_IDENTITY_RESPONSE" });
+  });
+
+  it("lần đầu chỉ xác nhận tạo hồ sơ, không yêu cầu tên đăng nhập và mật khẩu thủ công", async () => {
+    const account = { userId: "7", nickname: "Lúa", username: "mh_7" };
+    const http = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () => Response.json({ provider: "facebook", linked: false }))
+      .mockImplementationOnce(async () =>
+        Response.json({ account, accessToken: "jwt", accessExpiresAtMs: NOW + 300000 }),
+      );
+    const auth = new WebIdentity(http, () => NOW);
+    expect(await auth.finishOAuth()).toEqual({ kind: "new", provider: "facebook" });
+    expect(auth.account).toBeUndefined();
+    expect(await auth.finishOAuth("Lúa")).toEqual({ kind: "login", account });
+    expect(http.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ action: "create", nickname: "Lúa" }));
+    expect(await auth.getToken()).toBe("jwt");
+  });
+
   it("dùng cùng mã tài khoản khi đăng nhập, kiểm tra phiên và làm mới", async () => {
     let now = NOW;
     const account = { userId: "137", username: "mai.tran", nickname: "Mai" };

@@ -415,11 +415,13 @@ input[aria-invalid="true"] {
 #password {
   padding-right: 52px;
 }
+#task-error:not(:empty),
 #error:not(:empty) {
   color: #ffb4ab;
   font-size: 15px;
   margin: 12px 0 0;
 }
+#task-confirm,
 #submit {
   background: var(--gold);
   color: var(--ink);
@@ -427,6 +429,7 @@ input[aria-invalid="true"] {
   min-height: 48px;
   margin: 24px 0 8px;
 }
+#task-confirm:hover,
 #submit:hover {
   background: #ffdd92;
 }
@@ -480,4 +483,244 @@ input[aria-invalid="true"] {
 #actions[hidden],
 #profile[hidden] {
   display: none;
+}
+#auth {
+  padding: 24px 28px 16px;
+  width: min(94vw, 458px);
+}
+#auth #intro {
+  margin-bottom: 16px;
+}
+#providers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+#providers button {
+  background: white;
+  border: 1px solid #747775;
+  font-size: 15px;
+  font-weight: 500;
+  min-height: 44px;
+  gap: 10px;
+  color: #1f1f1f;
+  letter-spacing: 0;
+}
+#providers button:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+#providers button:enabled:hover {
+  background: #f0ecff;
+  box-shadow: 0 2px 8px #0b081e40;
+}
+#providers svg {
+  width: 20px;
+  height: 20px;
+  stroke: none;
+}
+#availability {
+  text-align: center;
+  margin: 8px auto 2px;
+  font-size: 13px;
+}
+#availability:empty {
+  display: none;
+}
+#other {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+#other::before,
+#other::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #575473;
+}
+#forgot,
+#task-back,
+#copy-code,
+#manage {
+  color: #d1bfff;
+  font-size: 15px;
+}
+#forgot {
+  display: block;
+  margin-left: auto;
+  padding: 0 4px;
+}
+#forgot[hidden] {
+  display: none;
+}
+#manage {
+  width: 100%;
+  background: #423865;
+  margin: 0 0 10px;
+}
+#task-back,
+#copy-code {
+  width: 100%;
+  line-height: 1.3;
+}
+.dismiss {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 44px;
+  font: 26px / 1 system-ui;
+  color: #e5dfff;
+}
+#settings {
+  width: min(94vw, 468px);
+  padding: 24px;
+}
+#settings h3 {
+  font-size: 14px;
+  letter-spacing: 0.1px;
+  font-weight: 600;
+  color: #d1bfff;
+  margin: 20px 0 7px;
+}
+#identity-label {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+#settings-content .setting {
+  width: 100%;
+  border-radius: 12px;
+  padding: 11px 14px;
+  min-height: 50px;
+  gap: 14px;
+  justify-content: space-between;
+  background: #302e4c;
+  font-size: 15px;
+  margin-bottom: 5px;
+  line-height: 1.35;
+  text-align: left;
+  font-weight: 500;
+}
+#settings-content .setting:disabled {
+  cursor: default;
+}
+#settings-content .setting:enabled:hover {
+  background: #413d60;
+}
+.setting b {
+  font-size: 14px;
+  max-width: 55%;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  color: #ffda90;
+}
+#settings-status:not(:empty) {
+  margin-top: 14px;
+  color: #ffda90;
+}
+#link-help {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 10px 4px;
+}
+#code-value {
+  display: block;
+  font: 600 19px / 1.7 monospace;
+  letter-spacing: 0.7px;
+  padding: 14px 18px;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: #ffda90;
+  margin-top: 18px;
+  border-radius: 14px;
+  background: #18172b;
+  user-select: all;
+}
+#auth label {
+  margin: 9px 0 4px;
+  font-size: 14px;
+}
+#auth input {
+  height: 46px;
+}
+#auth #reveal {
+  top: 1px;
+}
+#auth #submit {
+  margin: 14px 0 2px;
+}
+#auth:has(#forgot:not([hidden])) #submit {
+  margin-top: 4px;
+}
+#auth #user-hint,
+#auth #pass-hint {
+  margin-bottom: 0;
+}
+@media (max-width: 520px) {
+  #auth,
+  #settings,
+  #task {
+    padding: 20px 18px 14px;
+    max-height: 96dvh;
+  }
+  #auth #intro {
+    margin-bottom: 12px;
+    font-size: 14px;
+  }
+  #providers {
+    gap: 8px;
+  }
+  #providers button {
+    padding: 0 12px;
+    gap: 7px;
+  }
+  .dismiss {
+    right: 6px;
+    top: 8px;
+  }
+  #settings-content .setting {
+    font-size: 14px;
+  }
+  #auth h2,
+  #task h2,
+  #settings h2 {
+    font-size: 24px;
+  }
+}
+@media (max-height: 740px) {
+  #auth {
+    padding-block: 16px 10px;
+    max-height: 97dvh;
+  }
+  #auth:has(#forgot[hidden]) #intro {
+    display: none;
+  }
+  #auth h2 {
+    font-size: 23px;
+    margin-block: 0 14px;
+  }
+  #auth label {
+    margin: 6px 0 2px;
+  }
+  #auth #other {
+    margin: 6px 0;
+  }
+  #auth input {
+    height: 44px;
+  }
+  #auth #submit {
+    margin: 10px 0 0;
+    min-height: 44px;
+  }
+  #auth #availability {
+    margin-top: 4px;
+  }
+  #auth .switch {
+    font-size: 14px;
+  }
 }

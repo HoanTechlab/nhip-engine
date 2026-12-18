@@ -2,6 +2,8 @@
 
 Bản phân tích ngày 18/12/2026, cập nhật 19/12/2026. Đợt này ưu tiên đăng nhập, đăng ký và dùng một tài khoản cho mọi trò theo [quyết định 0074](../architecture/decisions/0074-player-account.md). Các đề xuất chat sảnh chung, bạn bè và danh mục động vẫn thuộc các đợt sau.
 
+Xem [HUB-2 về Google, Facebook, liên kết và khôi phục](PLAYER-ACCESS.md) cùng [HUB-3 về thông báo Firebase](FIREBASE-NOTIFICATIONS.md).
+
 ## Tài khoản tại trang chủ
 
 - Vào chơi ngay với tư cách khách hoặc mở hộp đăng nhập, đăng ký từ thanh đầu trang. Tên đăng nhập dài 3–16 ký tự, mật khẩu dài 12–256 ký tự, biệt danh tùy chọn.

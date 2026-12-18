@@ -31,6 +31,8 @@ public final class IdentityHttpServer implements AutoCloseable {
     private final boolean secureCookie;
     private final boolean guests;
     private final boolean passwordLogin;
+    private final OAuthFlow oauth;
+    private static final String BROWSER = "bzn_oauth";
     private final HttpServer server;
     private final ThreadPoolExecutor executor;
 
@@ -46,6 +48,13 @@ public final class IdentityHttpServer implements AutoCloseable {
 
     IdentityHttpServer(IdentityService identity, Clock clock, int port, String allowedOrigin,
                        boolean secureCookie, boolean guests, boolean passwordLogin) throws IOException {
+        this(identity, clock, port, allowedOrigin, secureCookie, guests, passwordLogin, Map.of());
+    }
+
+    IdentityHttpServer(IdentityService identity, Clock clock, int port, String allowedOrigin,
+                       boolean secureCookie, boolean guests, boolean passwordLogin, Map<String,OAuthProvider> providers)
+            throws IOException {
+        this.oauth = identity.oauth(providers);
         this.passwordLogin = passwordLogin;
         this.guests = guests;
         validateOrigin(allowedOrigin, secureCookie);
@@ -86,6 +95,11 @@ public final class IdentityHttpServer implements AutoCloseable {
             } catch (IdentityService.Rejected e) {
                 int status = switch (e.reason()) {
                     case INVALID_INPUT -> 400;
+                    case INVALID_RECOVERY -> 401;
+                    case OAUTH_EXPIRED -> 410;
+                    case PROVIDER_DISABLED -> 404;
+                    case RECENT_LOGIN_REQUIRED, PASSWORD_REQUIRED -> 403;
+                    case ACCOUNT_CHANGED, ALREADY_SIGNED_IN, LINK_CONFLICT -> 409;
                     case INVALID_CREDENTIALS, INVALID_OTP, INVALID_REFRESH -> 401;
                     case ACCOUNT_EXISTS -> 409;
                     case OTP_THROTTLED, LOGIN_THROTTLED -> 429;
@@ -112,6 +126,10 @@ public final class IdentityHttpServer implements AutoCloseable {
     private void route(HttpExchange exchange) throws IOException, ParseException {
         URI uri = exchange.getRequestURI();
         String path = uri.getRawPath();
+        if (passwordLogin && (path.equals(OAuthProvider.path("google")) || path.equals(OAuthProvider.path("facebook")))) {
+            if (allowMethod(exchange, "GET")) callback(exchange, path.split("/")[3]);
+            return;
+        }
         if (uri.getRawQuery() != null) {
             json(exchange, 400, Map.of("error", "INVALID_INPUT"));
             return;
@@ -132,7 +150,11 @@ public final class IdentityHttpServer implements AutoCloseable {
                 if (guests) authenticate(exchange, path);
                 else json(exchange, 404, Map.of("error", "NOT_FOUND"));
             }
-            case PREFIX + "/account/register", PREFIX + "/account/login", PREFIX + "/account/session" -> {
+            case PREFIX + "/account/register", PREFIX + "/account/login", PREFIX + "/account/session",
+                 PREFIX + "/account/status", PREFIX + "/account/nickname", PREFIX + "/account/password",
+                 PREFIX + "/account/recovery", PREFIX + "/account/reset", PREFIX + "/account/logout-others",
+                 PREFIX + "/account/oauth/start", PREFIX + "/account/oauth/finish", PREFIX + "/account/oauth/cancel",
+                 PREFIX + "/account/providers", PREFIX + "/account/unlink" -> {
                 if (passwordLogin) authenticate(exchange, path);
                 else json(exchange, 404, Map.of("error", "NOT_FOUND"));
             }
@@ -189,9 +211,58 @@ public final class IdentityHttpServer implements AutoCloseable {
                 json(exchange, 200, profile == null ? Map.of("signedIn", false)
                         : Map.of("signedIn", true, "account", account(profile)));
             }
+            case PREFIX + "/account/providers" -> json(exchange, 200, Map.of("providers", oauth.enabled()));
+            case PREFIX + "/account/status" -> {
+                var status = identity.players.status(refreshCookie(exchange));
+                json(exchange, 200, Map.of("hasPassword", status.hasPassword(), "canSetPassword", status.canSetPassword(),
+                        "linked", status.linked(), "sessions", status.sessions(), "hasRecovery", status.hasRecovery()));
+            }
+            case PREFIX + "/account/nickname" -> json(exchange, 200, Map.of("account",
+                    account(identity.players.rename(refreshCookie(exchange), string(data, "nickname")))));
+            case PREFIX + "/account/password" -> grant(exchange, identity.players.password(
+                    refreshCookie(exchange), string(data, "currentPassword"), string(data, "password")));
+            case PREFIX + "/account/recovery" -> json(exchange, 200, Map.of("recoveryCode",
+                    identity.players.recovery(refreshCookie(exchange), string(data, "currentPassword"))));
+            case PREFIX + "/account/reset" -> {
+                identity.players.reset(string(data, "username"), string(data, "recoveryCode"), string(data, "password"));
+                exchange.sendResponseHeaders(204, -1);
+            }
+            case PREFIX + "/account/logout-others" -> {
+                identity.players.logoutOthers(refreshCookie(exchange));
+                exchange.sendResponseHeaders(204, -1);
+            }
+            case PREFIX + "/account/unlink" -> {
+                identity.players.unlink(refreshCookie(exchange), string(data, "provider"), string(data, "currentPassword"));
+                exchange.sendResponseHeaders(204, -1);
+            }
+            case PREFIX + "/account/oauth/start" -> {
+                String action = string(data, "action");
+                if (!"login".equals(action) && !"link".equals(action)) throw new IllegalArgumentException();
+                var start = oauth.start(string(data, "provider"), action.equals("link"), refreshCookie(exchange),
+                        action.equals("link") ? string(data, "currentPassword") : "");
+                browserCookie(exchange, start.browser());
+                json(exchange, 200, Map.of("url", start.url()));
+            }
+            case PREFIX + "/account/oauth/cancel" -> {
+                oauth.cancel(cookie(exchange, BROWSER));
+                browserCookie(exchange, null);
+                exchange.sendResponseHeaders(204, -1);
+            }
+            case PREFIX + "/account/oauth/finish" -> {
+                boolean create = "create".equals(data.get("action"));
+                var result = oauth.finish(cookie(exchange, BROWSER), refreshCookie(exchange), create,
+                        create ? string(data, "nickname") : "");
+                if (result.linked() || result.grant() != null) browserCookie(exchange, null);
+                if (result.grant() != null) grant(exchange, result.grant());
+                else json(exchange, 200, Map.of("provider", result.provider(), "linked", result.linked()));
+            }
             case PREFIX + "/refresh" -> grant(exchange, identity.refresh(refreshCookie(exchange), passwordLogin));
             case PREFIX + "/logout" -> {
                 identity.logout(refreshCookie(exchange));
+                if (passwordLogin) {
+                    oauth.cancel(cookie(exchange, BROWSER));
+                    browserCookie(exchange, null);
+                }
                 setCookie(exchange, "", 0);
                 exchange.sendResponseHeaders(204, -1);
             }
@@ -206,16 +277,55 @@ public final class IdentityHttpServer implements AutoCloseable {
         throw new IllegalArgumentException("Thiếu trường " + name);
     }
 
+    private void browserCookie(HttpExchange exchange, String value) {
+        exchange.getResponseHeaders().add("Set-Cookie", BROWSER + "=" + (value == null ? "" : value)
+                + "; Path=" + PREFIX + "; Max-Age=" + (value == null ? 0 : OAuthFlow.TTL_SECONDS)
+                + "; HttpOnly; SameSite=Lax" + (secureCookie ? "; Secure" : ""));
+    }
+
+    private void callback(HttpExchange exchange, String provider) throws IOException {
+        String next = "oauth-failed";
+        try {
+            var values = new java.util.HashMap<String,String>();
+            var raw = exchange.getRequestURI().getRawQuery();
+            if (raw == null || raw.length() > 8192) throw new IllegalArgumentException();
+            for (var pair : raw.split("&")) {
+                var parts = pair.split("=", 2);
+                if (parts.length != 2) throw new IllegalArgumentException();
+                String key = java.net.URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
+                String value = java.net.URLDecoder.decode(parts[1], StandardCharsets.UTF_8);
+                if (values.putIfAbsent(key, value) != null) throw new IllegalArgumentException();
+            }
+            boolean cancelled = values.containsKey("error");
+            if (cancelled == values.containsKey("code")) throw new IllegalArgumentException();
+            String proof = oauth.callback(provider, cookie(exchange, BROWSER), values.get("state"), values.get("code"));
+            browserCookie(exchange, proof);
+            next = cancelled ? "oauth-cancelled" : "oauth";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception invalid) {
+            // Không ghi tham số callback, bí mật đổi mã hoặc phản hồi của nhà cung cấp.
+            LOG.log(System.Logger.Level.WARNING, "Không hoàn tất xác minh " + provider);
+        }
+        exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+        exchange.getResponseHeaders().set("Location", "/#" + next);
+        exchange.sendResponseHeaders(303, -1);
+    }
+
     private static String refreshCookie(HttpExchange exchange) {
+        return cookie(exchange, REFRESH_COOKIE);
+    }
+
+    private static String cookie(HttpExchange exchange, String name) {
         String token = null;
         for (String header : exchange.getRequestHeaders().getOrDefault("Cookie", List.of())) {
             for (String cookie : header.split(";")) {
                 String field = cookie.strip();
-                if (field.startsWith(REFRESH_COOKIE + "=")) {
+                if (field.startsWith(name + "=")) {
                     if (token != null) {
                         throw new IllegalArgumentException("Nhiều cookie phiên");
                     }
-                    token = field.substring(REFRESH_COOKIE.length() + 1);
+                    token = field.substring(name.length() + 1);
                 }
             }
         }
@@ -240,7 +350,7 @@ public final class IdentityHttpServer implements AutoCloseable {
     }
 
     private void setCookie(HttpExchange exchange, String value, long ageSeconds) {
-        exchange.getResponseHeaders().set("Set-Cookie", REFRESH_COOKIE + "=" + value + "; Path=" + PREFIX
+        exchange.getResponseHeaders().add("Set-Cookie", REFRESH_COOKIE + "=" + value + "; Path=" + PREFIX
                 + "; Max-Age=" + ageSeconds + "; HttpOnly; SameSite=Strict" + (secureCookie ? "; Secure" : ""));
     }
 
