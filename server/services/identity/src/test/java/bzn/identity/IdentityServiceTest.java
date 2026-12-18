@@ -298,6 +298,111 @@ class IdentityServiceTest {
         }
     }
 
+    private static OAuthProvider provider(String id) {
+        return new OAuthProvider() {
+            public String clientId() { return id; }
+            public String authorize(String state, String browser) { return state; }
+            public String subject(String code, String browser) { return code; }
+        };
+    }
+
+    @Test
+    void signupWithProviderNeedsNoPasswordAndProofCannotBeReplayed() throws Exception {
+        var service = service();
+        var flow = service.oauth(Map.of("google", provider("g"), "facebook", provider("f")));
+        var req = flow.start("google", false, null, "");
+        assertThatThrownBy(() -> flow.callback("google", req.browser(), "a".repeat(43), "one"))
+                .isInstanceOf(IdentityService.Rejected.class);
+        assertThatThrownBy(() -> flow.callback("facebook", req.browser(), req.url(), "one"))
+                .isInstanceOf(IdentityService.Rejected.class);
+        assertThatThrownBy(() -> flow.callback("google", "b".repeat(43), req.url(), "one"))
+                .isInstanceOf(IdentityService.Rejected.class);
+        var proof = flow.callback("google", req.browser(), req.url(), "one");
+        assertThatThrownBy(() -> flow.callback("google", req.browser(), req.url(), "one"))
+                .isInstanceOf(IdentityService.Rejected.class);
+        assertThat(flow.finish(proof, null, false, "").grant()).isNull();
+        var first = flow.finish(proof, null, true, "Mây").grant();
+        assertThat(first.account().nickname()).isEqualTo("Mây");
+        rejects(IdentityService.Error.OAUTH_EXPIRED, () -> flow.finish(proof, null, true, "Mây"));
+        var status = service.players.status(first.refreshToken());
+        assertThat(status.hasPassword()).isFalse();
+        assertThat(status.linked()).containsExactly("google");
+        rejects(IdentityService.Error.PASSWORD_REQUIRED,
+                () -> service.players.unlink(first.refreshToken(), "google", ""));
+        time.addAndGet(301_000);
+        rejects(IdentityService.Error.RECENT_LOGIN_REQUIRED,
+                () -> service.players.password(first.refreshToken(), "", PASSWORD));
+        var second = flow.start("google", false, null, "");
+        var ticket = flow.callback("google", second.browser(), second.url(), "one");
+        var again = flow.finish(ticket, null, false, "").grant();
+        assertThat(again.account()).isEqualTo(first.account());
+        var local = service.players.password(again.refreshToken(), "", PASSWORD);
+        assertThat(service.currentProfile(first.refreshToken())).isNull();
+        assertThat(service.loginWithPassword(first.account().username(), PASSWORD).account()).isEqualTo(first.account());
+        assertThat(local.account()).isEqualTo(first.account());
+        var fb = flow.start("facebook", false, null, "");
+        var fbTicket = flow.callback("facebook", fb.browser(), fb.url(), "one");
+        assertThat(flow.finish(fbTicket, null, true, "Mây").grant().account().userId())
+                .isNotEqualTo(first.account().userId());
+    }
+
+    @Test
+    void linkIsBoundToTheInitiatingSessionAndCannotStealOwnership() throws Exception {
+        var service = service();
+        var flow = service.oauth(Map.of("facebook", provider("f")));
+        var a = service.registerWithPassword("testlink", PASSWORD, "Trà");
+        var b = service.registerWithPassword("testother", PASSWORD, "Trà");
+        rejects(IdentityService.Error.INVALID_CREDENTIALS, () -> flow.start("facebook", true, a.refreshToken(), "bad"));
+        var link = flow.start("facebook", true, a.refreshToken(), PASSWORD);
+        var proof = flow.callback("facebook", link.browser(), link.url(), "fb-42");
+        rejects(IdentityService.Error.ACCOUNT_CHANGED, () -> flow.finish(proof, b.refreshToken(), false, ""));
+        assertThat(flow.finish(proof, a.refreshToken(), false, "").linked()).isTrue();
+        var login = flow.start("facebook", false, null, "");
+        var ticket = flow.callback("facebook", login.browser(), login.url(), "fb-42");
+        var same = flow.finish(ticket, null, false, "").grant();
+        assertThat(same.account()).isEqualTo(a.account());
+        var other = flow.start("facebook", true, b.refreshToken(), PASSWORD);
+        var conflict = flow.callback("facebook", other.browser(), other.url(), "fb-42");
+        rejects(IdentityService.Error.LINK_CONFLICT, () -> flow.finish(conflict, b.refreshToken(), false, ""));
+        assertThat(service.players.status(b.refreshToken()).linked()).isEmpty();
+        service.players.unlink(a.refreshToken(), "facebook", PASSWORD);
+        assertThat(service.currentProfile(same.refreshToken())).isNull();
+        var pending = flow.start("facebook", false, null, "");
+        time.addAndGet(301_000);
+        assertThatThrownBy(() -> flow.callback("facebook", pending.browser(), pending.url(), "old"))
+                .isInstanceOf(IdentityService.Rejected.class);
+        rejects(IdentityService.Error.PROVIDER_DISABLED, () -> flow.start("google", false, null, ""));
+    }
+
+    @Test
+    void profileSessionsAndOneTimeRecoveryKeepOwner() {
+        var service = service();
+        var a = service.registerWithPassword("choco", PASSWORD, "");
+        var b = service.loginWithPassword("choco", PASSWORD);
+        String active = a.refreshToken();
+        var person = service.players.rename(active, "  Nắng  ");
+        assertThat(person.nickname()).isEqualTo("Nắng");
+        assertThat(service.currentProfile(b.refreshToken())).isEqualTo(person);
+        assertThat(service.players.status(active).sessions()).isEqualTo(2);
+        service.players.logoutOthers(active);
+        assertThat(service.currentProfile(b.refreshToken())).isNull();
+        String code = service.players.recovery(active, PASSWORD);
+        assertThat(service.players.status(active).hasRecovery()).isTrue();
+        String fresh = service.players.recovery(active, PASSWORD);
+        rejects(IdentityService.Error.INVALID_RECOVERY, () -> service.players.reset("choco", code, PASSWORD + "1"));
+        service.players.reset("CHOCO", fresh, PASSWORD + "1");
+        assertThat(service.currentProfile(active)).isNull();
+        rejects(IdentityService.Error.INVALID_RECOVERY, () -> service.players.reset("choco", fresh, PASSWORD + "2"));
+        rejects(IdentityService.Error.INVALID_CREDENTIALS, () -> service.loginWithPassword("choco", PASSWORD));
+        var newLogin = service.loginWithPassword("choco", PASSWORD + "1");
+        assertThat(newLogin.account()).isEqualTo(person);
+        assertThat(service.players.status(newLogin.refreshToken()).hasRecovery()).isFalse();
+        var changed = service.players.password(newLogin.refreshToken(), PASSWORD + "1", PASSWORD + "2");
+        assertThat(service.currentProfile(newLogin.refreshToken())).isNull();
+        assertThat(changed.account()).isEqualTo(person);
+    }
+
+
     private static void rejects(IdentityService.Error expected, Runnable body) {
         assertThatThrownBy(body::run).isInstanceOfSatisfying(IdentityService.Rejected.class,
                 rejected -> assertThat(rejected.reason()).isEqualTo(expected));

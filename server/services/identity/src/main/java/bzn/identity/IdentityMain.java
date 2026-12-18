@@ -67,8 +67,20 @@ public final class IdentityMain {
                     standalone ? user -> { } : new PlayerWalletClient(bus, required("WALLET_REGION")));
             int port = Integer.parseInt(get("PORT", "0"));
             boolean secure = !Boolean.parseBoolean(get("LOCAL_HTTP_COOKIE", "false"));
+            var providers = new java.util.HashMap<String,OAuthProvider>();
+            for (String name : java.util.List.of("google", "facebook")) {
+                String file = name.toUpperCase(java.util.Locale.ROOT) + "_OAUTH_FILE";
+                if (passwordLogin && !get(file, "").isBlank()) {
+                    try {
+                        providers.put(name, OAuthProvider.create(name, readSecret(file), required("ORIGIN"), clock));
+                    } catch (Exception invalid) {
+                        System.getLogger(IdentityMain.class.getName()).log(System.Logger.Level.WARNING,
+                                "Tắt đăng nhập " + name + " do cấu hình chưa hợp lệ");
+                    }
+                }
+            }
             try (var http = new IdentityHttpServer(service, clock, port, required("ORIGIN"), secure,
-                    Boolean.parseBoolean(get("ALLOW_GUESTS", "false")), passwordLogin)) {
+                    Boolean.parseBoolean(get("ALLOW_GUESTS", "false")), passwordLogin, providers)) {
                 scheduler.scheduleWithFixedDelay(() -> purge(service), 1, 1, TimeUnit.MINUTES);
                 Runtime.getRuntime().addShutdownHook(new Thread(shutdown::countDown, "identity-stop"));
                 System.out.println("IDENTITY_READY port=" + http.port());

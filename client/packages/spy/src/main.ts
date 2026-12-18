@@ -175,13 +175,18 @@ async function start() {
   const owner = account?.userId ?? (trial ? "trial" : "guest");
   if ((sessionStorage.getItem("spy-owner") ?? "guest") !== owner) clearRoomMemory();
   sessionStorage.setItem("spy-owner", owner);
-  nameInput.value = sessionStorage.getItem("spy-name") ?? account?.nickname ?? nameInput.defaultValue;
-  if (account) {
+  let defaultName = account?.nickname;
+  nameInput.value =
+    (sessionStorage.getItem("spy-room") ? sessionStorage.getItem("spy-name") : defaultName) ??
+    sessionStorage.getItem("spy-name") ??
+    nameInput.defaultValue;
+  function useNickname(nickname: string) {
     const portrait = el("portrait");
     portrait.classList.add("account");
-    portrait.textContent = Array.from(account.nickname)[0]?.toUpperCase() ?? "";
-    el("profile").title = `Đã đăng nhập · ${account.nickname}`;
+    portrait.textContent = Array.from(nickname)[0]?.toUpperCase() ?? "";
+    el("profile").title = `Đã đăng nhập · ${nickname}`;
   }
+  if (defaultName) useNickname(defaultName);
   let me = 0n;
   const conn = new Connection({
     urls: init.urls,
@@ -217,7 +222,12 @@ async function start() {
       if (switching || (!account && room)) return;
       try {
         const profile = await identity.sessionProfile();
-        if (profile?.userId !== account?.userId && (account || !room)) endSession();
+        if (profile?.userId !== account?.userId && (account || !room)) return endSession();
+        if (profile && account && profile.nickname !== defaultName) {
+          defaultName = profile.nickname;
+          useNickname(defaultName);
+          if (!room && !busy && !entry.open) nameInput.value = defaultName;
+        }
       } catch {
         // Khi mạng trở lại, chính kết nối cũng xác thực lại cùng người chơi.
       }
@@ -299,6 +309,7 @@ async function start() {
     closeInvitation();
     entry.close();
     nameInput.readOnly = false;
+    if (defaultName) nameInput.value = defaultName;
     void rooms.refresh();
   };
   async function leave() {

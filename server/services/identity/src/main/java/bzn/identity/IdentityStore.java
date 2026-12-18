@@ -69,15 +69,16 @@ final class IdentityStore {
         }
     }
 
-    long insertPasswordAccount(Connection c, String username, String hash, String nickname) throws SQLException {
+    long insertPlayer(Connection c, String username, String hash, String nickname) throws SQLException {
         try (var q = c.prepareStatement("""
                 INSERT INTO identity_account(username, password_hash, nickname, login_method)
-                VALUES (?, ?, ?, 'PASSWORD')
+                VALUES (?, ?, ?, ?)
                 ON CONFLICT (username) DO NOTHING RETURNING user_id
                 """)) {
             q.setString(1, username);
             q.setString(2, hash);
             q.setString(3, nickname);
+            q.setString(4, hash == null ? "FEDERATED" : "PASSWORD");
             try (var r = q.executeQuery()) {
                 return r.next() ? r.getLong(1) : 0;
             }
@@ -97,12 +98,13 @@ final class IdentityStore {
     }
 
     // Cập nhật nguyên tử giữa các tiến trình. Sai mật khẩu vẫn phải commit bộ đếm.
-    boolean recordLogin(Connection c, long user, long now, boolean correct) throws SQLException {
+    boolean recordLogin(Connection c, long user, long now, boolean correct, String expectedHash) throws SQLException {
         try (var q = c.prepareStatement("""
                 UPDATE identity_account SET
                     failed_logins=CASE WHEN ? THEN 0 WHEN failure_window_ms<=? THEN 1 ELSE failed_logins+1 END,
                     failure_window_ms=CASE WHEN ? THEN 0 WHEN failure_window_ms<=? THEN ? ELSE failure_window_ms END
                 WHERE user_id=? AND login_method='PASSWORD' AND (failed_logins<6 OR failure_window_ms<=?)
+                    AND password_hash=?
                 """)) {
             q.setBoolean(1, correct);
             q.setLong(2, now);
@@ -111,6 +113,7 @@ final class IdentityStore {
             q.setLong(5, now + 60_000);
             q.setLong(6, user);
             q.setLong(7, now);
+            q.setString(8, expectedHash);
             return q.executeUpdate() == 1;
         }
     }
@@ -118,7 +121,7 @@ final class IdentityStore {
     IdentityService.Profile profile(Connection c, long user) throws SQLException {
         try (var q = c.prepareStatement("""
                 SELECT user_id,username,nickname FROM identity_account
-                WHERE user_id=? AND login_method='PASSWORD'
+                WHERE user_id=? AND login_method IN ('PASSWORD', 'FEDERATED')
                 """)) {
             q.setLong(1, user);
             try (var r = q.executeQuery()) {
@@ -192,12 +195,13 @@ final class IdentityStore {
         }
     }
 
-    void insertSession(Connection conn, UUID id, long userId, long expiry) throws SQLException {
+    void insertSession(Connection conn, UUID id, long userId, long expiry, long verifiedUntil) throws SQLException {
         try (var insert = conn.prepareStatement(
-                "INSERT INTO identity_session (session_id, user_id, expires_ms) VALUES (?, ?, ?)")) {
+                "INSERT INTO identity_session (session_id, user_id, expires_ms, verified_until_ms) VALUES (?, ?, ?, ?)")) {
             insert.setObject(1, id);
             insert.setLong(2, userId);
             insert.setLong(3, expiry);
+            insert.setLong(4, verifiedUntil);
             insert.executeUpdate();
         }
     }
@@ -242,6 +246,10 @@ final class IdentityStore {
     }
 
     int purgeExpired(Connection conn, long now) throws SQLException {
+        try (var q = conn.prepareStatement("DELETE FROM identity_oauth WHERE expires_ms <= ?")) {
+            q.setLong(1, now);
+            q.executeUpdate();
+        }
         try (var delete = conn.prepareStatement("""
                 DELETE FROM identity_session WHERE session_id IN (
                     SELECT session_id FROM identity_session WHERE expires_ms <= ?

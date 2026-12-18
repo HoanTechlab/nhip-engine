@@ -11,6 +11,8 @@ case "${1:?}" in
     export BZN_ID_DB_URL=jdbc:postgresql://127.0.0.1:3090/guests BZN_ID_DB_USER=guests
     export BZN_ID_DB_PASSWORD_FILE="$state/guests" BZN_ID_PORT=3088 BZN_ID_STANDALONE=true BZN_ID_ALLOW_GUESTS=true
     export BZN_ID_PASSWORD_LOGIN=true
+    if [[ -f "$state/oauth-google.json" ]]; then export BZN_ID_GOOGLE_OAUTH_FILE="$state/oauth-google.json"; fi
+    if [[ -f "$state/oauth-facebook.json" ]]; then export BZN_ID_FACEBOOK_OAUTH_FILE="$state/oauth-facebook.json"; fi
     export BZN_ID_ACTIVE_KID=game-1 BZN_ID_OTP_KEY_FILE="$state/otp" BZN_ID_KEYS_FILE="$state/keys.json" BZN_ID_OTP_INBOX="$state/inbox"
     exec identity/bin/identity ;;
  migrate|rooms)

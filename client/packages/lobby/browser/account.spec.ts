@@ -70,6 +70,13 @@ if (origin) {
     expect(await session()).toEqual(profile);
     await page.bringToFront();
     await page.locator("#profile").click();
+    await page.locator("#manage").click();
+    await page.locator("#rename").click();
+    await page.locator("#task-name").fill("Mây Chiều");
+    await page.locator("#task-confirm").click();
+    await expect(game.locator("#nickname")).toHaveValue("Mây Chiều");
+    await page.locator("#settings .dismiss").click();
+    await page.locator("#profile").click();
     await page.locator("#logout").click();
     await expect(page.locator("#login")).toBeVisible();
     await expect(game).toHaveURL(base.href);
@@ -89,8 +96,8 @@ if (origin) {
     await expect(page.locator("#error")).toContainText("chưa đúng");
     await page.locator("#password").fill(secret);
     await page.locator("#submit").click();
-    await expect(page.locator("#display")).toHaveText("Mây Sớm");
-    expect(await session()).toEqual(profile);
+    await expect(page.locator("#display")).toHaveText("Mây Chiều");
+    expect(await session()).toEqual({ ...profile, account: { ...profile.account, nickname: "Mây Chiều" } });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.locator("#profile").click();
     await page.locator("#logout").click();
