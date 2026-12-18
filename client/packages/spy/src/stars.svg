@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="384" viewBox="0 0 1536 384">
+  <title>Hạt sáng trên nền trời đêm</title>
+  <g fill="#ebe0ff">
+    <path opacity=".42" d="M17 148h3v3h-3zM182 79h3v3h-3zM382 143h3v3h-3zM479 307h3v3h-3zM664 267h3v3h-3zM775 52h3v3h-3zM971 157h3v3h-3zM1112 371h3v3h-3zM1218 98h3v3h-3zM1351 297h3v3h-3zM1415 212h3v3h-3z"/>
+    <path opacity=".75" d="M77 327h2v2h-2zM314 212h2v2h-2zM520 46h2v2h-2zM725 137h2v2h-2zM895 253h2v2h-2zM1073 95h2v2h-2zM1138 207h2v2h-2zM1288 17h2v2h-2zM1395 346h2v2h-2z"/>
+  </g>
+  <path fill="#ffce67" opacity=".48" d="M52 235h4v4h-4zM278 20h4v4h-4zM213 338h4v4h-4zM557 183h3v3h-3zM643 36h3v3h-3zM828 335h4v4h-4zM981 292h3v3h-3zM1247 228h4v4h-4zM1378 66h4v4h-4zM1500 155h3v3h-3z"/>
+</svg>

@@ -82,14 +82,14 @@
 }
 .chat-line p {
   padding: 10px 13px;
-  background: #f3f4f9;
+  background: var(--soft);
   border-radius: 2px 15px 15px;
   color: var(--ink);
 }
 .chat-line strong {
   display: block;
   font-size: 13px;
-  color: #504f6e;
+  color: #dfd4ff;
   margin-bottom: 3px;
 }
 .chat-line small {
@@ -121,7 +121,7 @@
   padding: 16px;
 }
 #chat-form input {
-  background: #f5f6fb;
+  background: var(--field);
   border-radius: 24px;
   padding: 10px 16px;
   border-color: transparent;
@@ -134,7 +134,7 @@
   flex: none;
 }
 #chat-form input:focus {
-  background: white;
+  background: var(--field);
   border-color: var(--primary);
 }
 #chat-form button svg {
@@ -142,7 +142,7 @@
 }
 #chat-form button:disabled {
   background: var(--tint);
-  color: #7b6ad7;
+  color: #ada2d4;
 }
 #chat-latest {
   align-self: center;
@@ -162,7 +162,7 @@
     content: "";
     position: fixed;
     inset: 0;
-    background: #1919376b;
+    background: #090813a6;
     z-index: 7;
   }
   main #chat,
@@ -184,20 +184,20 @@
     right: max(var(--gutter), calc(50vw - 415px));
     padding: 0 19px;
     min-height: 50px;
-    color: white;
+    color: var(--on-primary);
     border: 0;
     border-radius: 18px;
     background: var(--primary);
     box-shadow: 0 4px 16px #3f32a944;
   }
   #chat-toggle:hover {
-    background: #4837bc;
+    background: #d4c8ff;
   }
   #chat-toggle b {
     padding: 2px 6px;
     min-width: 21px;
-    color: var(--ink);
-    background: #ffdb84;
+    color: var(--on-primary);
+    background: var(--gold);
     font-size: 12px;
     border-radius: 14px;
   }
