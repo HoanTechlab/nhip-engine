@@ -44,6 +44,14 @@ Trạng thái HTTP chỉ kiểm tra dịch vụ định danh. Hai kịch bản t
 Khi chưa cấu hình TURN, dịch vụ phòng một nút đã bật `BZN_VOICE_SOCKET=1` để truyền tiếng qua kết nối WSS sẵn có. Không mở thêm cổng. Chỉ người đã vào thoại được nghe nhau. Máy chủ chuyển tiếng có thể xử lý âm thanh, không lưu bản ghi. Khi cấu hình TURN, WebRTC qua TURN được ưu tiên. Kiểm tra hai thiết bị khác mạng trước khi công bố thoại sẵn sàng.
 
 
+Đặt cả `BZN_GAMES_QA_ROUND=1` và `BZN_GAMES_QA_HANDOVER=1` để thử hủy rồi sẵn sàng lại, chờ đủ 45 giây và bắt đầu bằng chủ mới ngay trong ván ba người.
+
+## Nâng phòng từ luật 4 lên 5
+
+1. Thử trên bản sao dữ liệu trước. Khi cụm trống, kiểm tra phiên bản 4 và mã băm của gói đang chạy, đóng nhận người bằng `DRAIN` trong giao dịch kiểm tra phòng trống. Dừng dịch vụ phòng, sao lưu dữ liệu và chờ quyền sở hữu cũ hết hạn.
+2. Áp dụng V29 qua `JournalSchema.migrate`. [Nâng luật](../../docs/ENGINE-MODULES.md#nâng-luật-trong-bảo-trì) từng phòng bằng số thứ tự mới nhất sau khi dừng. Kiểm tra mã băm phiên bản 5 và sức chứa 12 ghế ở cả 16 phòng. Khi tiếp tục một lần nâng dở, chỉ nâng các phòng còn ở bản 4.
+3. Cập nhật gói dịch vụ phòng, giao thức và web. Chờ máy chủ nhận đủ 16 phòng rồi mở bằng `OPEN`. Xác minh bằng phòng riêng ba người như trên. Các thẻ cũ cần tải lại để thấy hạn bắt đầu và nút dành cho chủ phòng.
+
 ## Nâng phòng từ luật 3 lên 4
 
 1. Kiểm tra không còn thành viên, ván đang chơi hay ghế bận. Sao lưu dữ liệu và bản phát hành. Đóng nhận người cho 16 phòng bằng `DRAIN` rồi dừng dịch vụ phòng. Chờ quyền sở hữu cũ hết hạn.

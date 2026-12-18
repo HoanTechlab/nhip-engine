@@ -27,7 +27,8 @@ export async function playWhiteRound(browser: Browser, page: Page, url: string) 
       await p.locator("#join-form button").click();
       await click(p, "Sẵn sàng");
     }
-    await click(page, "Sẵn sàng");
+    await expect(page.getByRole("button", { name: "Sẵn sàng", exact: true })).toHaveCount(0);
+    await expect(page.locator("#start-left")).toHaveText(/^[1-9]\d?s$/);
     await click(page, "Bắt đầu");
     const cards = await Promise.all(
       players.map(async (p) => {

@@ -31,7 +31,9 @@ pnpm demo:spy
 - **Phòng công khai** liệt kê tên chủ phòng, số ghế đã ngồi và trạng thái. Chọn **Còn chỗ** để vào chơi hoặc **Đang chơi** để xem. Khán giả không chiếm ghế. Sảnh làm mới mỗi 6 giây khi trang đang hiện, khi trở lại trang hoặc khi bấm nút làm mới.
 - **Tạo phòng** mở hộp thoại đặt biệt danh và chọn quyền vào phòng. Mặc định là **Công khai**. Bạn có thể gửi mã bốn chữ số hoặc liên kết từ **Mời bạn**. Người nhận cũng có thể chọn **Vào bằng mã** rồi đánh dấu **Vào làm khán giả**.
 - **Riêng tư** ẩn phòng khỏi sảnh. Chủ phòng chọn **Mời bạn** rồi chọn **Mời người chơi** hoặc **Mời khán giả**. Gửi riêng một liên kết cho mỗi người. Vé dùng một lần trong 15 phút, mất hiệu lực khi đổi chủ phòng. Chỉ có mã phòng thì khách mới không vào được. Sau khi mở liên kết, nhập biệt danh và bấm **Tham gia** ngay trên thẻ đó. Nếu tải lại trước khi xác nhận, cần mở lại liên kết vì ứng dụng đã xóa khóa khỏi thanh địa chỉ.
-- **Sẵn sàng** là bước xác nhận trước khi bắt đầu. Chủ phòng cần ít nhất ba người ngồi ghế và tất cả sẵn sàng. Khi thử cục bộ, có thể thêm máy nếu thiếu người. Mở thẻ mới để dùng phiên thử riêng và đặt biệt danh khác nhau cho dễ phân biệt.
+- **Sẵn sàng** dành cho người ngồi chơi ngoài chủ phòng. Khi có ít nhất ba người chơi và tất cả các ghế khác đã xác nhận, chủ phòng có 45 giây để bấm **Bắt đầu**. Khán giả không cần xác nhận. Nếu ai đó hủy sẵn sàng, có thêm người ngồi chưa sẵn sàng hoặc còn dưới ba ghế, đồng hồ dừng. Khi đủ điều kiện trở lại, đồng hồ đếm lại từ 45 giây.
+- **Đổi chủ khi hết giờ** diễn ra ngay cả khi cả phòng không thao tác. Máy chủ chọn ngẫu nhiên một người khác đang ngồi chơi và sẵn sàng, thu hồi vé mời chưa dùng và báo trong chat. Chủ mới có 45 giây để bắt đầu. Chủ cũ vẫn ngồi chơi và có thể hủy sẵn sàng.
+- Khi thử cục bộ, có thể thêm máy nếu thiếu người. Mở thẻ mới để dùng phiên thử riêng và đặt biệt danh khác nhau cho dễ phân biệt.
 - **Trò chuyện ở sảnh** để tìm nhóm. Mọi người ở sảnh đều xem được tin nhắn. Mỗi khách xuất hiện dưới một số rút gọn. Khi vào phòng, **Thảo luận phòng** hiển thị biệt danh và đánh dấu chủ phòng. Trên điện thoại, chạm **Chat sảnh** hoặc **Thảo luận** ở cuối màn hình. Trong ván, nút chat nằm cạnh đồng hồ. Tin nhắn không hoàn thành lượt mô tả. Khán giả chỉ đọc. Ứng dụng khóa ô nhập của người đã bị loại cho đến khi kết thúc ván. Máy chủ kiểm vai trò thành viên và lệnh cấm chat, chưa kiểm tình trạng bị loại đối với chat chữ.
 - **Bật thoại** ở góc dưới bên phải để vào cuộc gọi và yêu cầu quyền mic. Chỉ những người đã tham gia mới nghe nhau. Dùng nút mic để ngừng hoặc mở lại nguồn thu, nút loa để tắt hoặc bật riêng tiếng nghe. Bấm nút điện thoại đỏ để rời cuộc gọi. Nếu bị từ chối quyền mic vẫn nghe được. Người bị loại và khán giả không có quyền thoại.
 - **Vào làm khán giả** để xem diễn biến. Khán giả không nhận từ, không bỏ phiếu, không xem lịch sử riêng của người trong ván. Người bị loại còn được theo dõi và nhận điểm theo phe.
@@ -56,7 +58,7 @@ Mở mục **Game** trong Hub, chọn **Gián Điệp** và bấm **Vào sảnh*
 
 | Thành phần | Trách nhiệm |
 | --- | --- |
-| [SpyModule](../server/games/spy/src/main/java/bzn/games/spy/SpyModule.java) | Đăng ký gói luật `spy` phiên bản 4 qua `ServiceLoader`. Chọn trong 18 cặp từ. Bản thử cấp bộ sinh số ngẫu nhiên tại máy chủ |
+| [SpyModule](../server/games/spy/src/main/java/bzn/games/spy/SpyModule.java) | Đăng ký gói luật `spy` phiên bản 5 qua `ServiceLoader`. Chọn trong 18 cặp từ. Bản thử cấp bộ sinh số ngẫu nhiên tại máy chủ |
 | [SpyRules](../server/games/spy/src/main/java/bzn/games/spy/SpyRules.java) | Nhận danh sách ghế từ engine. Chia từ, chọn lượt, kiểm quyền, tự bỏ lượt, bầu phụ, tính điểm và công bố kết quả |
 | [Dữ liệu công khai và riêng](../server/games/spy/src/main/proto/bzn/spy/v1/spy.proto) | `Board` truyền theo `public_state`. `Hand` chỉ có trong `personal_state` của người chơi đã xác thực. Mã người chơi dùng số nguyên 64 bit |
 | [Dữ liệu lưu bền](../server/games/spy/src/main/proto/bzn/spy/v1/saved.proto) | `SavedMatch` lưu nguyên cặp từ đã chia, vai, phiếu, người đang tả và lượt. Chỉ sinh mã cho Java. Khôi phục không bốc lại từ |
@@ -64,6 +66,8 @@ Mở mục **Game** trong Hub, chọn **Gián Điệp** và bấm **Vào sảnh*
 | [Máy chơi thử](../client/packages/spy/dev/bots.ts) | Mỗi máy nhận vé mời một lần, kết nối riêng và dùng đúng lệnh của người thật. Chọn gợi ý từ danh mục, bỏ phiếu dựa vào gợi ý công khai và yếu tố ngẫu nhiên. Danh mục không được đóng gói vào trang web |
 
 Các lệnh dùng [đồng hồ chung](MATCH-CLOCK.md) và `HostedRoom.playTurn`. Lệnh 1 gửi mô tả bằng UTF-8, lệnh 2 gửi mã người bị nghi dưới dạng chuỗi chữ số, lệnh 3 bỏ lượt và lệnh 4 xác nhận sẵn sàng bỏ phiếu đều dùng nội dung rỗng. Lệnh 5 hủy phiếu với nội dung rỗng. Lệnh 6 gửi đáp án UTF-8 của Mr. White. Mỗi thao tác có mã UUIDv7, mã trận, lượt và phiên bản. Khi nhiều người bỏ phiếu sát nhau, giữ nguyên biểu mẫu cho đến khi chính người đó gửi hoặc máy chủ đổi lượt. Không chuyển phiếu cũ sang vòng mới.
+
+Luật phiên bản 5 bật [đồng hồ bắt đầu ván](agile/architecture/decisions/0072-host-start-clock.md) cho nhóm mới. Vẫn đọc được bản lưu 1–4.
 
 Luật phiên bản 4 bổ sung Mr. White từ sáu người, công bố cơ cấu vai và [cho phép sửa phiếu trước hạn](agile/architecture/decisions/0071-room-ballots-notices.md). Vẫn đọc được bản lưu 1–3.
 

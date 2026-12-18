@@ -77,6 +77,85 @@ it("máy chủ ẩn phòng riêng khỏi danh mục, mã phòng không thay lờ
   }
 });
 
+it("hết 45 giây máy chủ tự chuyển quyền đúng một lần cho ghế khác, giữ chỗ và thu hồi vé cũ", async () => {
+  const group = [71n, 72n, 73n, 74n, 75n].map((id) => {
+    const { conn } = makeClient(h, Number(id), [h.url(id % 2n ? "A" : "B")], { wallet: false });
+    conn.start();
+    return { id, conn, room: new HostedRoom(conn, 6100n) };
+  });
+  const [owner, b, c, watcher, spare] = group;
+  if (!owner || !b || !c || !watcher || !spare) throw new Error("Thiếu phiên");
+  try {
+    await Promise.all(group.map((p) => p.conn.whenReady()));
+    const host = owner.room;
+    const opening = await host.create("Chủ");
+    const initial = await host.takeSeat(0);
+    expect(initial.members.find((m) => m.userId === owner.id)?.ready).toBe(true);
+    await b.room.enter("Hai");
+    await b.room.takeSeat(1);
+    expect((await b.room.ready()).startDeadlineMs).toBe(0n);
+    await c.room.enter("Ba");
+    await c.room.takeSeat(2);
+    await expect(host.start(opening.lastMatch)).rejects.toMatchObject({ code: ErrorCode.STALE_STATE });
+    const first = (await c.room.ready()).startDeadlineMs;
+    expect(first).toBeGreaterThan(0n);
+    const observer = await watcher.room.enter("Xem", RoomRole.OBSERVER);
+    expect(observer.startDeadlineMs).toBe(first);
+    expect((await c.room.ready(false)).startDeadlineMs).toBe(0n);
+    await expect(host.start(opening.lastMatch)).rejects.toMatchObject({ code: ErrorCode.STALE_STATE });
+    const deadline = (await c.room.ready()).startDeadlineMs;
+    expect(deadline).toBeGreaterThan(first);
+    expect(Number(deadline) - owner.conn.serverNow()).toBeGreaterThan(42_000);
+    expect(Number(deadline) - owner.conn.serverNow()).toBeLessThanOrEqual(46_000);
+    const oldTicket = await host.invite();
+    expect((await host.stay()).startDeadlineMs).toBe(deadline);
+    expect((await b.room.view()).startDeadlineMs).toBe(deadline);
+    const events: number[] = [];
+    const off = host.onChange(() => events.push(owner.conn.serverNow()));
+    try {
+      // Không gọi VIEW cho đến khi luồng quét tự phát sự kiện đổi chủ.
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(deadline) - owner.conn.serverNow())));
+      await expect
+        .poll(() => events.filter((time) => time >= Number(deadline) - 500).length, { timeout: 6000 })
+        .toBeGreaterThan(0);
+    } finally {
+      off();
+    }
+    const after = await host.view();
+    expect([b.id, c.id]).toContain(after.host);
+    expect(after.startDeadlineMs - deadline).toBeGreaterThanOrEqual(44_999n);
+    expect(after.members.filter((m) => m.seated && m.ready)).toHaveLength(3);
+    expect(after.current).toBeUndefined();
+    expect(after.membershipId).toBe(initial.membershipId);
+    const next = after.host === b.id ? b : c;
+    const notices = (await new ChatClient(owner.conn).history(6100n)).messages.filter(
+      (m) => !m.userId && m.text.includes("chủ phòng mới"),
+    );
+    expect(notices).toHaveLength(1);
+    await expect(spare.room.accept(oldTicket, "Muộn")).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    await expect(host.start(opening.lastMatch)).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    await expect(host.kick(next.id, opening.lastMatch)).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+    expect((await host.view()).startDeadlineMs).toBe(after.startDeadlineMs);
+    const started = await next.room.start(opening.lastMatch);
+    expect(started.current?.players).toEqual([owner.id, b.id, c.id]);
+    expect(started.startDeadlineMs).toBe(0n);
+    const match = started.current;
+    if (!match) throw new Error("Thiếu trận");
+    const vote = (await next.room.propose(match.match, "STOP")).vote;
+    if (!vote) throw new Error("Thiếu đề nghị dừng");
+    for (const p of [owner, b, c]) if (p !== next) await p.room.vote(match.match, vote.voteId, true);
+    const back = await host.view();
+    expect(back.current).toBeUndefined();
+    expect(back.startDeadlineMs).toBe(0n);
+    expect(back.members.filter((m) => m.ready).map((m) => m.userId)).toEqual([next.id]);
+  } finally {
+    for (const p of group.reverse()) {
+      await p.room.leave().catch(() => {});
+      p.conn.stop();
+    }
+  }
+});
+
 it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả và phát lại", async () => {
   const ids = [21n, 22n, 23n, 24n, 25n];
   const players = ids.map((id) => {
@@ -97,7 +176,7 @@ it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả v�
     for (const { room, id } of players.slice(0, 4)) {
       if (id !== 21n) await room.enter(`Bạn ${id}`);
       await room.takeSeat(Number(id - 21n));
-      await room.ready();
+      if (id !== 21n) await room.ready();
       if (id === 22n)
         await expect(host.start(opening.lastMatch)).rejects.toMatchObject({ code: ErrorCode.INVALID_ARGUMENT });
     }
@@ -249,7 +328,7 @@ it("mất quyền thoại từ lúc bị loại và không gia hạn ghế chỉ
     for (const [seat, p] of team.entries()) {
       if (p !== host) await p.room.enter(`Bạn ${p.id}`);
       await p.room.takeSeat(seat);
-      await p.room.ready();
+      if (p !== host) await p.room.ready();
     }
     let view = await host.room.start(opening.lastMatch);
     const words = await Promise.all(team.map(async (p) => handOf(await p.room.view())?.word));
@@ -318,7 +397,7 @@ it.each([3, 12])("bàn %i người, khán giả, đủ phiếu và kết quả h
     for (const [seat, p] of players.entries()) {
       if (p !== host) await p.room.enter(`Bạn ${p.id}`);
       await p.room.takeSeat(seat);
-      await p.room.ready();
+      if (p !== host) await p.room.ready();
     }
     await viewer.room.enter("Quan sát", RoomRole.OBSERVER);
     await expect(viewer.room.takeSeat(12)).rejects.toThrow();

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { audioState, observeAudio } from "./audio-probe.js";
+import { startAfterHandover } from "./host-start.js";
 import { playWhiteRound } from "./white-round.js";
 
 // Cần chỉ định đích rõ ràng. Không tạo tài khoản khách bên ngoài khi chạy bộ kiểm tra mặc định.
@@ -127,8 +128,14 @@ if (origin) {
         await mobile.locator("#try-buzz").click();
         await shot("nhac-luot");
         await mobile.getByRole("button", { name: "Đóng nhắc lượt" }).click();
-        for (const p of group) await p.getByRole("button", { name: "Sẵn sàng", exact: true }).click();
-        await page.getByRole("button", { name: "Bắt đầu", exact: true }).click();
+        if (process.env.BZN_GAMES_QA_HANDOVER === "1") {
+          await startAfterHandover(page, mobile, third);
+        } else {
+          await expect(page.getByRole("button", { name: "Sẵn sàng", exact: true })).toHaveCount(0);
+          for (const p of [mobile, third]) await p.getByRole("button", { name: "Sẵn sàng", exact: true }).click();
+          await expect(page.locator("#start-left")).toBeVisible();
+          await page.getByRole("button", { name: "Bắt đầu", exact: true }).click();
+        }
         await expect(page.locator(".chat-notice").filter({ hasText: "Bình đã vào phòng" })).toHaveCount(1);
         await expect(
           page.locator(".chat-notice").filter({ hasText: "3 người chơi · 2 Dân · 1 Gián điệp · 0 Mr. White" }),

@@ -186,6 +186,97 @@ class JournalSchemaTest {
         }
     }
 
+    private static long control(Statement s, int room, long user, String action) throws SQLException {
+        return scalar(s, """
+                SELECT bzn_hosted_act(room_id,user_id,'%s',0,'PLAYER',NULL,NULL,0,NULL,'',false,
+                    (user_id-1)::int,membership_id)
+                FROM hosted_member WHERE room_id=%d AND user_id=%d
+                """.formatted(action, room, user));
+    }
+
+    private static long startDeadline(Statement s, int room) throws SQLException {
+        return scalar(s, "SELECT floor(extract(epoch FROM start_deadline)*1000) FROM hosted_room WHERE room_id=" + room);
+    }
+
+    @Test
+    void onlyOptedInRoomsCountDownAndStartResetsClock() throws Exception {
+        try (var c = connect(); var s = c.createStatement()) {
+            for (int room : List.of(95921, 95922)) {
+                hosted(s, room);
+                if (room == 95922) s.execute("UPDATE hosted_room SET host_start_min=3 WHERE room_id=95922");
+                for (int i = 1; i <= 3; i++) assertThat(control(s, room, i, "TAKE_SEAT")).isZero();
+                assertThat(control(s, room, 2, "READY")).isZero();
+                assertThat(startDeadline(s, room)).isZero();
+                assertThat(control(s, room, 3, "READY")).isZero();
+            }
+            assertThat(startDeadline(s, 95921)).isZero();
+            assertThat(control(s, 95921, 1, "START")).isEqualTo(13);
+            long due = startDeadline(s, 95922);
+            assertThat(due).isPositive();
+            assertThat(control(s, 95922, 2, "READY")).isZero();
+            assertThat(control(s, 95922, 1, "STAY")).isZero();
+            assertThat(control(s, 95922, 4, "EXIT")).isZero();
+            assertThat(startDeadline(s, 95922)).isEqualTo(due);
+            assertThat(control(s, 95922, 2, "UNREADY")).isZero();
+            assertThat(startDeadline(s, 95922)).isZero();
+            assertThat(control(s, 95922, 1, "START")).isEqualTo(13);
+            assertThat(control(s, 95922, 2, "READY")).isZero();
+            assertThat(control(s, 95922, 2, "STAND")).isZero();
+            assertThat(startDeadline(s, 95922)).isZero();
+            assertThat(control(s, 95922, 2, "TAKE_SEAT")).isZero();
+            assertThat(control(s, 95922, 2, "READY")).isZero();
+            assertThat(startDeadline(s, 95922)).isPositive();
+            assertThat(control(s, 95922, 1, "START")).isZero();
+            assertThat(startDeadline(s, 95922)).isZero();
+            s.execute("SELECT bzn_hosted_expire(95922); SELECT bzn_hosted_end(95922,1,'STOPPED')");
+            assertThat(startDeadline(s, 95922)).isZero();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_member WHERE room_id=95922 AND ready AND user_id=1")).isOne();
+        }
+    }
+
+    @Test
+    void lateStartAndConcurrentSweepHandOverOnceWithoutRemovingAnyone() throws Exception {
+        try (var c = connect(); var s = c.createStatement()) {
+            int room = 95923;
+            hosted(s, room);
+            s.execute("UPDATE hosted_room SET host_start_min=3,last_notice_id=0 WHERE room_id=95923");
+            for (int i = 1; i <= 3; i++) assertThat(control(s, room, i, "TAKE_SEAT")).isZero();
+            assertThat(control(s, room, 2, "READY")).isZero();
+            assertThat(control(s, room, 3, "READY")).isZero();
+            s.execute("""
+                    INSERT INTO hosted_invite(room_id,target_id,role,expires_at)
+                      VALUES(95923,9,'PLAYER',now()+interval '1 hour');
+                    UPDATE hosted_room SET start_deadline=now()-interval '1 ms' WHERE room_id=95923
+                    """);
+            c.setAutoCommit(false);
+            s.execute("SELECT bzn_hosted_lock(95923)");
+            var sweep = CompletableFuture.runAsync(() -> {
+                try (var second = connect(); var other = second.createStatement()) {
+                    other.execute("SELECT bzn_hosted_expire(95923)");
+                } catch (SQLException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            assertThat(control(s, room, 1, "START")).isEqualTo(4);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_match WHERE room_id=95923")).isZero();
+            c.rollback(); // Lệnh START muộn bị hủy ở biên giao dịch. Luồng quét phải tự hoàn tất chuyển quyền.
+            sweep.get(5, TimeUnit.SECONDS);
+            long host = scalar(s, "SELECT host_id FROM hosted_room WHERE room_id=95923");
+            assertThat(host).isIn(2L, 3L);
+            long due = startDeadline(s, room);
+            assertThat(due).isPositive();
+            s.execute("SELECT bzn_hosted_expire(95923)");
+            assertThat(startDeadline(s, room)).isEqualTo(due);
+            assertThat(scalar(s, "SELECT count(*) FROM chat_message WHERE room_id=95923 AND user_id IS NULL")).isOne();
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_member WHERE room_id=95923 AND ready")).isEqualTo(3);
+            assertThat(scalar(s, "SELECT count(*) FROM hosted_invite WHERE room_id=95923 AND NOT revoked")).isZero();
+            assertThat(control(s, room, 1, "START")).isEqualTo(4);
+            assertThat(control(s, room, host, "START")).isZero();
+            assertThat(startDeadline(s, room)).isZero();
+            c.commit();
+        }
+    }
+
     private static void hosted(Statement s, int room) throws SQLException {
         s.execute("""
                 INSERT INTO node_lease(node_id,cell,expires_at) VALUES('owner-%1$d','test',now()+interval '1 hour');

@@ -372,6 +372,8 @@ message RoomView {
   repeated uint64 voice_players = 21;
   // Mốc đồng bộ lịch sử khi phòng có thông báo mới.
   uint64 last_notice_id = 22;
+  // Mốc máy chủ chuyển quyền bắt đầu. Bằng 0 khi chưa đủ điều kiện hoặc đang chơi.
+  uint64 start_deadline_ms = 23;
 }
 message RoomMembership {
   string membership_id = 1;

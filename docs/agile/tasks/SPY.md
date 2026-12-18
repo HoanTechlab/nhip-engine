@@ -155,3 +155,15 @@ Mục tiêu là để cả nhóm nắm số lượng từng vai ngay khi bắt �
 | Phòng riêng qua tên miền thật | Sáu khách vào bằng vé mời. Cả nhóm thấy 4 Dân, 1 Gián điệp và 1 Mr. White. Sau 6 phiếu và hết thời gian bầu, chỉ Mr. White được đoán. Đoán đúng nhận 1 điểm, năm người khác nhận 0. Chat báo khi có người rời. |
 | Ván nhỏ và thoại | Ván ba người hiển thị 2 Dân, 1 Gián điệp và 0 Mr. White. Ba máy dùng mic mô phỏng kiểm tra quyền nghe, tắt mic và ngắt cuộc gọi. Chưa đánh giá âm thanh qua mic vật lý trong đợt này. |
 | Nút bầu trên điện thoại | Ảnh chụp màn hình 390 px phát hiện nền nút Hủy bầu bị đổi khi rê chuột. Đã sửa và kiểm tra lại nền vàng, vùng bấm cao 44 px cho cả bầu chính lẫn bầu phụ. |
+
+## GD-9 · Chủ phòng bắt đầu trong 45 giây ngày 19/12/2026
+
+- Chủ phòng chỉ bấm **Bắt đầu**. Khi có ít nhất ba người ngồi chơi và các ghế ngoài chủ đã sẵn sàng, tất cả thành viên thấy cùng một hạn ở phòng chờ và trong chat. Hủy xác nhận hoặc thiếu ghế thì dừng đếm. Chỉ khởi động lại khi đủ điều kiện.
+- Khi hết hạn, chuyển quyền cho đúng một người chơi khác đã sẵn sàng. Giữ ghế của chủ cũ, hủy vé chưa dùng và ghi một dòng thông báo. Chủ mới có thể bắt đầu ngay trong 45 giây tiếp theo. Không đổi quyền theo đồng hồ này trong ván.
+- [Quyết định 0072](../architecture/decisions/0072-host-start-clock.md) dùng đồng hồ máy chủ cho nhóm chơi vui có bật luật. Gián Điệp bật từ bản 5. [Cách nâng cấp và kiểm tra](../../../deploy/game-hub/README.md#nâng-phòng-từ-luật-4-lên-5).
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Máy chủ và giao diện | Bản dựng Java đạt. Báo cáo ghi nhận 335 bài, trong đó có 26 bài lược đồ dữ liệu và 13 bài luật Gián Điệp. 161 bài kiểm thử trong bộ pnpm đạt. Kiểm tra định dạng, kiểu và giao thức đạt. |
+| Tích hợp | Cả 6 bài Gián Điệp đạt. Máy chủ phát sự kiện đổi chủ dù không ai đọc trạng thái trong 45 giây. Lệnh của chủ cũ và vé chưa sử dụng đều bị từ chối. |
+| Trình duyệt | Ba phiên Chromium với hai màn hình hẹp thử hủy rồi sẵn sàng lại. Đủ 45 giây, chủ mới bắt đầu ngay. Sau biểu quyết dừng, chỉ ghế chủ tự sẵn sàng. Rời phòng khi còn hai người dừng đồng hồ. |

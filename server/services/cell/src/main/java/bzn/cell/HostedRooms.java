@@ -171,10 +171,14 @@ public final class HostedRooms implements AutoCloseable {
                 if (op == RoomOperation.ROOM_OPERATION_CREATE) {
                     var binding = rules.get(room);
                     boolean notices = binding != null && binding.rules() instanceof StateRules.Notices;
+                    int minimum = binding != null && binding.rules() instanceof StateRules.HostStart policy
+                            ? policy.minimumPlayers() : 0;
                     try (var q = query(c, """
-                            UPDATE hosted_room SET last_notice_id=CASE WHEN ? THEN 0 END
+                            UPDATE hosted_room h SET last_notice_id=CASE WHEN ? THEN 0 END, start_deadline=NULL,
+                                host_start_min=CASE WHEN h.season='' AND NOT EXISTS(
+                                    SELECT FROM duel_table t WHERE t.room_id=h.room_id) THEN nullif(?,0) END
                             WHERE room_id=? AND bzn_hosted_lock(room_id)
-                            """, notices, room)) {
+                            """, notices, minimum, room)) {
                         q.executeUpdate();
                     }
                 }
@@ -482,12 +486,13 @@ public final class HostedRooms implements AutoCloseable {
         try (var q = query(c, """
                 SELECT h.host_id,h.idle_seconds,h.invite_only,s.capacity,h.last_match,
                        EXISTS(SELECT FROM duel_table WHERE room_id=h.room_id),h.season,
-                       h.team_count,h.replay_days,h.active,h.last_notice_id
+                       h.team_count,h.replay_days,h.active,h.last_notice_id,
+                       floor(extract(epoch FROM h.start_deadline)*1000)::bigint
                 FROM hosted_room h JOIN room_seating s USING(room_id) WHERE h.room_id=?
                 """, room); var r = q.executeQuery()) {
             r.next();
             playing = r.getBoolean(10);
-            if (!history) view.setLastNoticeId(r.getLong(11));
+            if (!history) view.setLastNoticeId(r.getLong(11)).setStartDeadlineMs(r.getLong(12));
             view.setHost(r.getLong(1)).setIdleSeconds(r.getInt(2)).setInviteOnly(r.getBoolean(3))
                     .setCapacity(r.getInt(4)).setLastMatch(r.getLong(5)).setWallet(r.getBoolean(6))
                     .setSeason(r.getString(7)).setMode(mode(r.getBoolean(6), r.getString(7)))

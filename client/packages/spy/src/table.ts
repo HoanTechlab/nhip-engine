@@ -66,9 +66,13 @@ function roster(s: Screen, board?: Board) {
     const active = board?.active.includes(id);
     const speaker = playing?.turnPlayer === id;
     const state = !playing
-      ? m.ready
-        ? "Sẵn sàng"
-        : "Đang chờ"
+      ? id === view.host
+        ? view.startDeadlineMs
+          ? "Có thể bắt đầu"
+          : "Đợi người chơi"
+        : m.ready
+          ? "Sẵn sàng"
+          : "Đang chờ"
       : !active
         ? "Đã bị loại"
         : speaker
@@ -94,7 +98,7 @@ function roster(s: Screen, board?: Board) {
         : action(s, "Mời ra", () => room.kick(id, view.lastMatch), "small bare");
       b.title = playing ? "Thực hiện sau khi hết ván" : "Mời người này rời phòng";
       row.append(b);
-    } else if (!playing && m.ready) row.append(node("strong", "✓", "check"));
+    } else if (!playing && m.ready && id !== view.host) row.append(node("strong", "✓", "check"));
     list.append(row);
   }
   for (const m of view.members.filter((m) => !m.seated)) {
@@ -105,7 +109,10 @@ function roster(s: Screen, board?: Board) {
         wrap(
           "who",
           node("strong", person(s, m.userId)),
-          node("small", m.role === RoomRole.OBSERVER ? "Khán giả" : "Đợi ghế"),
+          node(
+            "small",
+            (m.userId === view.host ? "Chủ phòng · " : "") + (m.role === RoomRole.OBSERVER ? "Khán giả" : "Đợi ghế"),
+          ),
         ),
       ),
     );
@@ -117,7 +124,10 @@ function lobby(s: Screen) {
   const { me, view, room } = s;
   const mine = view.members.find((m) => m.userId === me);
   const group = seats(view);
-  const ready = group.filter((m) => m.ready).length;
+  const host = me === view.host;
+  const guests = group.filter((m) => m.userId !== view.host);
+  const ready = guests.filter((m) => m.ready).length;
+  const canStart = view.startDeadlineMs > 0n;
   const waiting = wrap("panel welcome");
   const result = s.result;
   if (result) {
@@ -152,20 +162,24 @@ function lobby(s: Screen) {
     }
   } else {
     waiting.append(
-      label("PHÒNG CHỜ"),
-      node("h2", "Tập hợp đồng đội"),
-      node(
-        "p",
-        me === view.host
-          ? "Gửi liên kết phòng cho bạn bè. Khi có đủ 3 người, tất cả hãy chọn sẵn sàng."
-          : "Mỗi người ngồi ghế cần xác nhận sẵn sàng trước khi chủ phòng mở ván.",
-      ),
+      label(host ? "BẠN LÀ CHỦ PHÒNG" : "PHÒNG CHỜ"),
+      node("h2", canStart ? "Mọi người đã sẵn sàng" : "Tập hợp đồng đội"),
     );
+    if (!canStart)
+      waiting.append(
+        node(
+          "p",
+          host
+            ? "Khi có ít nhất 3 người chơi và những người khác đã sẵn sàng, bạn có 45 giây để bắt đầu."
+            : mine?.seated
+              ? "Chọn Sẵn sàng khi bạn muốn chơi. Chủ phòng sẽ bắt đầu ván."
+              : "Cần ít nhất 3 người ngồi chơi để bắt đầu.",
+        ),
+      );
   }
   const buttons = wrap("row buttons");
   if (mine?.seated) {
-    if (s.solo && !mine.ready && group.length === 4) buttons.append(action(s, "Chơi lại", s.replay, "primary"));
-    else
+    if (!host)
       buttons.append(
         action(
           s,
@@ -178,19 +192,32 @@ function lobby(s: Screen) {
     const seat = freeSeat(view);
     if (seat !== undefined) buttons.append(action(s, "Ngồi vào ghế", () => room.takeSeat(seat), "primary"));
   } else waiting.append(note("Bạn là khán giả. Chỉ người tham gia ván mới xem được kết quả."));
-  if (me === view.host) {
+  if (host) {
     if (s.bot && group.length < view.capacity && (!s.solo || group.length < 4))
       buttons.append(action(s, "+ Thêm máy", s.bot));
-    if (!s.solo || group.length !== 4 || mine?.ready) {
+    if (s.solo && group.length === 4) buttons.append(action(s, "Chơi lại", s.replay, "primary"));
+    else {
       const begin = action(s, "Bắt đầu", () => room.start(view.lastMatch), "primary");
-      begin.disabled = ready < 3 || ready !== group.length;
+      begin.id = "start-match";
+      begin.disabled = !canStart;
       buttons.append(begin);
     }
   }
-  if (!s.solo || !result)
+  if (!s.solo && canStart) {
+    const clock = node("span", "", "clock");
+    clock.id = "start-left";
+    clock.setAttribute("role", "timer");
+    const prompt = node("strong", host ? "Đến lượt bạn bắt đầu" : `Chờ ${person(s, view.host)} bắt đầu`);
+    prompt.setAttribute("role", "status");
     waiting.append(
-      note(`${ready}/${group.length} sẵn sàng${group.length < 3 ? ` · Cần thêm ${3 - group.length} người` : ""}`),
+      wrap("start-window", prompt, clock),
+      node("p", "Hết giờ, quyền chủ phòng sẽ chuyển cho người chơi khác.", "start-hint"),
     );
+  } else if (!s.solo) {
+    const count = guests.length ? `${ready}/${guests.length} người đã sẵn sàng (trừ chủ phòng)` : "";
+    const missing = group.length < 3 ? `Cần thêm ${3 - group.length} người` : "";
+    waiting.append(note([count, missing].filter(Boolean).join(" · ")));
+  }
   waiting.append(buttons);
   return wrap("grid waiting", roster(s), waiting);
 }
@@ -454,6 +481,16 @@ function ballot(s: Screen, match: RoomMatch) {
   return row;
 }
 export function tick(room: HostedRoom, view: RoomView, now: number) {
+  const start = document.getElementById("start-left");
+  if (start && !view.current) {
+    const seconds = Math.max(0, Math.ceil((Number(view.startDeadlineMs) - now) / 1000));
+    start.textContent = `${seconds}s`;
+    start.classList.toggle("urgent", seconds <= 7);
+    const begin = document.querySelector<HTMLButtonElement>("#start-match");
+    if (begin) begin.disabled = seconds === 0;
+    const chatClock = document.getElementById("chat-clock");
+    if (chatClock) chatClock.textContent = start.textContent;
+  }
   const clock = document.getElementById("clock");
   if (view.current && clock) {
     const ms = Math.max(0, room.remainingMs(view.current) ?? 0);
