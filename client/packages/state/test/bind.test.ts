@@ -33,6 +33,21 @@ const b = (currency: number, amount: number, version: number) => ({
 });
 
 describe("bindConnection", () => {
+  it("không xóa ví khi chỉ đồng bộ phòng và xóa giá trị cũ khi đổi người chơi", () => {
+    const conn = new FakeConn();
+    const balances = new BalanceStore();
+    const off = bindConnection(conn as unknown as BindableConnection, { balances });
+    conn.fire("authenticated", { userId: BigInt(42), sessionId: "s1" });
+    conn.fire("balances", { balances: [b(1, 137, 2)] });
+    conn.fire("disconnected", {});
+    conn.fire("resynced", { balances: [], balancesSkipped: true, snapshots: [] });
+    expect(balances.current(1)?.amount).toBe(BigInt(137));
+    expect(balances.needsSync.get()).toBe(true);
+    conn.fire("authenticated", { userId: BigInt(43), sessionId: "s2" });
+    expect(balances.current(1)).toBeUndefined();
+    off();
+  });
+
   it("nối sự kiện, mất kết nối, resumed, resynced, balances và trạng thái vào kho", () => {
     const conn = new FakeConn();
     const balances = new BalanceStore();

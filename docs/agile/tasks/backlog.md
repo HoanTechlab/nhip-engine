@@ -5,6 +5,7 @@
 
 | Hạng mục lõi | Bản tích hợp | Kết quả và việc còn lại |
 | --- | --- | --- |
+| HUB-1 · Tài khoản sảnh chung | [Quyết định 0074](../architecture/decisions/0074-player-account.md) | [Đã phát hành đăng ký, đăng nhập và đăng xuất](GAME-HUB-LOBBY.md). Một mã người chơi cho sảnh, phòng và ví. Đã kiểm tra sổ trên cụm thử riêng. Chưa kết nối dịch vụ ví với trang công khai. |
 | GD-1–4 · Gián điệp | [Kế hoạch trò chơi](SPY.md) | [Chạy thử giao diện và máy chủ](../../SPY.md). Chơi với máy hoặc nhóm 4–8 người, khán giả, suy luận, phiếu kín và lật bài. Chưa mở dịch vụ công khai. |
 | K2–K7 · Đồng hồ, đầu vào thời gian thực và vận hành | [ADR-0064](../architecture/decisions/0064-match-clock.md) | [Kiểm lượt, đo nhịp và chuyển chủ](../sprints/ENGINE-CLOCK-2026-12-16.md). [Chấm bằng chứng L1–L4 và F1–F3](../../ENGINE-QUALIFICATION.md). K7 vẫn mở cho hạ tầng đích. |
 | K2–K7 · Ghép theo trình độ, chat đội và phát lại | [ADR-0063](../architecture/decisions/0063-ranked-team-replay.md) | [Kiểm thử quyền, tranh chấp, sổ ví và chạy bền](../sprints/ENGINE-COMPETITION-2026-12-16.md). Đạt hai giờ với 128 kết nối, 57.600 lượt, 0 từ chối và 0 lệch sổ ở nhịp 8 lượt mỗi giây. [Cách tích hợp](../../LOBBY.md#ghép-đối-thủ-theo-trình-độ). |

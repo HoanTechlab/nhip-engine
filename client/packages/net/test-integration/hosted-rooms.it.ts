@@ -256,7 +256,7 @@ it("32 thành viên qua hai cổng, hai thiết bị chung chủ và hết hạn
   const owner = new HostedRoom(a, free);
   const peers = Array.from({ length: 32 }, (_, index) => {
     const user = index === 0 ? 21 : 100 + index;
-    const connection = makeClient(h, user, [h.url(index % 2 ? "A" : "B")], { wallet: false }).conn;
+    const connection = makeClient(h, user, [h.url(index % 2 ? "A" : "B")], { autoSyncBalances: false }).conn;
     const room = new HostedRoom(connection, free);
     return { connection, user, room };
   });

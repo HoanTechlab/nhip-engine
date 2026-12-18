@@ -614,6 +614,25 @@ describe("đồng hồ server", () => {
 });
 
 describe("trở lại tiền cảnh", () => {
+  it("bỏ qua đồng bộ tự động khi chơi vẫn cho người chơi chủ động xem cùng ví", async () => {
+    const r = makeRig();
+    const conn = r.make({ autoSyncBalances: false });
+    const resynced: ResyncedEvent[] = [];
+    conn.on("resynced", (event) => resynced.push(event));
+    conn.start();
+    await tick();
+    await conn.onForeground();
+    expect(conn.state).toBe("ready");
+    expect(resynced[0]?.balancesSkipped).toBe(true);
+    expect(r.a.received.map((x) => x.op)).not.toContain(WalletOp.BALANCES_GET);
+    r.net.world.set(USER, Currency.VIN, 77, false);
+    const request = conn.getBalances();
+    await tick();
+    expect((await request).find((b) => b.currency === Currency.VIN)?.amount).toBe(77n);
+    expect(r.a.received.map((x) => x.op)).toContain(WalletOp.BALANCES_GET);
+    conn.stop();
+  });
+
   it("lấy lại số dư mọi loại tiền và phát balances", async () => {
     const r = makeRig();
     r.net.world.set(USER, Currency.VIN, 1, false);

@@ -1,6 +1,22 @@
 # Sảnh chung của Mật Hội
 
-Bản phân tích ngày 18/12/2026. Ưu tiên hiện tại là hoàn tất cuộc gọi trong phòng. Đây là đề xuất cho bước sau, chưa mô tả chức năng đã phát hành.
+Bản phân tích ngày 18/12/2026, cập nhật 19/12/2026. Đợt này ưu tiên đăng nhập, đăng ký và dùng một tài khoản cho mọi trò theo [quyết định 0074](../architecture/decisions/0074-player-account.md). Các đề xuất chat sảnh chung, bạn bè và danh mục động vẫn thuộc các đợt sau.
+
+## Tài khoản tại trang chủ
+
+- Vào chơi ngay với tư cách khách hoặc mở hộp đăng nhập, đăng ký từ thanh đầu trang. Tên đăng nhập dài 3–16 ký tự, mật khẩu dài 12–256 ký tự, biệt danh tùy chọn.
+- Đăng ký thành công mở phiên ngay. Sảnh hiển thị biệt danh và tùy chọn đăng xuất. Tải lại trang, vào Gián Điệp và làm mới phiên đều dùng chung mã người chơi. Không lưu mật khẩu hoặc mã truy cập trong bộ nhớ lâu dài của trang.
+- Tài khoản là chủ ví xuyên suốt các trò. Điểm trong Gián Điệp không tạo giao dịch. Cụm web độc lập chưa nối sổ ví. Kiểm tra số dư thực hiện trên kho thử tạm bằng dịch vụ ví của engine.
+- [Bài thử trình duyệt](../../../client/packages/lobby/browser/account.spec.ts) kiểm tra tên trùng, mật khẩu sai, xác nhận mật khẩu, dùng lại phiên, phòng riêng, gia hạn khi đang chơi, đăng xuất liên thẻ và đường vào của khách. Đối chiếu các kịch bản trong [hướng dẫn phát hành](../../../deploy/game-hub/README.md).
+
+## Kết quả HUB-1 ngày 19/12/2026
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Tài khoản và ví | 8 bài kiểm tra định danh đạt. Trong kho tạm, sau khi ghi có 137 VIN, đăng nhập và gia hạn, số dư vẫn là 137 VIN và 0 XU. Tài khoản thứ hai không đổi. |
+| Trình duyệt trên cụm dùng một lần | Chromium, Firefox và WebKit đều qua luồng đăng ký, vào phòng riêng, gia hạn ngay trong phòng, đăng xuất liên thẻ và đăng nhập lại. WebKit từng bỏ lỡ thông báo từ bộ nhớ cục bộ. Dùng thêm kênh thông báo trực tiếp giữa các thẻ và kiểm tra lại trên cả ba. |
+| Web công khai | Đối chiếu tệp phát hành, kiểm tra nguồn yêu cầu và hiển thị biểu mẫu ở các chiều rộng 320, 390, 1280 điểm ảnh. Hai khách vào phòng riêng bằng liên kết mời rồi rời phòng. Không tạo tài khoản thử trên trang công khai. |
+| Kiểm tra hồi quy | Bản dựng Java đạt. Bài chuyển quyền sang máy chủ dự phòng từng quá hạn khi chạy chung tải, đạt khi chạy lại riêng bộ dựng. Kiểm tra mã, kiểu dữ liệu, bài thử máy khách và tương thích giao thức đều đạt. |
 
 ## Mục đích lần ghé đầu
 
@@ -20,7 +36,7 @@ Mật Hội nên mở thẳng sảnh ở trang chủ. Giữ nền đêm, một t
 ## Thứ tự triển khai đề xuất
 
 1. Thay danh mục tĩnh bằng sảnh dùng kết nối của engine. Cùng một phiên cho trang chủ và game. Danh mục nhận cấu hình riêng để mở rộng game mà không sao chép xác thực hoặc chat.
-2. Duy trì phiên khách trong bộ nhớ trong lúc chuyển màn hình. Không lưu khóa đăng nhập vào bộ nhớ lâu dài của trình duyệt. Nối đăng nhập, đăng ký, xác minh và đăng xuất với dịch vụ định danh riêng của game. Ở cụm hiện tại, mã một lần chỉ vào hộp thư nội bộ. Cần kênh chuyển mã thực tới chủ tài khoản trước khi công bố đăng nhập thành viên. Không đưa hộp thư nội bộ ra Internet hay dùng tài khoản quản trị Hub.
+2. Duy trì phiên khách trong bộ nhớ. Với người đã đăng ký, dùng phiên của tài khoản nền tảng. Xác minh email hoặc điện thoại và khôi phục mật khẩu cần kênh chuyển mã thực. Giữ hộp thư thử nghiệm và tài khoản quản trị Hub ngoài sảnh công khai.
 3. Dùng chat sảnh chung, tách chat phòng theo quyền. Xử lý gửi lặp, mất kết nối, người bị hạn chế, báo cáo và chặn quấy rối. Không hiển thị số người trực tuyến hoặc số phòng nếu dữ liệu không đáng tin.
 4. Khi có thêm game, thử tìm kiếm và bộ lọc theo số người, thể loại và hình thức chơi. Khi danh mục chỉ có một trò, không thêm thẻ trống hoặc mục chưa mở.
 

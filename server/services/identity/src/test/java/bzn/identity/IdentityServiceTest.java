@@ -4,8 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import bzn.cell.PlayerWalletRoutes;
+import bzn.core.id.Uuid7Generator;
 import bzn.core.time.Clock;
 import bzn.wallet.WalletSchema;
+import bzn.wallet.api.AccountIds;
+import bzn.wallet.api.WalletRequest;
+import bzn.wallet.api.WalletStatus;
 import bzn.wallet.pg.PgWalletService;
 import io.nats.client.Nats;
 import com.nimbusds.jose.jwk.Curve;
@@ -77,6 +81,53 @@ class IdentityServiceTest {
     private IdentityService service() {
         return new IdentityService(ds, time::get, (user, id, code) -> codes.put(id, code), OTP_KEY, keys, "test",
                 IdentityService.ISSUER, IdentityService.AUDIENCE);
+    }
+
+    @Test
+    void lobbyLoginAndRefreshUseTheRegisteredIdAcrossSessions() throws Exception {
+        var identity = service();
+        var registered = identity.registerWithPassword("Mai_88", PASSWORD, "  Mai Anh ");
+        var profile = registered.account();
+        assertThat(profile.username()).isEqualTo("mai_88");
+        assertThat(profile.nickname()).isEqualTo("Mai Anh");
+        assertThat(bzn.core.id.GuestIds.isGuest(Long.parseLong(profile.userId()))).isFalse();
+        assertThat(SignedJWT.parse(registered.accessToken()).getJWTClaimsSet().getSubject()).isEqualTo(profile.userId());
+        assertThat(identity.currentProfile(registered.refreshToken())).isEqualTo(profile);
+        rejects(IdentityService.Error.ACCOUNT_EXISTS, () -> identity.registerWithPassword("mai_88", PASSWORD, ""));
+        rejects(IdentityService.Error.INVALID_CREDENTIALS, () -> identity.login("mai_88", PASSWORD));
+        rejects(IdentityService.Error.INVALID_REFRESH, () -> identity.refresh(registered.refreshToken()));
+        var rotated = identity.refresh(registered.refreshToken(), true);
+        assertThat(rotated.account()).isEqualTo(profile);
+        assertThat(identity.currentProfile(registered.refreshToken())).isNull();
+        var second = service().loginWithPassword("MAI_88", PASSWORD);
+        assertThat(second.account()).isEqualTo(profile);
+        identity.logout(rotated.refreshToken());
+        assertThat(identity.currentProfile(rotated.refreshToken())).isNull();
+        assertThat(identity.currentProfile(second.refreshToken())).isEqualTo(profile);
+        rejects(IdentityService.Error.INVALID_REFRESH, () -> identity.refresh(rotated.refreshToken(), true));
+        time.addAndGet(IdentityService.SESSION_TTL);
+        assertThat(identity.currentProfile(second.refreshToken())).isNull();
+    }
+
+    @Test
+    void passwordLoginIsIsolatedFromOtpAndRateLimitedAcrossProcesses() {
+        var identity = service();
+        var attempt = identity.register("with.otp", PASSWORD);
+        rejects(IdentityService.Error.INVALID_CREDENTIALS, () -> identity.loginWithPassword("with.otp", PASSWORD));
+        var otp = identity.verify(attempt.challengeId(), codes.get(attempt.challengeId()));
+        rejects(IdentityService.Error.INVALID_REFRESH, () -> identity.refresh(otp.refreshToken(), true));
+        assertThat(identity.currentProfile(otp.refreshToken())).isNull();
+        assertThat(identity.refresh(otp.refreshToken()).account()).isNull();
+        rejects(IdentityService.Error.INVALID_INPUT, () -> identity.registerWithPassword("abc", "short", ""));
+        rejects(IdentityService.Error.INVALID_INPUT, () -> identity.registerWithPassword("abc", PASSWORD, "a\nb"));
+        var profile = identity.registerWithPassword("happy", PASSWORD, "").account();
+        assertThat(profile.nickname()).isEqualTo("happy");
+        for (int i = 0; i < 6; i++)
+            rejects(IdentityService.Error.INVALID_CREDENTIALS, () -> identity.loginWithPassword("happy", PASSWORD + "x"));
+        var restarted = service();
+        rejects(IdentityService.Error.LOGIN_THROTTLED, () -> restarted.loginWithPassword("happy", PASSWORD));
+        time.addAndGet(60_001);
+        assertThat(restarted.loginWithPassword("happy", PASSWORD).account()).isEqualTo(profile);
     }
 
     @Test
@@ -164,6 +215,28 @@ class IdentityServiceTest {
                 assertThat(identity.refresh(grant.refreshToken()).accessToken()).isNotEmpty();
                 assertThat(wallet.balances(user).get()).isEqualTo(balances);
                 assertThat(attempts.get()).isEqualTo(3);
+
+                var playerAccount = identity.registerWithPassword("mai.wallet", PASSWORD, "Mai");
+                long sharedId = Long.parseLong(playerAccount.account().userId());
+                assertThat(sharedId).isNotEqualTo(user);
+                // Tạo bút toán đối ứng trong CSDL thử, không cần game hay phòng nào.
+                try (var c = wallets.getConnection();
+                     var q = c.prepareStatement("SELECT bzn_wallet_open_aggregate(?,1,1,true)")) {
+                    q.setInt(1, AccountIds.EXTERNAL);
+                    q.execute();
+                }
+                var credit = new WalletRequest.Credit(Uuid7Generator.system().next(), sharedId, 1,
+                        AccountIds.external(1, 1), 137);
+                assertThat(wallet.submit(credit).get().status()).isEqualTo(WalletStatus.OK);
+                var shared = wallet.balances(sharedId).get();
+                assertThat(shared).extracting(b -> b.currency()).containsExactly(1, 2);
+                assertThat(shared).extracting(b -> b.available()).containsExactly(137L, 0L);
+                var samePlayer = identity.loginWithPassword("MAI.wallet", PASSWORD);
+                assertThat(SignedJWT.parse(samePlayer.accessToken()).getJWTClaimsSet().getSubject())
+                        .isEqualTo(Long.toString(sharedId));
+                assertThat(identity.refresh(samePlayer.refreshToken(), true).account()).isEqualTo(playerAccount.account());
+                assertThat(wallet.balances(sharedId).get()).isEqualTo(shared);
+                assertThat(wallet.balances(user).get()).isEqualTo(balances);
                 rejects(IdentityService.Error.INVALID_OTP, () -> identity.verify(id, codes.get(id)));
             } finally {
                 nats.close();

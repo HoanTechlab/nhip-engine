@@ -22,6 +22,7 @@ export interface BindableConnection {
     event: "resynced",
     handler: (e: {
       balances: readonly BalanceLike[];
+      balancesSkipped?: boolean;
       snapshots: readonly RoomSnapshotLike[];
       failedRooms?: readonly Int64Like[];
     }) => void,
@@ -103,7 +104,7 @@ export function bindConnection(conn: BindableConnection, opts: BindOptions): () 
   if (rooms) offs.push(conn.on("roomSnapshot", (e) => rooms.applySnapshot(e.snapshot)));
   offs.push(
     conn.on("resynced", (e) => {
-      balances.applySnapshot(e.balances);
+      if (!e.balancesSkipped) balances.applySnapshot(e.balances);
       if (rooms) {
         for (const s of e.snapshots) rooms.applySnapshot(s);
         for (const r of e.failedRooms ?? []) rooms.remove(r);

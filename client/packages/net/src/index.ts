@@ -34,4 +34,10 @@ export {
 export { defaultSocketFactory, defaultTimers, type SocketFactory, type SocketLike, type Timers } from "./socket.js";
 export { type KeyValueStorage, MemoryStorage } from "./storage.js";
 export { TableKit } from "./table-kit.js";
-export { type IdentityChallenge, IdentityError, WebIdentity } from "./web-identity.js";
+export {
+  type IdentityChallenge,
+  IdentityError,
+  onAccountChange,
+  type PlayerAccount,
+  WebIdentity,
+} from "./web-identity.js";

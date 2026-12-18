@@ -30,6 +30,7 @@ public final class IdentityHttpServer implements AutoCloseable {
     private final String allowedOrigin;
     private final boolean secureCookie;
     private final boolean guests;
+    private final boolean passwordLogin;
     private final HttpServer server;
     private final ThreadPoolExecutor executor;
 
@@ -40,6 +41,12 @@ public final class IdentityHttpServer implements AutoCloseable {
 
     public IdentityHttpServer(IdentityService identity, Clock clock, int port, String allowedOrigin,
                               boolean secureCookie, boolean guests) throws IOException {
+        this(identity, clock, port, allowedOrigin, secureCookie, guests, false);
+    }
+
+    IdentityHttpServer(IdentityService identity, Clock clock, int port, String allowedOrigin,
+                       boolean secureCookie, boolean guests, boolean passwordLogin) throws IOException {
+        this.passwordLogin = passwordLogin;
         this.guests = guests;
         validateOrigin(allowedOrigin, secureCookie);
         this.identity = identity;
@@ -81,13 +88,15 @@ public final class IdentityHttpServer implements AutoCloseable {
                     case INVALID_INPUT -> 400;
                     case INVALID_CREDENTIALS, INVALID_OTP, INVALID_REFRESH -> 401;
                     case ACCOUNT_EXISTS -> 409;
-                    case OTP_THROTTLED -> 429;
+                    case OTP_THROTTLED, LOGIN_THROTTLED -> 429;
                 };
                 if (e.reason() == IdentityService.Error.INVALID_REFRESH) {
                     setCookie(exchange, "", 0);
                 }
                 if (e.reason() == IdentityService.Error.OTP_THROTTLED) {
                     exchange.getResponseHeaders().set("Retry-After", Long.toString(IdentityService.OTP_COOLDOWN / 1000));
+                } else if (e.reason() == IdentityService.Error.LOGIN_THROTTLED) {
+                    exchange.getResponseHeaders().set("Retry-After", "60");
                 }
                 json(exchange, status, Map.of("error", e.reason().name()));
             } catch (ParseException | IllegalArgumentException e) {
@@ -123,8 +132,15 @@ public final class IdentityHttpServer implements AutoCloseable {
                 if (guests) authenticate(exchange, path);
                 else json(exchange, 404, Map.of("error", "NOT_FOUND"));
             }
-            case PREFIX + "/register", PREFIX + "/login", PREFIX + "/verify", PREFIX + "/refresh", PREFIX + "/logout" ->
-                    authenticate(exchange, path);
+            case PREFIX + "/account/register", PREFIX + "/account/login", PREFIX + "/account/session" -> {
+                if (passwordLogin) authenticate(exchange, path);
+                else json(exchange, 404, Map.of("error", "NOT_FOUND"));
+            }
+            case PREFIX + "/register", PREFIX + "/login", PREFIX + "/verify" -> {
+                if (!passwordLogin) authenticate(exchange, path);
+                else json(exchange, 404, Map.of("error", "NOT_FOUND"));
+            }
+            case PREFIX + "/refresh", PREFIX + "/logout" -> authenticate(exchange, path);
             default -> json(exchange, 404, Map.of("error", "NOT_FOUND"));
         }
     }
@@ -134,7 +150,7 @@ public final class IdentityHttpServer implements AutoCloseable {
             return;
         }
         List<String> origins = exchange.getRequestHeaders().get("Origin");
-        if ((origins != null && !origins.equals(List.of(allowedOrigin)))
+        if ((passwordLogin && origins == null) || (origins != null && !origins.equals(List.of(allowedOrigin)))
                 || "cross-site".equals(exchange.getRequestHeaders().getFirst("Sec-Fetch-Site"))) {
             json(exchange, 403, Map.of("error", "ORIGIN_DENIED"));
             return;
@@ -163,7 +179,17 @@ public final class IdentityHttpServer implements AutoCloseable {
                     identity.login(string(data, "username"), string(data, "password")));
             case PREFIX + "/verify" -> grant(exchange,
                     identity.verify(UUID.fromString(string(data, "challengeId")), string(data, "code")));
-            case PREFIX + "/refresh" -> grant(exchange, identity.refresh(refreshCookie(exchange)));
+            case PREFIX + "/account/register" -> grant(exchange,
+                    identity.registerWithPassword(string(data, "username"), string(data, "password"),
+                            data.containsKey("nickname") ? string(data, "nickname") : ""));
+            case PREFIX + "/account/login" -> grant(exchange,
+                    identity.loginWithPassword(string(data, "username"), string(data, "password")));
+            case PREFIX + "/account/session" -> {
+                var profile = identity.currentProfile(refreshCookie(exchange));
+                json(exchange, 200, profile == null ? Map.of("signedIn", false)
+                        : Map.of("signedIn", true, "account", account(profile)));
+            }
+            case PREFIX + "/refresh" -> grant(exchange, identity.refresh(refreshCookie(exchange), passwordLogin));
             case PREFIX + "/logout" -> {
                 identity.logout(refreshCookie(exchange));
                 setCookie(exchange, "", 0);
@@ -200,9 +226,17 @@ public final class IdentityHttpServer implements AutoCloseable {
         json(exchange, 202, Map.of("challengeId", attempt.challengeId().toString(), "expiresIn", attempt.expiresInSeconds()));
     }
 
+    private static Map<String, String> account(IdentityService.Profile profile) {
+        return Map.of("userId", profile.userId(), "username", profile.username(), "nickname", profile.nickname());
+    }
+
     private void grant(HttpExchange exchange, IdentityService.Grant grant) throws IOException {
         setCookie(exchange, grant.refreshToken(), Math.max(0, (grant.refreshExpiresAtMs() - clock.millis()) / 1000));
-        json(exchange, 200, Map.of("accessToken", grant.accessToken(), "accessExpiresAtMs", grant.accessExpiresAtMs()));
+        var body = new java.util.HashMap<String, Object>();
+        body.put("accessToken", grant.accessToken());
+        body.put("accessExpiresAtMs", grant.accessExpiresAtMs());
+        if (grant.account() != null) body.put("account", account(grant.account()));
+        json(exchange, 200, body);
     }
 
     private void setCookie(HttpExchange exchange, String value, long ageSeconds) {

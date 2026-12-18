@@ -35,7 +35,7 @@
 | D · Nối lại và quyền | Người chơi, người xem, người đã loại, người rời rồi trở lại, hai thẻ cùng tài khoản. Trùng mã hành động, phiên cũ, nhắc trùng, gỡ quyền mic, tin nhắn đến sau khi rời. Không có thêm vai, phiếu, lời nhắc hoặc audio ngoài quyền |
 | E · Dữ liệu và phục hồi | Tắt tiến trình trước và sau khi ghi lượt, đổi nút ngay sát hạn, đọc bản lưu cũ, hủy hoặc chơi lại, vô hiệu gói sai. Không rút lại vai, không tính hai lần, không nhận lệnh của ván cũ. Chỉ hiện phần công khai của khung phát lại đúng thời điểm |
 | F · Nối Từ tối giản | Hai và bốn người, không vai và không phiếu. Từ đúng chuyển lượt, từ sai giữ hạn, lặp từ, sai dấu, hết giờ, mất kết nối, đổi phiên bản từ điển giữa hai ván. Cùng một ván luôn xử lý bằng một phiên bản từ điển |
-| G · Cách ly chế độ | Chạy nhóm chơi vui khi ví tắt. Không phát sinh lệnh, bản ghi giữ tiền hoặc bút toán. Khách không thể đổi sang bàn có tiền. So số dư và sổ trước, sau bộ thử tài chính hiện có. Chạy lại đồng thời hai nhóm trên cụm thử |
+| G · Kiểm tra ví chung | Theo [0074](../architecture/decisions/0074-player-account.md), cùng tài khoản đổi trò và phòng vẫn dùng một ví. Ván chơi vui không phát sinh giữ tiền hoặc bút toán. Khách không thể đổi sang bàn có tiền. So số dư và sổ trước, sau bộ thử tài chính hiện có. Chạy lại đồng thời hai nhóm trên cụm thử |
 | H · Ma Sói tối giản | Hai ván cùng ảnh công khai nhưng số lệnh đêm khác nhau. So thông điệp, thông báo, phiên bản, người có lượt, hạn vắng, khung phát lại, lịch sử chat và danh sách thoại tới người không có quyền. Thử cả chủ là Dân, người xem, người đã loại, hai thiết bị sửa mục tiêu cùng lúc và chủ ghi chết sát bình minh. Chỉ các kết quả được luật cho phép mới khác nhau |
 
 ## Sức tải và điều kiện phát hành
