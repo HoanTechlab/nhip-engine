@@ -19,6 +19,48 @@ test.afterAll(async () => {
 
 const click = (p: Page, name: string) => p.getByRole("button", { name, exact: true }).click();
 const fits = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+async function trackBuzz(p: Page) {
+  await p.addInitScript(() => {
+    if (sessionStorage.getItem("qa-no-vibration")) {
+      Object.defineProperty(navigator, "vibrate", { value: undefined });
+      return;
+    }
+    Object.defineProperty(navigator, "vibrate", {
+      value: (pattern: number[]) => {
+        sessionStorage.setItem("qa-buzz", String(Number(sessionStorage.getItem("qa-buzz")) + 1));
+        sessionStorage.setItem("qa-pattern", String(pattern));
+        return true;
+      },
+    });
+  });
+}
+const buzzCount = (p: Page) => p.evaluate(() => Number(sessionStorage.getItem("qa-buzz")));
+
+test("thử nhắc không tự bật rung, ghi nhớ trong thẻ và vẫn nhắc bằng hình nếu máy không rung", async ({ page }) => {
+  await trackBuzz(page);
+  await page.goto(url);
+  await click(page, "Nhắc lượt");
+  const option = page.locator("#turn-buzz");
+  await expect(option).not.toBeChecked();
+  await click(page, "Thử nhắc");
+  await expect(page.locator("#buzz-preview .buzz")).toHaveText("Đến lượt bạn");
+  expect(await buzzCount(page)).toBe(1);
+  expect(await page.evaluate(() => sessionStorage.getItem("qa-pattern"))).toBe("80,65,100");
+  await expect(option).not.toBeChecked();
+  await option.check();
+  await page.reload();
+  await click(page, "Nhắc lượt");
+  await expect(option).toBeChecked();
+  expect(await buzzCount(page)).toBe(1);
+  await option.uncheck();
+  await page.evaluate(() => sessionStorage.setItem("qa-no-vibration", "1"));
+  await page.reload();
+  await click(page, "Nhắc lượt");
+  await expect(option).not.toBeChecked();
+  await expect(page.locator("#buzz-info")).toContainText("chỉ hỗ trợ nhắc trên màn hình");
+  await click(page, "Thử nhắc");
+  await expect(page.locator("#buzz-preview .buzz")).toBeVisible();
+});
 test("màn hẹp, xem từ riêng, nối lại, chơi với ba máy đến lật bài và chơi lại", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto(url);
@@ -99,7 +141,11 @@ test("thảo luận hết giờ tự mở bỏ phiếu kể cả khi người ch
   await expect(page.locator(".welcome")).toBeVisible();
   await click(page, "Rời phòng");
 });
-test("sảnh và phòng tách kênh, lưu lịch sử, báo tin mới và giữ nháp trên điện thoại", async ({ browser, page }) => {
+test("sảnh và phòng tách kênh, lưu lịch sử, báo tin mới và giữ nháp trên điện thoại", async ({
+  browser,
+  browserName,
+  page,
+}) => {
   const phone = await browser.newPage({ viewport: { width: 360, height: 740 } });
   const lobbyText = `Tìm bạn chơi ${Date.now()}`;
   const send = async (p: Page, text: string) => {
@@ -110,10 +156,38 @@ test("sảnh và phòng tách kênh, lưu lịch sử, báo tin mới và giữ 
   try {
     await Promise.all([page.goto(url), phone.goto(url)]);
     await expect(page.locator("#chat-title")).toHaveText("Trò chuyện ở sảnh");
+    const chat = page.locator("#chat");
+    const before = await chat.evaluate((el) => el.clientWidth);
+    await click(page, "Phóng to trò chuyện");
+    expect(await chat.evaluate((el) => el.clientWidth)).toBeGreaterThan(before);
+    expect(await fits(page)).toBe(true);
+    await click(page, "Khôi phục kích thước trò chuyện");
+    await expect(chat).toHaveJSProperty("clientWidth", before);
     await send(page, lobbyText);
     await phone.locator("#chat-toggle").click();
     await expect(phone.locator("#chat-log")).toContainText(lobbyText);
-    await click(phone, "Đóng trò chuyện");
+    await expect(phone.locator("#chat-input")).not.toBeFocused();
+    await click(phone, "Phóng to trò chuyện");
+    await expect(phone.locator("#chat")).toHaveJSProperty("offsetHeight", 740);
+    await phone.keyboard.press("Escape");
+    await expect(phone.locator("#chat")).toBeVisible();
+    await expect(phone.locator("#chat")).not.toHaveClass("large");
+    const drag = async (dy: number) => {
+      const grip = await phone.locator("#chat-grip").boundingBox();
+      if (!grip) throw new Error("Thiếu thanh kéo");
+      const x = grip.x + grip.width / 2,
+        y = grip.y + grip.height / 2;
+      await phone.mouse.move(x, y);
+      await phone.mouse.down();
+      await phone.mouse.move(x, y + dy, { steps: 5 });
+      await phone.mouse.up();
+    };
+    await drag(-100);
+    await expect(phone.locator("#chat")).toHaveClass("large");
+    await drag(120);
+    await expect(phone.locator("#chat")).not.toHaveClass("large");
+    await drag(120);
+    await expect(phone.locator("#chat")).toBeHidden();
     await click(page, "Tạo phòng");
     await page.locator("#confirm-create").click();
     const code = ((await page.locator(".number").textContent()) ?? "").split(" ").at(-1);
@@ -130,24 +204,65 @@ test("sảnh và phòng tách kênh, lưu lịch sử, báo tin mới và giữ 
     await expect(phone.locator("#chat-log img")).toHaveCount(0);
     expect(await fits(phone)).toBe(true);
     await page.locator("#chat-input").fill("Nháp");
+    await click(page, "Phóng to trò chuyện");
+    await click(page, "Đóng trò chuyện");
+    await expect(chat).toBeHidden();
     await send(phone, "Đã vào phòng");
+    await expect(page.locator("#chat-toggle b")).toHaveText("1");
+    await page.locator("#chat-toggle").click();
+    await expect(page.locator("#chat-toggle b")).toBeHidden();
     await expect(page.locator("#chat-log")).toContainText("Đã vào phòng");
     await expect(page.locator("#chat-input")).toHaveValue("Nháp");
     await phone.reload();
     await expect(phone.locator("#chat-toggle")).toContainText("Thảo luận");
     await phone.locator("#chat-toggle").click();
     await expect(phone.locator(".chat-line")).toHaveCount(2);
+    // Mô phỏng phút cuối trên giao diện. Nút xác nhận vẫn gửi lệnh thật tới máy chủ thử nghiệm.
+    await expect(phone.locator("#chat-stay")).toBeHidden();
+    await phone.locator("#stay").evaluate((el) => {
+      el.dataset.expires = String(Date.now() + 30000);
+    });
+    await click(phone, "Tôi vẫn ở đây trong chat");
+    await expect(phone.locator("#chat-stay")).toBeHidden();
+    await expect(phone.locator("#chat")).toBeVisible();
+    if (browserName === "chromium") {
+      await page.setViewportSize({ width: 1200, height: 510 });
+      for (let i = 1; i <= 4; i++) await send(phone, `Gợi ý ${i}. ${"Mọi người nghĩ sao? ".repeat(10)}`);
+      await expect(page.locator(".chat-line")).toHaveCount(6);
+      const log = page.locator("#chat-log");
+      const line = page.locator(".chat-line").nth(1);
+      await line.evaluate((el) => {
+        if (el instanceof HTMLElement && el.parentElement) el.parentElement.scrollTop = el.offsetTop + 3;
+      });
+      const offset = () => line.evaluate((el) => (el as HTMLElement).offsetTop - (el.parentElement?.scrollTop ?? 0));
+      expect(await offset()).toBe(-3);
+      await click(page, "Phóng to trò chuyện");
+      expect(await offset()).toBe(-3);
+      await click(page, "Đóng trò chuyện");
+      await send(phone, "Tin mới khi đang đọc");
+      await expect(page.locator("#chat-toggle b")).toHaveText("1");
+      await page.locator("#chat-toggle").click();
+      expect(await offset()).toBe(-3);
+      await page.locator("#chat-latest").click();
+      expect(await log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+    }
     await click(phone, "Đóng trò chuyện");
     await click(page, "Rời phòng");
     await expect(page.locator("#chat-log")).toContainText(lobbyText);
     await expect(page.locator("#chat-log")).not.toContainText(phrase);
     await expect(page.locator("#chat-input")).toHaveValue("");
   } finally {
+    if (await phone.locator("#chat-close").isVisible()) await click(phone, "Đóng trò chuyện");
     for (const p of [phone, page]) if (await p.locator(".number").isVisible()) await click(p, "Rời phòng");
     await phone.close();
   }
 });
-test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòng và bỏ phiếu", async ({ browser, page }) => {
+test("phòng có mã, nhắc riêng người đến lượt, khán giả, quản lý chủ phòng và bỏ phiếu", async ({
+  browser,
+  page,
+  browserName,
+}) => {
+  await trackBuzz(page);
   await page.goto(url);
   await page.locator("#nickname").fill("An");
   await click(page, "Tạo phòng");
@@ -159,6 +274,7 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
     for (const n of ["Bình", "Chi", "Dũng", "Khán giả"]) {
       const p = await browser.newPage({ reducedMotion: "reduce" });
       others.push(p);
+      await trackBuzz(p);
       await p.goto(`${url}#room=${code}`);
       await expect(p.locator("#code")).toHaveValue(code ?? "");
       await p.locator("#nickname").fill(n);
@@ -170,6 +286,17 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
     const players = [page, ...others.slice(0, 3)];
     const spectator = others[3];
     if (!spectator) throw new Error("Thiếu khán giả");
+    // Ba người chơi và khán giả đều bật nhắc. Người chơi thứ tư giữ mặc định tắt.
+    const viewers = [...players, spectator];
+    const counts = viewers.map(() => 0);
+    await Promise.all(
+      viewers.map(async (p, i) => {
+        if (i === 3) return;
+        await click(p, "Nhắc lượt");
+        await p.locator("#turn-buzz").check();
+        await click(p, "Đóng nhắc lượt");
+      }),
+    );
     await click(page, "Sẵn sàng");
     await click(page, "Bắt đầu");
     await expect(spectator.getByRole("heading", { name: "Đang quan sát" })).toBeVisible();
@@ -197,6 +324,7 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
     const mobile = others[0];
     if (!mobile) throw new Error("Thiếu người chơi trên điện thoại");
     await mobile.setViewportSize({ width: 360, height: 760 });
+    let reloaded = false;
     for (let i = 0; i < 4; i++) {
       await expect
         .poll(
@@ -206,6 +334,22 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
       const active = (await Promise.all(players.map((p) => p.locator("#clue").isVisible()))).indexOf(true);
       const p = players[active];
       if (!p) throw new Error("Thiếu người mô tả");
+      if (active !== 3) counts[active] = 1;
+      expect(await Promise.all(viewers.map(buzzCount))).toEqual(counts);
+      if (!reloaded && active !== 3 && browserName === "chromium") {
+        reloaded = true;
+        await p.reload();
+        await click(p, "Xem sau");
+        await expect(p.locator("#clue")).toBeVisible();
+        expect(await buzzCount(p)).toBe(1);
+      }
+      if (p === mobile) {
+        await p.locator("#chat-toggle").click();
+        await click(p, "Phóng to trò chuyện");
+        await expect(p.locator("#chat-phase")).toHaveText("Đến lượt bạn");
+        await click(p, "Về bàn");
+        await expect(p.locator("#clue")).toBeFocused();
+      }
       await p.locator("#clue").fill(`Mô tả số ${i}`);
       await click(p, "Gửi mô tả");
       await expect(p.locator("#clue")).not.toBeVisible();
@@ -224,6 +368,7 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
     await expect(page.locator("#ready-to-vote")).toBeDisabled();
     expect(await fits(mobile)).toBe(true);
     await mobile.locator("#chat-toggle").click();
+    await click(mobile, "Phóng to trò chuyện");
     await expect(mobile.locator("#chat-phase")).toHaveText("Thảo luận");
     await expect(mobile.locator("#chat-count")).toHaveText("1/4");
     await mobile.locator("#chat-input").fill("Gợi ý nào lạ nhất?");
@@ -257,6 +402,7 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
       await expect(p.locator(".agents")).toContainText(names[suspect] ?? "");
     }
     await expect(spectator.locator(".welcome")).toBeVisible();
+    expect(await Promise.all(viewers.map(buzzCount))).toEqual([1, 1, 1, 0, 0]);
     await expect(spectator.locator(".words")).toHaveCount(0);
   } finally {
     for (const p of [...others, page]) {
@@ -386,8 +532,16 @@ test.describe("Thoại trong phòng", () => {
             await p.locator("audio").evaluate((a) => a instanceof HTMLAudioElement && !a.paused && a.currentTime > 0),
           ).toBe(true);
       }
+      await page.setViewportSize({ width: 360, height: 780 });
+      await page.locator("#chat-toggle").click();
+      await click(page, "Phóng to trò chuyện");
+      await expect(page.locator("#chat #mic")).toBeVisible();
       await click(page, "Tắt mic");
       expect((await audioState(page)).live).toBe(0);
+      await click(page, "Đóng trò chuyện");
+      await expect(page.locator("#voice #mic")).toHaveAttribute("aria-pressed", "false");
+      await expect(page.locator("#voice")).toHaveAttribute("data-connected", "1");
+      await page.setViewportSize({ width: 1280, height: 800 });
       await click(other, "Tắt loa");
       await expect(other.locator("#sound")).toHaveAttribute("aria-pressed", "false");
       expect((await audioState(other)).live).toBe(1);
