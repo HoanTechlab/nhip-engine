@@ -2,17 +2,25 @@
 
 :root {
   font-family: "Roboto Variable", Roboto, sans-serif;
-  color: #22253f;
-  background: #f4f5fb;
-  --primary: #5743ce;
-  --tint: #efedff;
-  --ink: #22253f;
-  --muted: #656981;
-  --edge: #e3e4ef;
-  --success: #087558;
-  --green: #e0f6ee;
-  --danger: #ba3046;
-  --elevation: 0 2px 5px #20205706, 0 4px 18px #34306904;
+  color-scheme: dark;
+  color: var(--ink);
+  background: #141420;
+  --panel: #202034;
+  --soft: #2b2b45;
+  --field: #141421;
+  --edge: #3a3959;
+  --outline: #615e84;
+  --ink: #fcf5e9;
+  --muted: #c2bdd8;
+  --primary: #c0aeff;
+  --on-primary: #211938;
+  --tint: #3b335e;
+  --gold: #ffce67;
+  --success: #7ee3b4;
+  --green: #183e39;
+  --danger: #ff9da9;
+  --rose: #492b40;
+  --elevation: 0 2px 5px #06051422, 0 6px 20px #07061221;
   --radius: 18px;
   --gap: 22px;
   --width: 1264px;
@@ -40,6 +48,28 @@ fieldset {
 }
 body {
   min-width: 300px;
+  min-height: 100svh;
+  isolation: isolate;
+  background: radial-gradient(ellipse 85% 80% at 47% 35%, #2a2549 0%, #191828 58%, #13131f 100%);
+}
+/* Lớp hạt sáng trôi sau nội dung. Dịch đúng một ô để nối vòng liên tục. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: -384px 0 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url("./stars.svg") repeat;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body::before {
+    animation: drift 13s linear infinite;
+  }
+}
+@keyframes drift {
+  to {
+    transform: translateY(384px);
+  }
 }
 body:has(dialog[open]) {
   overflow: hidden;
@@ -62,9 +92,9 @@ button {
   gap: 8px;
   padding: 0 18px;
   min-height: 44px;
-  border: 1px solid #cac5ec;
+  border: 1px solid var(--outline);
   border-radius: 24px;
-  background: white;
+  background: var(--panel);
   color: var(--primary);
   font-weight: 600;
   font-size: 15px;
@@ -89,8 +119,8 @@ button.icon {
 }
 button:disabled {
   cursor: default;
-  background: #ebeaf3;
-  color: #797991;
+  background: #34344b;
+  color: #aaa7bd;
   border-color: transparent;
   box-shadow: none;
 }
@@ -98,33 +128,33 @@ button:hover:enabled {
   background: var(--tint);
 }
 button.primary:enabled {
-  color: white;
+  color: var(--on-primary);
   background: var(--primary);
   border-color: transparent;
 }
 button.primary:hover:enabled {
-  background: #4733bb;
-  box-shadow: 0 3px 8px #4838bc33;
+  background: #d4c8ff;
+  box-shadow: 0 3px 8px #a88cf533;
 }
 button:active:enabled {
   transform: scale(0.97);
 }
 button.danger {
   color: var(--danger);
-  border-color: #f4c5ce;
+  border-color: #834456;
 }
 :focus-visible {
-  outline: 3px solid #9580fa;
+  outline: 3px solid var(--primary);
   outline-offset: 3px;
 }
 input[type="text"],
 input:not([type]) {
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid #bfc1d3;
+  border: 1px solid var(--outline);
   width: 100%;
   min-width: 0;
-  background: white;
+  background: var(--field);
   font-size: 16px;
 }
 input:is([type="checkbox"], [type="radio"]) {
@@ -141,7 +171,7 @@ input:not([type]):focus {
   outline-offset: 0;
 }
 input::placeholder {
-  color: #74778d;
+  color: #a9a4c2;
 }
 svg {
   fill: none;
@@ -175,7 +205,7 @@ small {
   border-radius: 50%;
 }
 header {
-  background: #fff;
+  background: #14142080;
   border-bottom: 1px solid var(--edge);
 }
 .appbar,
@@ -202,8 +232,8 @@ main {
 .portrait {
   display: grid;
   place-items: center;
-  background: var(--primary);
-  color: white;
+  background: var(--gold);
+  color: var(--on-primary);
   width: 40px;
   height: 40px;
   border-radius: 13px;
@@ -224,15 +254,15 @@ main {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #ffa636;
-  box-shadow: 0 0 0 4px #fff4e4;
+  background: var(--gold);
+  box-shadow: 0 0 0 4px #ffce671a;
 }
 #online.ok::before {
-  background: #1bb781;
-  box-shadow: 0 0 0 4px #e2f9f0;
+  background: var(--success);
+  box-shadow: 0 0 0 4px #7ee3b41a;
 }
 #guide {
-  color: #444761;
+  color: var(--ink);
   gap: 10px;
   font-weight: 550;
 }
@@ -254,7 +284,7 @@ dialog h2 {
   cursor: text;
 }
 #player-name .portrait {
-  background: #e9e5ff;
+  background: var(--tint);
   color: var(--primary);
   border-radius: 50%;
   width: 36px;
@@ -269,6 +299,7 @@ dialog h2 {
   cursor: default;
 }
 #profile #nickname {
+  background: transparent;
   width: 9ch;
   field-sizing: content;
   min-width: 6ch;
@@ -321,7 +352,7 @@ main:has(#chat[hidden]) #table {
 }
 .panel,
 #chat {
-  background: white;
+  background: var(--panel);
   border-radius: var(--radius);
   box-shadow: var(--elevation);
   border: 1px solid var(--edge);
@@ -333,7 +364,7 @@ main:has(#chat[hidden]) #table {
   background: linear-gradient(115deg, #292867, #40349c 65%, #6351c0);
   color: white;
   border-radius: 22px;
-  box-shadow: 0 5px 15px #321a840d;
+  box-shadow: 0 5px 15px #0605192e;
   padding: 32px clamp(28px, 3vw, 44px) 34px;
 }
 .skyline {
@@ -352,13 +383,13 @@ main:has(#chat[hidden]) #table {
   position: absolute;
   z-index: -1;
   inset: 0;
-  background: linear-gradient(100deg, #292662 0%, #363294 54%, transparent);
+  background: linear-gradient(100deg, #282151 0%, #39318a 54%, transparent);
 }
 .genre {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #e3dcff;
+  color: var(--gold);
   font-weight: 650;
   letter-spacing: 2px;
   text-transform: uppercase;
@@ -369,7 +400,7 @@ main:has(#chat[hidden]) #table {
   width: 22px;
   height: 2px;
   border-radius: 3px;
-  background: #c6baff;
+  background: var(--gold);
 }
 h1 {
   font-size: clamp(44px, 4.2vw, 62px);
@@ -416,9 +447,13 @@ h1 {
   font-size: 16px;
   box-shadow: 0 2px 6px #23215d1f;
 }
-#create {
+#create:enabled {
   border-color: transparent;
-  color: #4835ba;
+  background: var(--gold);
+  color: var(--on-primary);
+}
+#create:hover:enabled {
+  background: #ffdd92;
 }
 #show-code,
 #solo {
@@ -470,7 +505,7 @@ h1 {
 #reload {
   margin-left: auto;
   margin-right: -9px;
-  color: #555a76;
+  color: var(--muted);
 }
 :where(#reload)[aria-busy] svg {
   animation: rotate 0.85s linear infinite;
@@ -490,15 +525,15 @@ h1 {
 #filters button {
   padding: 0 16px;
   min-height: 36px;
-  color: #595c75;
+  color: var(--muted);
   font-size: 14px;
   font-weight: 550;
-  border-color: #dcdeea;
+  border-color: var(--outline);
 }
 #filters button[aria-pressed="true"] {
-  color: #4e36bf;
+  color: #e6dcff;
   border-color: transparent;
-  background: #ebe7ff;
+  background: #48387b;
   font-weight: 650;
 }
 #room-empty {
@@ -571,11 +606,11 @@ h1 {
   font-weight: 600;
   border-radius: 22px;
   padding: 4px 11px;
-  color: #50526a;
-  background: #f1f2f8;
+  color: var(--muted);
+  background: var(--soft);
 }
 .room-meta .playing {
-  color: #5436b6;
+  color: var(--primary);
   background: var(--tint);
 }
 .room-meta .waiting {
@@ -589,16 +624,16 @@ dialog {
   color: var(--ink);
   border: 0;
   border-radius: 24px;
-  background: white;
+  background: var(--panel);
   width: min(448px, 100% - 30px);
   max-width: none;
   max-height: 90dvh;
   padding: 28px;
-  box-shadow: 0 18px 64px #16133c4d;
+  box-shadow: 0 18px 64px #04030b88;
   animation: enter 0.18s ease-out;
 }
 dialog::backdrop {
-  background: #14163380;
+  background: #090813ab;
   backdrop-filter: blur(3px);
 }
 .close {
@@ -607,8 +642,11 @@ dialog::backdrop {
   top: 13px;
   font-size: 27px;
   font-weight: 400;
-  color: #5c5d77;
+  color: var(--muted);
   width: 44px;
+}
+dialog a {
+  color: var(--primary);
 }
 dialog p {
   font-size: 15px;
@@ -634,7 +672,7 @@ dialog label:not(.observe, .choice, #player-name) {
   align-items: center;
   gap: 14px;
   margin: 0 0 10px;
-  border: 1px solid #d4d4e4;
+  border: 1px solid var(--outline);
   border-radius: 14px;
   padding: 16px;
   cursor: pointer;
@@ -645,7 +683,7 @@ dialog label:not(.observe, .choice, #player-name) {
   height: 24px;
 }
 .choice:has(:checked) {
-  background: #f5f3ff;
+  background: var(--tint);
   border-color: var(--primary);
   box-shadow: inset 0 0 0 1px var(--primary);
 }
@@ -699,9 +737,9 @@ dialog label:not(.observe, .choice, #player-name) {
   width: max-content;
   padding: 14px 22px;
   border-radius: 14px;
-  background: #24223e;
+  background: #463b6c;
   color: white;
-  box-shadow: 0 4px 22px #1b113746;
+  box-shadow: 0 4px 22px #08051673;
   z-index: 20;
 }
 @keyframes enter {

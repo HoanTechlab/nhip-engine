@@ -6,10 +6,10 @@
   overflow-wrap: anywhere;
 }
 #table[data-phase="DISCUSSION"] {
-  --stage: #087766;
+  --stage: var(--success);
 }
 #table:is([data-phase="VOTE"], [data-phase="RUNOFF"]) {
-  --stage: #aa4b11;
+  --stage: var(--gold);
 }
 .row,
 .strip,
@@ -35,7 +35,7 @@
 #voice,
 #mic-test {
   border-radius: 16px;
-  background: white;
+  background: var(--panel);
   box-shadow: var(--elevation);
   border: 1px solid var(--edge);
   padding: 12px 18px;
@@ -71,7 +71,7 @@
   letter-spacing: -0.5px;
 }
 .strip .privacy {
-  background: white;
+  background: var(--panel);
   border: 1px solid var(--edge);
 }
 .strip button:last-child {
@@ -79,7 +79,7 @@
   color: var(--danger);
 }
 .strip button:last-child:hover {
-  background: #ffe9ef;
+  background: var(--rose);
 }
 .eyebrow {
   color: var(--primary);
@@ -141,12 +141,12 @@
 button.voice-badge {
   border: 0;
   padding: 4px 6px;
-  background: #f5f6fa;
+  background: var(--soft);
   min-height: 24px;
   margin-left: -3px;
 }
 .voice-badge.hot {
-  color: #06654f;
+  color: var(--success);
   background: var(--green);
   border-radius: 8px;
   padding: 4px 7px;
@@ -205,7 +205,7 @@ button.voice-badge {
   padding: 16px 8px;
 }
 .word.spy {
-  background: #ffebf0;
+  background: var(--rose);
 }
 :where(.word).spy .eyebrow {
   color: var(--danger);
@@ -216,18 +216,18 @@ button.voice-badge {
 }
 details {
   border-radius: 15px;
-  background: white;
+  background: var(--panel);
   padding: 14px 18px;
 }
 .result details {
-  background: #f6f7fc;
+  background: var(--field);
   text-align: left;
   margin-top: 15px;
 }
 .phase {
   gap: 14px;
   color: var(--stage);
-  background: white;
+  background: var(--panel);
   border-radius: 16px 16px 0 0;
   padding: 13px 20px;
   box-shadow: var(--elevation);
@@ -239,7 +239,7 @@ details {
   letter-spacing: 0.65px;
   white-space: nowrap;
   padding: 6px 12px;
-  background: color-mix(in srgb, var(--stage) 9%, white);
+  background: color-mix(in srgb, var(--stage) 12%, var(--panel));
 }
 .phase h3 {
   font-weight: 670;
@@ -265,13 +265,13 @@ details {
   height: 5px;
   border: none;
   display: block;
-  background: #e6e6f1;
+  background: var(--edge);
   border-radius: 0 0 10px 10px;
   overflow: hidden;
   color: var(--stage);
 }
 #time-left::-webkit-progress-bar {
-  background: #e6e6f1;
+  background: var(--edge);
 }
 #time-left::-webkit-progress-value {
   background: var(--stage);
@@ -293,7 +293,7 @@ details {
   min-width: 0;
   position: relative;
   border-radius: 16px;
-  background: white;
+  background: var(--panel);
   border: 1px solid var(--edge);
   padding: 16px 13px;
   display: flex;
@@ -317,24 +317,24 @@ details {
   align-self: center;
 }
 .tile.own {
-  background: #f9f8ff;
-  border-color: #c7bef4;
+  background: #292340;
+  border-color: #7562b1;
 }
 .tile.speaking,
 .tile:has(:checked) {
   border-color: var(--stage);
   box-shadow: inset 0 0 0 1px var(--stage);
-  background: color-mix(in srgb, var(--stage) 5%, white);
+  background: color-mix(in srgb, var(--stage) 10%, var(--panel));
 }
 .tile.confirmed {
-  border-color: #a4dfcc;
+  border-color: #428775;
 }
 .tile .hint {
   padding: 7px 9px;
   display: flex;
   align-items: baseline;
   gap: 8px;
-  background: #f3f4fa;
+  background: var(--soft);
   align-self: stretch;
   border-radius: 10px;
   font-size: 14px;
@@ -365,7 +365,7 @@ details {
 }
 .stamp {
   color: var(--danger);
-  background: #ffeaef;
+  background: var(--rose);
 }
 .confirmed .ready-flag,
 .voted {
@@ -384,7 +384,7 @@ details {
   font-weight: 600;
   color: var(--stage);
   align-self: stretch;
-  background: #fff2e7;
+  background: #473821;
   border-radius: 24px;
 }
 .pick input {
@@ -480,7 +480,7 @@ details {
   align-items: start;
 }
 summary {
-  color: #484867;
+  color: var(--ink);
   font-weight: 550;
   font-size: 15px;
 }
@@ -514,7 +514,7 @@ details .roster {
 .expelled {
   text-align: center;
   color: var(--danger);
-  background: #ffedf2;
+  background: var(--rose);
 }
 #secret {
   text-align: center;
@@ -557,7 +557,7 @@ details .roster {
   outline-offset: -9px;
 }
 .card-front {
-  color: var(--ink);
+  color: var(--on-primary);
   background: #fff6df;
   border: 2px solid #e6c67f;
   transform: rotateY(180deg);
