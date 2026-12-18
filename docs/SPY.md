@@ -1,6 +1,19 @@
 # Gián điệp · Mật Hội
 
-Gián điệp là trò chơi suy luận bằng hai từ cùng chủ đề. Mỗi người thấy đúng một từ và phải nghe mô tả của cả nhóm để đoán xem mình thuộc phe nào. Trò chơi dùng phòng có chủ, đồng hồ và lịch sử của BitZero Next. Mỗi ván có 3–12 người, không đặt cược, không dùng ví. Xem [phân tích, luật và kế hoạch cho giao diện và máy chủ](agile/tasks/SPY.md).
+Gián điệp là trò chơi suy luận bằng hai từ cùng chủ đề. Dân và Gián điệp mỗi người thấy một từ. Mr. White phải dựa vào gợi ý để đoán từ của Dân. Trò chơi dùng phòng có chủ, đồng hồ và lịch sử của BitZero Next. Mỗi ván có 3–12 người, không đặt cược, không dùng ví. Xem [phân tích, luật và kế hoạch cho giao diện và máy chủ](agile/tasks/SPY.md).
+
+## Chia vai khi bắt đầu ván
+
+| Số người chơi | Dân | Gián điệp | Mr. White |
+| --- | --- | --- | --- |
+| 3–5 | 2–4 | 1 | 0 |
+| 6 | 4 | 1 | 1 |
+| 7–9 | 4–6 | 2 | 1 |
+| 10–12 | 6–8 | 3 | 1 |
+
+Chỉ đếm người thực sự chơi. Thẻ đầu ván, bàn và lịch sử trò chuyện cùng hiện số lượng ban đầu. Người chơi và khán giả vào hoặc rời phòng sẽ có dòng thông báo riêng trong chat phòng. Tối đa 50 dòng gồm cả tin nhắn, không tính thông báo vào huy hiệu tin chưa đọc.
+
+**Mr. White** không được phát từ, cùng phe Gián điệp. Nếu bị loại, người này có một lần đoán từ của Dân trong 20 giây. Có thể gõ không dấu. Đoán đúng thắng riêng, sai hoặc hết giờ thì xét kết quả hai phe. Dân thắng khi loại hết phe Gián điệp. Phe Gián điệp thắng khi số người còn lại của phe này ít nhất bằng số Dân còn chơi.
 
 ## Chơi trên máy phát triển
 
@@ -14,7 +27,7 @@ pnpm demo:spy
 
 Đợi dòng **Gián điệp đã sẵn sàng**. Mở địa chỉ cục bộ in ở đó, giữ tiến trình chạy trong lúc thử. Cổng do hệ điều hành cấp tự động. Có thể đặt `BZN_SPY_PORT` nếu cần giữ một cổng trống cho lần chạy kế tiếp. Chương trình từ chối cổng đã có dịch vụ khác. Dừng bằng Ctrl+C trong cửa sổ đã chạy lệnh. Dữ liệu thử bị xóa khi dừng.
 
-- **Chơi với máy** mở phòng riêng gồm bạn và ba máy. Lật thẻ riêng và chọn **Đã nhớ**. Khi cần, bấm **Xem từ** để lật lại. Chuyển thẻ trình duyệt sẽ đóng thẻ bí mật. Đến lượt, viết gợi ý ngắn rồi nhấn **Gửi mô tả**. Khi bỏ phiếu, chọn một người và nhấn **Chốt phiếu**. Chờ lật bài, có thể xem lại diễn biến hoặc chơi lại.
+- **Chơi với máy** mở phòng riêng gồm bạn và ba máy. Lật thẻ riêng và chọn **Đã nhớ**. Khi cần, bấm **Xem từ** để lật lại. Chuyển thẻ trình duyệt sẽ đóng thẻ bí mật. Đến lượt, viết gợi ý ngắn rồi nhấn **Gửi mô tả**. Khi bỏ phiếu, bấm **Bầu** ngay trên thẻ người bạn nghi ngờ. Chờ lật bài, có thể xem lại diễn biến hoặc chơi lại.
 - **Phòng công khai** liệt kê tên chủ phòng, số ghế đã ngồi và trạng thái. Chọn **Còn chỗ** để vào chơi hoặc **Đang chơi** để xem. Khán giả không chiếm ghế. Sảnh làm mới mỗi 6 giây khi trang đang hiện, khi trở lại trang hoặc khi bấm nút làm mới.
 - **Tạo phòng** mở hộp thoại đặt biệt danh và chọn quyền vào phòng. Mặc định là **Công khai**. Bạn có thể gửi mã bốn chữ số hoặc liên kết từ **Mời bạn**. Người nhận cũng có thể chọn **Vào bằng mã** rồi đánh dấu **Vào làm khán giả**.
 - **Riêng tư** ẩn phòng khỏi sảnh. Chủ phòng chọn **Mời bạn** rồi chọn **Mời người chơi** hoặc **Mời khán giả**. Gửi riêng một liên kết cho mỗi người. Vé dùng một lần trong 15 phút, mất hiệu lực khi đổi chủ phòng. Chỉ có mã phòng thì khách mới không vào được. Sau khi mở liên kết, nhập biệt danh và bấm **Tham gia** ngay trên thẻ đó. Nếu tải lại trước khi xác nhận, cần mở lại liên kết vì ứng dụng đã xóa khóa khỏi thanh địa chỉ.
@@ -31,7 +44,7 @@ Mã nhóm là mã phòng công khai trong môi trường thử. Địa chỉ ch�
 
 Sau lượt mô tả cuối cùng của mỗi vòng, kể cả khi người cuối bỏ lượt hoặc hết giờ, phòng có **45 giây thảo luận**. Xem lại gợi ý và trao đổi trong kênh phòng. Khi đã có quyết định, bấm **Sẵn sàng bỏ phiếu** một lần. Bạn vẫn có thể trò chuyện. Trên bàn có số người đã xác nhận và dấu tích ở từng ghế.
 
-Máy chủ mở bỏ phiếu ngay khi mọi người còn trong vòng đều sẵn sàng, hoặc tự mở khi hết giờ. Khán giả và người bị loại chỉ theo dõi. Xác nhận không chọn ai để loại. Mỗi người còn chơi có trọn **25 giây** để chọn người khác và chốt phiếu kín, kể cả người chưa xác nhận khi hết giờ thảo luận. Nếu hòa, mở **15 giây bầu phụ** trực tiếp. Vòng mới bắt đầu lại từ bước mô tả.
+Máy chủ mở bỏ phiếu ngay khi mọi người còn trong vòng đều sẵn sàng, hoặc tự mở khi hết giờ. Khán giả và người bị loại chỉ theo dõi. Xác nhận không chọn ai để loại. Mỗi người còn chơi có trọn **25 giây** để bầu. Bấm **Bầu** để gửi, chọn người khác để đổi hoặc bấm **Hủy bầu** để rút. Máy chủ chỉ chốt khi hết giờ, kể cả khi đủ phiếu sớm. Nếu hòa, mở **15 giây bầu phụ** với cùng cách bầu và chốt. Vòng mới bắt đầu lại từ bước mô tả.
 
 Thông báo đầu màn hình và tiêu đề thẻ trình duyệt báo đổi giai đoạn. Trên điện thoại, chạm biểu tượng chat cạnh đồng hồ để mở cuộc trò chuyện. Bạn có thể bấm **Sẵn sàng** ngay trong khung chat, theo dõi số người đã xác nhận và bấm **Đi bỏ phiếu** khi mở phiếu. Tin chưa gửi được giữ lại khi quay về bàn. Chế độ giảm chuyển động giữ lại nội dung thông báo.
 
@@ -50,13 +63,15 @@ Mở mục **Game** trong Hub, chọn **Gián Điệp** và bấm **Vào sảnh*
 | [Giao diện TypeScript](../client/packages/spy/src/main.ts) | Mỗi thẻ giữ khóa phiên thử riêng, tự nối lại, đọc thông báo đổi phòng và lấy lại trạng thái. Dựng màn hình bằng [table.ts](../client/packages/spy/src/table.ts) |
 | [Máy chơi thử](../client/packages/spy/dev/bots.ts) | Mỗi máy nhận vé mời một lần, kết nối riêng và dùng đúng lệnh của người thật. Chọn gợi ý từ danh mục, bỏ phiếu dựa vào gợi ý công khai và yếu tố ngẫu nhiên. Danh mục không được đóng gói vào trang web |
 
-Các lệnh dùng [đồng hồ chung](MATCH-CLOCK.md) và `HostedRoom.playTurn`. Lệnh 1 gửi mô tả bằng UTF-8, lệnh 2 gửi mã người bị nghi dưới dạng chuỗi chữ số, lệnh 3 bỏ lượt và lệnh 4 xác nhận sẵn sàng bỏ phiếu đều dùng nội dung rỗng. Mỗi thao tác có mã UUIDv7, mã trận, lượt và phiên bản. Khi nhiều người bỏ phiếu sát nhau, giữ nguyên biểu mẫu cho đến khi chính người đó gửi hoặc máy chủ đổi lượt. Không chuyển phiếu cũ sang vòng mới.
+Các lệnh dùng [đồng hồ chung](MATCH-CLOCK.md) và `HostedRoom.playTurn`. Lệnh 1 gửi mô tả bằng UTF-8, lệnh 2 gửi mã người bị nghi dưới dạng chuỗi chữ số, lệnh 3 bỏ lượt và lệnh 4 xác nhận sẵn sàng bỏ phiếu đều dùng nội dung rỗng. Lệnh 5 hủy phiếu với nội dung rỗng. Lệnh 6 gửi đáp án UTF-8 của Mr. White. Mỗi thao tác có mã UUIDv7, mã trận, lượt và phiên bản. Khi nhiều người bỏ phiếu sát nhau, giữ nguyên biểu mẫu cho đến khi chính người đó gửi hoặc máy chủ đổi lượt. Không chuyển phiếu cũ sang vòng mới.
+
+Luật phiên bản 4 bổ sung Mr. White từ sáu người, công bố cơ cấu vai và [cho phép sửa phiếu trước hạn](agile/architecture/decisions/0071-room-ballots-notices.md). Vẫn đọc được bản lưu 1–3.
 
 Luật phiên bản 3 cho phép 3–12 người. Nhóm 3–6 người có một gián điệp, 7–9 có hai và 10–12 có ba. Máy chủ đọc được bản lưu của luật 1 và 2. Đối với nhóm trên 8 người, mô tả sau chuẩn hóa phải vừa 180 byte để giữ tối đa 66 mô tả cùng các phiếu phụ trong bảng công khai 16 KiB. Ô nhập vẫn cho 60 ký tự theo giới hạn của trình duyệt.
 
 Luật phiên bản 2 bổ sung `PHASE_DISCUSSION` và `Board.ready_to_vote`. Mỗi lần xác nhận giữ nguyên số lượt và hạn chót. Vào lượt bỏ phiếu sẽ tăng số lượt, xóa danh sách xác nhận và mở danh sách ứng viên. Dữ liệu của luật 1 vẫn đọc được. Khi triển khai cần [nâng gói cho phòng trống](ENGINE-MODULES.md#nâng-luật-trong-bảo-trì) và cập nhật trang web cùng đợt.
 
-Để tránh lộ đáp án qua lỗi, bộ lọc chỉ đối chiếu gợi ý với từ của người gửi và các gợi ý đã công bố. Máy chủ không phát vai, hai từ hay đích từng phiếu trong lúc chơi. Khi khóa phiếu, phòng thấy tổng theo từng ứng viên. Khi kết thúc tự nhiên, người tham gia đọc lời giải và điểm từ lịch sử. Không thể ngăn người chơi tự tiết lộ, thông đồng hoặc dùng các cách viết lách luật chỉ bằng bộ lọc này.
+Để tránh lộ đáp án qua lỗi, bộ lọc chỉ đối chiếu gợi ý với từ của người gửi và các gợi ý đã công bố. Máy chủ giữ kín vai người còn chơi, hai từ và đích từng phiếu. Người đã bị loại được nhận diện là Mr. White khi bắt đầu lượt đoán. Đáp án đoán không phát lên bàn. Khi khóa phiếu, phòng thấy tổng theo từng ứng viên. Khi kết thúc tự nhiên, người tham gia đọc lời giải và điểm từ lịch sử. Không thể ngăn người chơi tự tiết lộ, thông đồng hoặc dùng các cách viết lách luật chỉ bằng bộ lọc này.
 
 ## Kiểm thử lại
 

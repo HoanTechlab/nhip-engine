@@ -35,12 +35,21 @@ BZN_GAMES_QA_ORIGIN=https://game.hoanit.io.vn pnpm --filter @bzn/spy exec playwr
 
 Trạng thái HTTP chỉ kiểm tra dịch vụ định danh. Hai kịch bản trình duyệt kiểm tra trọn tuyến bằng các phiên khách. Kịch bản đầu kiểm tra danh sách công khai, liên kết, tin nhắn trong phòng và quyền người xem. Kịch bản sau kiểm tra ẩn phòng riêng, từ chối mã và chấp nhận vé người chơi. Mỗi kịch bản tự rời phòng sau khi thử. Nếu máy chủ sẵn sàng mà trình duyệt báo không tìm thấy tên miền, so sánh bản ghi A và AAAA ở DNS mạng hiện tại và DNS công cộng, kiểm tra lại sau khi bộ nhớ đệm cập nhật.
 
+Đặt thêm `BZN_GAMES_QA_WHITE=1` để mở một phòng riêng bằng sáu phiên khách. Bài kiểm tra dùng vé mời riêng, kiểm tra thông báo chia vai, chờ hết hạn bầu, cho Mr. White đoán đúng, đối chiếu điểm của cả sáu người và kiểm tra thông báo rời phòng. `BZN_GAMES_QA_ROUND=1` bật thêm ván ba người, `BZN_GAMES_QA_VOICE=1` bật kiểm tra thoại.
+
 ## Thoại
 
 [Hướng dẫn thoại](../../docs/VOICE.md) mô tả hai lựa chọn TURN. Để dùng coturn, chuẩn bị `turn-urls` và `turn-secret` trong thư mục trạng thái. Nếu chọn Cloudflare Realtime TURN, chạy `bzn-game-turn` đã cài từ [turn.py](turn.py) ở terminal máy chủ. Hai giá trị nhập ẩn là mã khóa TURN và token TURN. Không dùng khóa Tunnel hoặc token quản trị toàn tài khoản. Lệnh kiểm tra cấp quyền tạm thời trước khi lưu, kiểm tra phòng trống và khởi động lại dịch vụ phòng. `bzn-game-turn --status` chỉ kiểm tra sự hiện diện của tệp. Dịch vụ này có thể phát sinh chi phí.
 
 Khi chưa cấu hình TURN, dịch vụ phòng một nút đã bật `BZN_VOICE_SOCKET=1` để truyền tiếng qua kết nối WSS sẵn có. Không mở thêm cổng. Chỉ người đã vào thoại được nghe nhau. Máy chủ chuyển tiếng có thể xử lý âm thanh, không lưu bản ghi. Khi cấu hình TURN, WebRTC qua TURN được ưu tiên. Kiểm tra hai thiết bị khác mạng trước khi công bố thoại sẵn sàng.
 
+
+## Nâng phòng từ luật 3 lên 4
+
+1. Kiểm tra không còn thành viên, ván đang chơi hay ghế bận. Sao lưu dữ liệu và bản phát hành. Đóng nhận người cho 16 phòng bằng `DRAIN` rồi dừng dịch vụ phòng. Chờ quyền sở hữu cũ hết hạn.
+2. Dùng `JournalSchema.migrate` trong gói mới để chạy V27 và V28 trên kho phòng. V27 bổ sung chỉ mục kiểm tra thao tác sửa phiếu. V28 lưu thông báo hệ thống theo nhóm. Giữ nguyên dung lượng 12 ghế của bản 3.
+3. [Nâng luật](../../docs/ENGINE-MODULES.md#nâng-luật-trong-bảo-trì) cho từng phòng theo `room_head.last_seq` đọc **sau khi dừng**. Kiểm tra đúng mã băm gói mới, đủ 16 phòng phiên bản 4. Nếu bị gián đoạn, kiểm tra lịch sử gói và chỉ nâng tiếp phòng còn ở bản 3.
+4. Cập nhật dịch vụ phòng, giao thức và web cùng đợt. Xác nhận máy chủ nhận lại đủ 16 phòng, mở bằng `OPEN` rồi kiểm tra trên web. Hướng dẫn người đang giữ thẻ trình duyệt cũ tải lại trang để thấy nút bầu và thẻ Mr. White.
 
 ## Nâng phòng từ luật 2 lên 3
 

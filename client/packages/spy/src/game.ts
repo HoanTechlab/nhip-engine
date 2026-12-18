@@ -7,6 +7,11 @@ export { type Board, type Hand, Outcome, Phase } from "./gen/bzn/spy/v1/spy_pb.j
 export const boardOf = (match: Pick<RoomMatch, "publicState">) => fromBinary(BoardSchema, match.publicState);
 export const handOf = (view: RoomView) =>
   view.personalState.length ? fromBinary(HandSchema, view.personalState) : undefined;
+export function roleSummary(board: Board) {
+  const { citizenCount, spyCount, whiteCount } = board;
+  if (!spyCount) return "";
+  return `${citizenCount + spyCount + whiteCount} người chơi · ${citizenCount} Dân · ${spyCount} Gián điệp · ${whiteCount} Mr. White`;
+}
 export const seats = (view: RoomView) => view.members.filter((m) => m.seated).sort((a, b) => a.seat - b.seat);
 export function freeSeat(view: RoomView) {
   const occupied = new Set(seats(view).map((m) => m.seat));
@@ -20,13 +25,21 @@ export function move(
   room: HostedRoom,
   connection: Connection,
   match: RoomMatch,
-  action: { clue: string } | { vote: bigint } | { pass: true } | { readyToVote: true },
+  action:
+    | { clue: string }
+    | { vote: bigint }
+    | { pass: true }
+    | { readyToVote: true }
+    | { cancelVote: true }
+    | { guess: string },
 ) {
   const [code, data] =
     "clue" in action
       ? ([1, action.clue] as const)
       : "vote" in action
         ? ([2, String(action.vote)] as const)
-        : (["pass" in action ? 3 : 4, ""] as const);
+        : "guess" in action
+          ? ([6, action.guess] as const)
+          : (["pass" in action ? 3 : "readyToVote" in action ? 4 : 5, ""] as const);
   return room.playTurn(match, createActionId(connection.serverNow()), code, new TextEncoder().encode(data));
 }

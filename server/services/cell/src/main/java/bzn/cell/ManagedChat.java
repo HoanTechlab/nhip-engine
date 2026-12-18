@@ -188,7 +188,9 @@ final class ManagedChat {
             case CHAT_ACTION_REMOVE -> {
                 if (id <= 0 || user != 0 || seconds != 0) throw new IllegalArgumentException();
                 action = "REMOVE";
-                try (var q = query(c, "DELETE FROM chat_message WHERE room_id=? AND message_id=? RETURNING user_id", room, id);
+                try (var q = query(c, """
+                        DELETE FROM chat_message WHERE room_id=? AND message_id=? AND user_id IS NOT NULL RETURNING user_id
+                        """, room, id);
                         var r = q.executeQuery()) {
                     if (!r.next()) return error(ErrorCode.ERROR_CODE_STALE_STATE);
                     user = r.getLong(1);

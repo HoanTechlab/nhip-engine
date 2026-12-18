@@ -14,13 +14,21 @@ export function stageOf(phase: Phase) {
         heading: "Cùng thảo luận",
         tip: "Trao đổi trước khi bỏ phiếu",
       };
+    case Phase.GUESS:
+      return {
+        label: "Mr. White đoán từ",
+        millis: 20_000,
+        icon: "eye",
+        heading: "Lượt đoán của Mr. White",
+        tip: "Đoán đúng từ của Dân sẽ thắng riêng",
+      };
     case Phase.VOTE:
       return {
         label: "Bỏ phiếu",
         millis: 25_000,
         icon: "ballot-box",
         heading: "Bắt đầu bỏ phiếu",
-        tip: "Chọn người và chốt phiếu",
+        tip: "Bấm Bầu để chọn · Hết giờ tự chốt",
       };
     case Phase.RUNOFF:
       return {
@@ -96,8 +104,9 @@ export function enterStage(board: Board, myTurn: boolean, newRound: boolean, act
   get("chat-return").textContent = voting && active ? "Đi bỏ phiếu" : "Về bàn";
   if (phase === Phase.CLUE && !myTurn && !newRound) return;
   if (phase !== Phase.CLUE) hideCard();
-  const heading = myTurn ? "Đến lượt bạn mô tả" : stage.heading;
-  const detail = myTurn ? "Gửi một gợi ý cho cả phòng" : active ? stage.tip : "Đang quan sát";
+  const heading = myTurn ? (phase === Phase.GUESS ? "Đến lượt bạn đoán từ" : "Đến lượt bạn mô tả") : stage.heading;
+  const detail =
+    phase === Phase.GUESS ? stage.tip : myTurn ? "Gửi một gợi ý cho cả phòng" : active ? stage.tip : "Đang quan sát";
   const cue = announce(heading, `Vòng ${round} · ${detail}`, stage.icon, phase);
   if (myTurn && reminderKey) remindMe(reminderKey, cue);
 }

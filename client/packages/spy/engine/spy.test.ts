@@ -1,8 +1,9 @@
-import { createActionId, HostedRoom } from "@bzn/net";
+import { ChatClient, createActionId, HostedRoom } from "@bzn/net";
 import {
   ErrorCode,
   LobbyListRequestSchema,
   LobbyListResponseSchema,
+  type RoomMatch,
   RoomRole,
   SystemOp,
   VoiceKind,
@@ -13,6 +14,15 @@ import { Harness, makeClient } from "../../net/test-integration/support/harness.
 import { boardOf, handOf, move, Outcome, Phase } from "../src/game.js";
 
 let h: Harness;
+async function waitForTally(room: HostedRoom, ballot: RoomMatch) {
+  const current = (await room.view()).current;
+  if (!current) throw new Error("Ván đã chốt trước khi hết giờ");
+  expect(current.turn).toBe(ballot.turn);
+  expect(current.turnDeadlineMs).toBe(ballot.turnDeadlineMs);
+  expect(boardOf(current).submitted).toBe(boardOf(ballot).active.length);
+  await new Promise((resolve) => setTimeout(resolve, room.remainingMs(current)));
+  await expect.poll(async () => (await room.view()).current?.turn, { timeout: 6000 }).not.toBe(ballot.turn);
+}
 beforeAll(async () => {
   h = await Harness.start("round", 5, 0, 1, 1, 0, 2);
 });
@@ -54,6 +64,11 @@ it("máy chủ ẩn phòng riêng khỏi danh mục, mã phòng không thay lờ
       inMatch: false,
     });
     await guest.leave();
+    const chat = new ChatClient(a);
+    const notices = (await chat.history(6100n)).messages;
+    expect(notices.map((m) => m.text)).toEqual(["Mai đã vào phòng", "Xem đã vào phòng", "Xem đã rời phòng"]);
+    expect(notices.every((m) => m.userId === 0n)).toBe(true);
+    expect((await host.view()).lastNoticeId).toBe(notices.at(-1)?.messageId);
     await host.leave();
     expect(await listed()).toMatchObject({ occupied: false, hostNickname: "", seatedPlayers: 0 });
   } finally {
@@ -183,12 +198,24 @@ it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả v�
     await expect(move(other.room, other.conn, ballot, { vote: spy })).rejects.toMatchObject({
       code: ErrorCode.STALE_STATE,
     });
+    const alternate = ballot.players.find((id) => id !== other.id && id !== spy);
+    if (!alternate || !firstVote.current) throw new Error("Thiếu ứng viên");
+    const changed = await move(other.room, other.conn, firstVote.current, { vote: alternate });
+    expect(handOf(changed)?.votedFor).toBe(alternate);
+    if (!changed.current) throw new Error("Mất lượt khi đổi phiếu");
+    expect(boardOf(changed.current).submitted).toBe(1);
+    const cancelled = await move(other.room, other.conn, changed.current, { cancelVote: true });
+    if (!cancelled.current) throw new Error("Mất lượt khi hủy phiếu");
+    expect(boardOf(cancelled.current).submitted).toBe(0);
+    expect(handOf(cancelled)?.votedFor).toBe(0n);
     await Promise.all(
       players
         .slice(0, 4)
         .filter((p) => p !== other)
         .map((p) => move(p.room, p.conn, ballot, { vote: p.id === spy ? other.id : spy })),
     );
+    await move(other.room, other.conn, cancelled.current, { vote: spy });
+    await waitForTally(host, ballot);
     const [result] = (await host.history()).history;
     if (!result) throw new Error("Thiếu kết quả");
     expect(result.stage).toBe("FINISHED");
@@ -246,6 +273,7 @@ it("mất quyền thoại từ lúc bị loại và không gia hạn ghế chỉ
     await Promise.all(
       team.map((p) => move(p.room, p.conn, ballot, { vote: p === loser ? (p.id === 31n ? 32n : 31n) : loser.id })),
     );
+    await waitForTally(host.room, ballot);
     const eliminated = await loser.room.view();
     expect(eliminated.current).toBeDefined();
     expect(eliminated.voicePlayers).toEqual([]);
@@ -272,7 +300,7 @@ it("mất quyền thoại từ lúc bị loại và không gia hạn ghế chỉ
   }
 });
 
-it.each([3, 12])("bàn %i người, khán giả, đủ phiếu và kết quả hai phe", async (size) => {
+it.each([3, 12])("bàn %i người, khán giả, đủ phiếu và kết quả hai phe", { timeout: 155_000 }, async (size) => {
   const group = Array.from({ length: size + 1 }, (_, i) => {
     const id = BigInt(51 + i);
     const { conn } = makeClient(h, Number(id), [h.url(i % 2 ? "A" : "B")], { wallet: false });
@@ -300,10 +328,22 @@ it.each([3, 12])("bàn %i người, khán giả, đủ phiếu và kết quả h
     expect(handOf(await viewer.room.view())).toBeUndefined();
     const words = await Promise.all(players.map(async (p) => handOf(await p.room.view())?.word));
     const spyCount = size === 3 ? 1 : 3;
+    const whites = players.filter((_, i) => words[i] === "");
+    expect(whites).toHaveLength(size === 3 ? 0 : 1);
+    if (!state.current) throw new Error("Chưa mở ván");
+    expect(boardOf(state.current)).toMatchObject({
+      spyCount,
+      whiteCount: whites.length,
+      citizenCount: size - spyCount - whites.length,
+    });
+    const chat = new ChatClient(viewer.conn);
+    expect((await chat.history(6100n)).messages.at(-1)?.text).toContain(
+      `${size} người chơi · ${size - spyCount - whites.length} Dân · ${spyCount} Gián điệp · ${whites.length} Mr. White`,
+    );
     const spies = players.filter((_, i) => words.filter((w) => w === words[i]).length === spyCount);
     expect(spies).toHaveLength(spyCount);
     let active = players;
-    for (const spy of spies) {
+    for (const spy of [...whites, ...spies]) {
       for (let i = 0; i < active.length; i++) {
         const match = state.current;
         const p = active.find((p) => p.id === match?.turnPlayer);
@@ -320,13 +360,21 @@ it.each([3, 12])("bàn %i người, khán giả, đủ phiếu và kết quả h
       const other = active.find((p) => p !== spy);
       if (!other) throw new Error("Thiếu ứng viên khác");
       await Promise.all(active.map((p) => move(p.room, p.conn, ballot, { vote: p === spy ? other.id : spy.id })));
+      await waitForTally(host.room, ballot);
+      if (whites.includes(spy)) {
+        const guess = (await spy.room.view()).current;
+        if (!guess) throw new Error("Thiếu lượt đoán");
+        expect(boardOf(guess).phase).toBe(Phase.GUESS);
+        expect(guess.turnPlayer).toBe(spy.id);
+        await move(spy.room, spy.conn, guess, { guess: "Đoán sai" });
+      }
       active = active.filter((p) => p !== spy);
       state = await host.room.view();
     }
     const result = (await host.room.history()).history[0];
     if (!result) throw new Error("Thiếu kết quả");
     expect(boardOf(result).reveal?.outcome).toBe(Outcome.CITIZENS);
-    expect(result.scores.filter((s) => s.points === 1n)).toHaveLength(size - spyCount);
+    expect(result.scores.filter((s) => s.points === 1n)).toHaveLength(size - spyCount - whites.length);
   } finally {
     for (const p of group.reverse()) {
       await p.room.leave().catch(() => {});

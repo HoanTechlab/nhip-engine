@@ -2,9 +2,11 @@ package bzn.games.spy;
 
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_CITIZENS;
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_DRAW;
+import static bzn.protocol.spy.v1.Outcome.OUTCOME_MR_WHITE;
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_SPIES;
 import static bzn.protocol.spy.v1.Phase.PHASE_CLUE;
 import static bzn.protocol.spy.v1.Phase.PHASE_DISCUSSION;
+import static bzn.protocol.spy.v1.Phase.PHASE_GUESS;
 import static bzn.protocol.spy.v1.Phase.PHASE_RUNOFF;
 import static bzn.protocol.spy.v1.Phase.PHASE_VOTE;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -66,7 +68,15 @@ class SpyRulesTest {
         assertThat(board().getSubmitted()).isOne();
         assertThat(board().getTalliesList()).isEmpty();
         assertThat(rules.view(state)).isEqualTo(rules.view(rules.apply(before, 21, 2, "23".getBytes(UTF_8)).state()));
-        assertThatIllegalArgumentException().isThrownBy(() -> vote(21, 23));
+        assertThatIllegalArgumentException().isThrownBy(() -> vote(21, 22));
+        vote(21, 23);
+        assertThat(hand(21).getVotedFor()).isEqualTo(23);
+        assertThat(board().getSubmitted()).isOne();
+        assertThatIllegalArgumentException().isThrownBy(() -> act(21, 5, "23"));
+        act(21, 5, "");
+        assertThat(board().getSubmitted()).isZero();
+        assertThat(hand(21).getVotedFor()).isZero();
+        assertThatIllegalArgumentException().isThrownBy(() -> act(21, 5, ""));
         assertThatIllegalArgumentException().isThrownBy(() -> vote(22, 22));
         assertThatIllegalArgumentException().isThrownBy(() -> vote(22, 25));
         assertThatIllegalArgumentException().isThrownBy(() -> vote(30, 21));
@@ -126,11 +136,12 @@ class SpyRulesTest {
         assertThat(board().getPhase()).isEqualTo(PHASE_VOTE);
         assertThat(board().getReadyToVoteCount()).isZero();
         assertThatIllegalArgumentException().isThrownBy(() -> ready(22));
-        assertThat(rules.version()).isEqualTo(3);
+        assertThat(rules.version()).isEqualTo(4);
         assertThat(rules.readsVersion(1)).isTrue();
         assertThat(rules.readsVersion(2)).isTrue();
         assertThat(rules.readsVersion(3)).isTrue();
-        assertThat(rules.readsVersion(4)).isFalse();
+        assertThat(rules.readsVersion(4)).isTrue();
+        assertThat(rules.readsVersion(5)).isFalse();
     }
 
     @Test
@@ -145,12 +156,21 @@ class SpyRulesTest {
 
     @Test
     void runoffRestrictsCandidatesAndScoresOnlyAtFinish() throws Exception {
+        assertThat(rules.revisable(state)).isFalse();
         discussUntilTimeout();
+        var turn = rules.turn(state);
+        assertThat(rules.revisable(state)).isTrue();
         vote(21, 22);
         vote(22, 21);
         vote(23, 21);
+        vote(24, 21);
+        assertThat(board().getSubmitted()).isEqualTo(4);
+        assertThat(rules.turn(state)).isEqualTo(turn);
+        assertThat(board().getTalliesCount()).isZero();
         vote(24, 22);
+        state = rules.timeout(state);
         assertThat(board().getPhase()).isEqualTo(PHASE_RUNOFF);
+        assertThat(rules.revisable(state)).isTrue();
         assertThat(board().getCandidatesList()).containsExactly(21L, 22L);
         assertThat(hand(21).getVotedFor()).isZero();
         assertThat(rules.turn(state).millis()).isEqualTo(15_000);
@@ -183,6 +203,7 @@ class SpyRulesTest {
         vote(21, 23);
         vote(23, 24);
         vote(24, 23);
+        state = rules.timeout(state);
         assertThat(board().getReveal().getOutcome()).isEqualTo(OUTCOME_SPIES);
         assertThat(rules.scores(state, PLAYERS)).isEqualTo(Map.of(21L, 1, 22L, 0, 23L, 0, 24L, 0));
     }
@@ -213,6 +234,7 @@ class SpyRulesTest {
             for (long id : active) act(id, 1, "ế".repeat(59) + (char) (0x4e00 + serial++));
             for (long id : active) ready(id);
             for (int i = 0; i < active.size(); i++) vote(active.get(i), active.get((i + 1) % active.size()));
+            state = rules.timeout(state);
             assertThat(board().getPhase()).isEqualTo(PHASE_RUNOFF);
             if (round % 2 == 1) {
                 for (int i = 0; i < active.size(); i++) vote(active.get(i), active.get((i + 1) % active.size()));
@@ -220,6 +242,7 @@ class SpyRulesTest {
                 long target = roster.get(12 - round / 2);
                 for (long id : active) vote(id, id == target ? roster.getFirst() : target);
             }
+            state = rules.timeout(state);
             assertThat(state.length).isLessThan(32768);
             assertThat(rules.view(state).length).isLessThan(16384);
         }
@@ -240,7 +263,9 @@ class SpyRulesTest {
                     assertThat(++actions).isLessThan(150);
                     var turn = rules.turn(state);
                     assertThat(board().hasReveal()).isFalse();
-                    if (turn.player() > 0) {
+                    if (board().getPhase() == PHASE_GUESS) {
+                        state = rules.timeout(state);
+                    } else if (turn.player() > 0) {
                         act(turn.player(), 1, "ế".repeat(56) + actions);
                     } else if (board().getPhase() == PHASE_DISCUSSION) {
                         for (long player : board().getActiveList()) ready(player);
@@ -259,5 +284,69 @@ class SpyRulesTest {
                 assertThat(rules.scores(state, roster)).hasSize(size);
             }
         }
+    }
+
+    private static final List<Long> SIX = LongStream.rangeClosed(21, 26).boxed().toList();
+
+    @Test
+    void everyRosterHasPublicTotalsButOnlyWhiteGetsAnEmptyCard() throws Exception {
+        for (int n = 3; n <= 12; n++) {
+            var roster = LongStream.range(1, n + 1).boxed().toList();
+            state = rules.begin(roster);
+            int spies = n >= 10 ? 3 : n >= 7 ? 2 : 1;
+            int white = n >= 6 ? 1 : 0;
+            assertThat(board().getCitizenCount()).isEqualTo(n - spies - white);
+            assertThat(board().getSpyCount()).isEqualTo(spies);
+            assertThat(board().getWhiteCount()).isEqualTo(white);
+            assertThat(board().hasReveal()).isFalse();
+            for (long id : roster) {
+                boolean isWhite = white == 1 && id == spies + 1;
+                assertThat(hand(id).getMrWhite()).isEqualTo(isWhite);
+                assertThat(hand(id).getWord()).isEqualTo(isWhite ? "" : id <= spies ? "Trà sữa" : "Cà phê");
+            }
+        }
+    }
+
+    @Test
+    void onlyEliminatedWhiteCanGuessOnceWithoutLeakingTheAnswer() throws Exception {
+        state = rules.begin(SIX);
+        act(21, 3, "");
+        act(22, 1, "Dễ tìm");
+        discussUntilTimeout();
+        vote(23, 22);
+        state = rules.timeout(state);
+        assertThat(board().getPhase()).isEqualTo(PHASE_GUESS);
+        assertThat(rules.turn(state).player()).isEqualTo(22);
+        assertThat(rules.turn(state).millis()).isEqualTo(20_000);
+        assertThat(rules.speakers(state)).doesNotContain(22L);
+        assertThatIllegalArgumentException().isThrownBy(() -> act(21, 6, "Cà phê"));
+        assertThatIllegalArgumentException().isThrownBy(() -> act(22, 6, "  "));
+        var before = state;
+        act(22, 6, "Sai rồi");
+        assertThat(state).isEqualTo(rules.timeout(before));
+        assertThat(board().getPhase()).isEqualTo(PHASE_CLUE);
+        assertThat(new String(rules.view(state), UTF_8)).doesNotContain("Sai rồi", "Cà phê");
+        assertThatIllegalArgumentException().isThrownBy(() -> act(22, 6, "Cà phê"));
+        state = before;
+        act(22, 6, " CA phe ");
+        assertThat(board().getReveal().getOutcome()).isEqualTo(OUTCOME_MR_WHITE);
+        assertThat(board().getReveal().getMrWhite()).isEqualTo(22);
+        assertThat(rules.scores(state, SIX)).isEqualTo(Map.of(21L, 0, 22L, 1, 23L, 0, 24L, 0, 25L, 0, 26L, 0));
+    }
+
+    @Test
+    void whiteStillInPlayKeepsSpySideAliveAndTimeoutSettlesRound() throws Exception {
+        state = rules.begin(SIX);
+        discussUntilTimeout();
+        vote(23, 21);
+        state = rules.timeout(state);
+        assertThat(board().getPhase()).isEqualTo(PHASE_CLUE);
+        assertThat(board().getCitizenCount()).isEqualTo(4);
+        discussUntilTimeout();
+        vote(23, 22);
+        state = rules.timeout(state);
+        assertThat(board().getPhase()).isEqualTo(PHASE_GUESS);
+        state = rules.timeout(state);
+        assertThat(board().getReveal().getOutcome()).isEqualTo(OUTCOME_CITIZENS);
     }
 }

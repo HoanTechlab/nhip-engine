@@ -4,13 +4,13 @@
 
 Một nhóm có thể mở phòng, suy luận qua mô tả, nghi ngờ nhau và kiểm chứng suy đoán khi lật bài. Người thử một mình vào thẳng ván với ba người máy. Đây là trò chơi vui không dùng ví. Biến thể chọn để thử dùng hai từ cùng chủ đề. Không ai được báo trước mình thuộc phe nào. Khác biệt về mô tả cho phép cả gián điệp phát hiện thân phận và tìm cách hòa vào số đông.
 
-## Luật cho bản đầu
+## Luật áp dụng từ phiên bản 4
 
-- 4–8 người ngồi ghế và sẵn sàng. Khách xem ngoài danh sách. 4–6 người có một gián điệp, 7–8 người có hai. Máy chủ đảo hai từ và chọn ghế bí mật cho từng ván.
+- 3–12 người ngồi ghế và sẵn sàng. Khách xem ngoài danh sách. Xem [bảng phân vai](../../SPY.md#chia-vai-khi-bắt-đầu-ván). Máy chủ đảo hai từ và chọn ghế bí mật cho từng ván.
 - Mỗi vòng, lần lượt mô tả tối đa 60 ký tự trong 40 giây. Không nhắc trực tiếp từ của mình. Hết giờ được ghi bỏ lượt. Người bị loại chỉ theo dõi. Mỗi vòng đổi người mở đầu.
 - Sau khi cả vòng hoàn thành mô tả, người còn chơi có 45 giây trao đổi và xác nhận **Sẵn sàng bỏ phiếu**. Chỉ mở phiếu khi tất cả người còn chơi đã xác nhận hoặc máy chủ báo hết giờ. Người quan sát và người bị loại không có quyền xác nhận. Bầu phụ mở ngay sau khi hòa.
-- Phiếu kín trong 25 giây. Chọn một người khác còn chơi. Máy chủ chốt sớm khi đủ phiếu, phiếu thiếu tính là trắng. Chỉ công bố tổng phiếu theo ứng viên sau khi khóa. Đồng hạng cao nhất thì bỏ phiếu lại một lần trong 15 giây giữa những người đó. Vẫn hòa hoặc không có phiếu thì không loại ai.
-- Dân thắng khi loại hết gián điệp. Gián điệp thắng khi số còn lại ít nhất bằng số dân. Hai vòng liên tiếp không loại ai hoặc hết sáu vòng mà chưa phân thắng bại thì hòa. Bên thắng được 1 điểm mỗi người kể cả người đã bị loại, còn lại 0. Không suy ra phe từ điểm giữa ván. Hủy bằng biểu quyết của phòng không công bố bí mật hoặc ghi điểm.
+- Phiếu kín trong 25 giây. Chọn một người khác còn chơi. Chọn là ghi nhận, có thể đổi hoặc hủy tới khi hết giờ. Máy chủ chốt đúng hạn dù đủ phiếu sớm. Phiếu thiếu tính là trắng. Chỉ công bố tổng phiếu theo ứng viên sau khi khóa. Đồng hạng cao nhất thì bỏ phiếu lại một lần trong 15 giây giữa những người đó. Vẫn hòa hoặc không có phiếu thì không loại ai.
+- Từ sáu người có một Mr. White cùng phe Gián điệp, không nhận từ, được đoán một lần trong 20 giây khi bị loại. Đoán đúng thắng riêng. Dân thắng khi loại hết phe Gián điệp. Phe Gián điệp thắng khi số còn lại ít nhất bằng số dân. Hai vòng liên tiếp không loại ai hoặc hết sáu vòng mà chưa phân thắng bại thì hòa. Bên thắng được 1 điểm mỗi người kể cả người đã bị loại, còn lại 0. Không suy ra phe từ điểm giữa ván. Hủy bằng biểu quyết của phòng không công bố bí mật hoặc ghi điểm.
 - Người chơi không điều khiển máy chủ qua đồng hồ trên màn hình. Ngắt mạng rồi vào lại nhận đúng lượt và phiếu riêng. Người quan sát được đọc diễn biến công khai. Lịch sử kết quả chỉ dành cho người đã chơi theo quyền của engine.
 
 ## Thứ tự thực hiện

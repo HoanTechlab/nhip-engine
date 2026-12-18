@@ -2,9 +2,11 @@ package bzn.games.spy;
 
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_CITIZENS;
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_DRAW;
+import static bzn.protocol.spy.v1.Outcome.OUTCOME_MR_WHITE;
 import static bzn.protocol.spy.v1.Outcome.OUTCOME_SPIES;
 import static bzn.protocol.spy.v1.Phase.PHASE_CLUE;
 import static bzn.protocol.spy.v1.Phase.PHASE_DISCUSSION;
+import static bzn.protocol.spy.v1.Phase.PHASE_GUESS;
 import static bzn.protocol.spy.v1.Phase.PHASE_OVER;
 import static bzn.protocol.spy.v1.Phase.PHASE_RUNOFF;
 import static bzn.protocol.spy.v1.Phase.PHASE_VOTE;
@@ -31,8 +33,9 @@ import java.util.Map;
 import java.util.function.IntUnaryOperator;
 
 /** Không giữ trạng thái của trận ở đối tượng luật. Mỗi lệnh chỉ sửa bản sao dữ liệu đã lưu. */
-final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRules.Scored, StateRules.Voice {
-    private static final int DESCRIBE = 1, VOTE = 2, PASS = 3, READY_TO_VOTE = 4;
+final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRules.Scored, StateRules.Voice,
+        StateRules.Notices {
+    private static final int DESCRIBE = 1, VOTE = 2, PASS = 3, READY_TO_VOTE = 4, CANCEL_VOTE = 5, GUESS = 6;
     private final List<List<String>> pairs;
     private final IntUnaryOperator random;
 
@@ -41,9 +44,9 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         this.random = random;
     }
 
-    @Override public int version() { return 3; }
+    @Override public int version() { return 4; }
     // Vẫn đọc được bản lưu cũ, kể cả lượt bỏ phiếu đã mở theo luật 1.
-    @Override public boolean readsVersion(int previous) { return previous == 1 || previous == 2 || previous == version(); }
+    @Override public boolean readsVersion(int previous) { return previous >= 1 && previous <= version(); }
     @Override public byte[] initialState() { return new byte[0]; }
 
     @Override
@@ -60,9 +63,12 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         for (int i = 0; i < spyCount; i++) {
             game.addSpies(pool.remove(random.applyAsInt(pool.size())));
         }
+        int whiteCount = n >= 6 ? 1 : 0;
+        if (whiteCount == 1) game.setMrWhite(pool.remove(random.applyAsInt(pool.size())));
         var order = new ArrayList<>(players);
         Collections.rotate(order, -random.applyAsInt(n));
-        game.getBoardBuilder().setRound(1).setPhase(PHASE_CLUE).addAllActive(order);
+        game.getBoardBuilder().setRound(1).setPhase(PHASE_CLUE).addAllActive(order)
+                .setCitizenCount(pool.size()).setSpyCount(spyCount).setWhiteCount(whiteCount);
         return game.build().toByteArray();
     }
 
@@ -84,7 +90,19 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
 
     @Override public byte[] view(byte[] state) { return read(state).getBoard().toByteArray(); }
 
+    @Override
+    public String openingNotice(byte[] publicState) {
+        try {
+            var board = Board.parseFrom(publicState);
+            return "%d người chơi · %d Dân · %d Gián điệp · %d Mr. White".formatted(
+                    board.getActiveCount(), board.getCitizenCount(), board.getSpyCount(), board.getWhiteCount());
+        } catch (InvalidProtocolBufferException e) {
+            throw new IllegalArgumentException(e);
+        }
+    }
+
     private static String word(SavedMatch game, long id) {
+        if (id == game.getMrWhite()) return "";
         return game.getSpiesList().contains(id) ? game.getSpyWord() : game.getCommonWord();
     }
 
@@ -92,7 +110,8 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
     public byte[] forPlayer(byte[] state, long user) {
         var game = read(state);
         if (!game.getPlayersList().contains(user) || game.getBoard().hasReveal()) return new byte[0];
-        return Hand.newBuilder().setWord(word(game, user)).setVotedFor(game.getBallotsOrDefault(user, 0L))
+        return Hand.newBuilder().setWord(word(game, user)).setMrWhite(user == game.getMrWhite())
+                .setVotedFor(game.getBallotsOrDefault(user, 0L))
                 .build().toByteArray();
     }
 
@@ -105,8 +124,15 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
             case PHASE_DISCUSSION -> new Turn(game.getTurn(), 0, 45_000);
             case PHASE_VOTE -> new Turn(game.getTurn(), 0, 25_000);
             case PHASE_RUNOFF -> new Turn(game.getTurn(), 0, 15_000);
+            case PHASE_GUESS -> new Turn(game.getTurn(), game.getMrWhite(), 20_000);
             default -> throw new IllegalArgumentException("Không có lượt đang mở");
         };
+    }
+
+    @Override
+    public boolean revisable(byte[] state) {
+        var phase = read(state).getBoard().getPhase();
+        return phase == PHASE_VOTE || phase == PHASE_RUNOFF;
     }
 
     @Override
@@ -114,6 +140,14 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         var saved = read(state);
         var game = saved.toBuilder();
         var board = saved.getBoard();
+        if (board.getPhase() == PHASE_GUESS) {
+            require(user == saved.getMrWhite() && command == GUESS && payload.length <= 240
+                    && ByteString.copyFrom(payload).isValidUtf8());
+            String guess = fold(new String(payload, UTF_8));
+            require(!guess.isEmpty());
+            finishGuess(game, guess.equals(fold(saved.getCommonWord())));
+            return new Transition(game.build().toByteArray(), new byte[0]);
+        }
         require(board.getActiveList().contains(user));
         if (board.getPhase() == PHASE_CLUE) {
             require(board.getActive(saved.getSpeaker()) == user);
@@ -130,13 +164,18 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
             var discussion = game.getBoardBuilder().addReadyToVote(user);
             if (discussion.getReadyToVoteCount() == discussion.getActiveCount()) openPoll(game);
         } else {
-            require(command == VOTE && (board.getPhase() == PHASE_VOTE || board.getPhase() == PHASE_RUNOFF));
-            require(payload.length > 0 && payload.length <= 19 && !saved.containsBallots(user));
-            long target = Long.parseLong(new String(payload, UTF_8));
-            require(target != user && board.getCandidatesList().contains(target));
-            game.putBallots(user, target);
+            require(board.getPhase() == PHASE_VOTE || board.getPhase() == PHASE_RUNOFF);
+            if (command == CANCEL_VOTE) {
+                require(payload.length == 0 && saved.containsBallots(user));
+                game.removeBallots(user);
+            } else {
+                require(command == VOTE && payload.length > 0 && payload.length <= 19);
+                long target = Long.parseLong(new String(payload, UTF_8));
+                require(target != user && board.getCandidatesList().contains(target)
+                        && saved.getBallotsOrDefault(user, 0L) != target);
+                game.putBallots(user, target);
+            }
             game.getBoardBuilder().setSubmitted(game.getBallotsCount());
-            if (game.getBallotsCount() == board.getActiveCount()) closePoll(game);
         }
         return new Transition(game.build().toByteArray(), new byte[0]);
     }
@@ -179,6 +218,7 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
             case PHASE_CLUE -> describe(game, "");
             case PHASE_DISCUSSION -> openPoll(game);
             case PHASE_VOTE, PHASE_RUNOFF -> closePoll(game);
+            case PHASE_GUESS -> finishGuess(game, false);
             default -> throw new IllegalArgumentException("Không còn lượt");
         }
         return game.build().toByteArray();
@@ -231,7 +271,23 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
             game.setStalled(game.getStalled() + 1);
         }
         board.clearActive().addAllActive(survivors);
-        long spies = survivors.stream().filter(game.getSpiesList()::contains).count();
+        if (game.getMrWhite() != 0 && tally.getEliminated() == game.getMrWhite()) {
+            board.setPhase(PHASE_GUESS);
+            return;
+        }
+        settleRound(game);
+    }
+
+    private static void finishGuess(SavedMatch.Builder game, boolean correct) {
+        game.setTurn(game.getTurn() + 1);
+        if (correct) reveal(game, OUTCOME_MR_WHITE);
+        else settleRound(game);
+    }
+
+    private static void settleRound(SavedMatch.Builder game) {
+        var board = game.getBoardBuilder();
+        var survivors = board.getActiveList();
+        long spies = survivors.stream().filter(id -> id == game.getMrWhite() || game.getSpiesList().contains(id)).count();
         if (spies == 0) reveal(game, OUTCOME_CITIZENS);
         else if (2 * spies >= survivors.size()) reveal(game, OUTCOME_SPIES);
         else if (game.getStalled() >= 2 || board.getRound() >= 6) reveal(game, OUTCOME_DRAW);
@@ -243,7 +299,8 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
 
     private static void reveal(SavedMatch.Builder game, Outcome outcome) {
         game.getBoardBuilder().setPhase(PHASE_OVER).setReveal(Reveal.newBuilder().setOutcome(outcome)
-                .addAllSpies(game.getSpiesList()).setCommonWord(game.getCommonWord()).setSpyWord(game.getSpyWord()));
+                .addAllSpies(game.getSpiesList()).setMrWhite(game.getMrWhite())
+                .setCommonWord(game.getCommonWord()).setSpyWord(game.getSpyWord()));
     }
 
     @Override
@@ -253,8 +310,14 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         Outcome result = saved.getBoard().getReveal().getOutcome();
         var scores = new HashMap<Long, Integer>();
         for (long id : players) {
-            boolean spy = saved.getSpiesList().contains(id);
-            scores.put(id, result != OUTCOME_DRAW && spy == (result == OUTCOME_SPIES) ? 1 : 0);
+            boolean spy = saved.getSpiesList().contains(id) || id == saved.getMrWhite();
+            boolean won = switch (result) {
+                case OUTCOME_MR_WHITE -> id == saved.getMrWhite();
+                case OUTCOME_SPIES -> spy;
+                case OUTCOME_CITIZENS -> !spy;
+                default -> false;
+            };
+            scores.put(id, won ? 1 : 0);
         }
         return scores;
     }

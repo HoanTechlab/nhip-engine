@@ -75,6 +75,20 @@
   margin: 10px 0 25px;
   box-shadow: 0 0 0 9px var(--tint);
 }
+.chat-notice {
+  margin: 10px auto;
+  padding: 5px 10px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 12px;
+  color: var(--muted);
+  background: var(--panel);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.45;
+}
 .chat-line {
   display: flex;
   gap: 9px;
