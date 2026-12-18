@@ -139,3 +139,19 @@ Ngoài bài trong `browser/spy.spec.ts`, có thể chạy riêng một ván qua 
 ```bash
 BZN_GAMES_QA_ROUND=1 pnpm --filter @bzn/spy exec playwright test browser/public.spec.ts --project=chromium --grep "ba khách mô tả"
 ```
+
+## GD-8 · Phân vai, thông báo phòng và phiếu sửa được ngày 18/12/2026
+
+Mục tiêu là để cả nhóm nắm số lượng từng vai ngay khi bắt đầu, nhận ra người vào hoặc rời phòng trong lúc thảo luận và đổi ý khi vẫn còn thời gian bầu. Xem [luật 4 và bảng chia vai](../../SPY.md#chia-vai-khi-bắt-đầu-ván) và [quyết định của engine](../architecture/decisions/0071-room-ballots-notices.md).
+
+| Tình huống | Kết quả kiểm tra |
+| --- | --- |
+| Chia vai | Kiểm tra từ 3 đến 12 ghế. Từ 6 người có một Mr. White. Khán giả đọc cơ cấu chung, không nhận thẻ. Chỉ Mr. White có thẻ không từ. |
+| Bầu loại | Bấm Bầu ghi ngay một lựa chọn. Đổi vẫn tính một phiếu, hủy giảm một. Lệnh cũ không ghi đè lệnh mới. Khán giả và người bị loại không có nút bầu. Chỉ kiểm khi hết 25 giây hoặc 15 giây bầu phụ. |
+| Thông báo trong chat | Có dòng vào và rời của cả người chơi và khán giả, tách khỏi tin do người chơi gửi. Nạp lại cùng phiên không ghi trùng, đổi nhóm không lộ lịch sử cũ. |
+| Đoán từ | Chỉ Mr. White vừa bị loại có 20 giây đoán một lần. Kiểm tra cả đúng, sai, hết giờ và không lộ câu đoán. Khi Mr. White còn chơi thì loại hết gián điệp chưa đủ để Dân thắng. |
+| Máy chủ và trình duyệt | 13 bài luật và 5 bài tích hợp Gián Điệp đạt. Các luồng chat và bầu bốn người có khán giả đạt trên Chromium, Firefox, WebKit. Chromium chạy thêm ván sáu người và thảo luận đủ thời gian. |
+| Nâng cấp | Thử trên bản sao trước. Áp dụng V27 và V28, nâng đủ 16 phòng trống lên luật 4, kiểm tra 12 ghế mỗi phòng, không có phòng lỗi. |
+| Phòng riêng qua tên miền thật | Sáu khách vào bằng vé mời. Cả nhóm thấy 4 Dân, 1 Gián điệp và 1 Mr. White. Sau 6 phiếu và hết thời gian bầu, chỉ Mr. White được đoán. Đoán đúng nhận 1 điểm, năm người khác nhận 0. Chat báo khi có người rời. |
+| Ván nhỏ và thoại | Ván ba người hiển thị 2 Dân, 1 Gián điệp và 0 Mr. White. Ba máy dùng mic mô phỏng kiểm tra quyền nghe, tắt mic và ngắt cuộc gọi. Chưa đánh giá âm thanh qua mic vật lý trong đợt này. |
+| Nút bầu trên điện thoại | Ảnh chụp màn hình 390 px phát hiện nền nút Hủy bầu bị đổi khi rê chuột. Đã sửa và kiểm tra lại nền vàng, vùng bấm cao 44 px cho cả bầu chính lẫn bầu phụ. |

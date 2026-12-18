@@ -56,7 +56,7 @@ Mở mục **Game** trong Hub, chọn **Gián Điệp** và bấm **Vào sảnh*
 
 | Thành phần | Trách nhiệm |
 | --- | --- |
-| [SpyModule](../server/games/spy/src/main/java/bzn/games/spy/SpyModule.java) | Đăng ký gói luật `spy` phiên bản 3 qua `ServiceLoader`. Chọn trong 18 cặp từ. Bản thử cấp bộ sinh số ngẫu nhiên tại máy chủ |
+| [SpyModule](../server/games/spy/src/main/java/bzn/games/spy/SpyModule.java) | Đăng ký gói luật `spy` phiên bản 4 qua `ServiceLoader`. Chọn trong 18 cặp từ. Bản thử cấp bộ sinh số ngẫu nhiên tại máy chủ |
 | [SpyRules](../server/games/spy/src/main/java/bzn/games/spy/SpyRules.java) | Nhận danh sách ghế từ engine. Chia từ, chọn lượt, kiểm quyền, tự bỏ lượt, bầu phụ, tính điểm và công bố kết quả |
 | [Dữ liệu công khai và riêng](../server/games/spy/src/main/proto/bzn/spy/v1/spy.proto) | `Board` truyền theo `public_state`. `Hand` chỉ có trong `personal_state` của người chơi đã xác thực. Mã người chơi dùng số nguyên 64 bit |
 | [Dữ liệu lưu bền](../server/games/spy/src/main/proto/bzn/spy/v1/saved.proto) | `SavedMatch` lưu nguyên cặp từ đã chia, vai, phiếu, người đang tả và lượt. Chỉ sinh mã cho Java. Khôi phục không bốc lại từ |
