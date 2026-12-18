@@ -114,6 +114,7 @@ test("sảnh và phòng tách kênh, lưu lịch sử, báo tin mới và giữ 
     await expect(phone.locator("#chat-log")).toContainText(lobbyText);
     await click(phone, "Đóng trò chuyện");
     await click(page, "Tạo phòng");
+    await page.locator("#confirm-create").click();
     const code = ((await page.locator(".number").textContent()) ?? "").split(" ").at(-1);
     await phone.goto(`${url}#room=${code}`);
     await expect(phone.locator("#code")).toHaveValue(code ?? "");
@@ -149,6 +150,7 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
   await page.goto(url);
   await page.locator("#nickname").fill("An");
   await click(page, "Tạo phòng");
+  await page.locator("#confirm-create").click();
   const code = ((await page.locator(".number").textContent()) ?? "").split(" ").at(-1);
   expect(code).toMatch(/^61\d\d$/);
   const others: Page[] = [];
@@ -321,6 +323,7 @@ test.describe("Thoại trong phòng", () => {
       await page.goto(url);
       await page.locator("#nickname").fill("Linh");
       await click(page, "Tạo phòng");
+      await page.locator("#confirm-create").click();
       const code = ((await page.locator(".number").textContent()) ?? "").split(" ").at(-1);
       await other.goto(`${url}#room=${code}`);
       await other.locator("#nickname").fill("Sơn");
@@ -388,6 +391,7 @@ if (process.env.BZN_TEST_VOICE_FULL === "1") {
         await p.goto(link);
         await p.locator("#nickname").fill(`Thành viên ${i + 1}`);
         await click(p, i === 0 ? "Tạo phòng" : "Tham gia");
+        if (i === 0) await p.locator("#confirm-create").click();
         const code = ((await p.locator(".number").textContent()) ?? "").split(" ").at(-1);
         link = `${url}#room=${code}`;
         await click(p, "Sẵn sàng");
@@ -451,3 +455,96 @@ if (process.env.BZN_TEST_VOICE_FULL === "1") {
     }
   });
 }
+
+test("sảnh công khai, chọn phòng, lọc, đếm ghế và vào xem", async ({ page, browser }) => {
+  const guest = await browser.newPage({ viewport: { width: 360, height: 760 } });
+  const viewer = await browser.newPage();
+  try {
+    await page.goto(url);
+    await page.locator("#nickname").fill("Lan <img>");
+    await page.locator("#create").click();
+    await expect(page.locator('input[value="public"]')).toBeChecked();
+    await page.locator("#confirm-create").click();
+    const code = ((await page.locator(".number").textContent()) ?? "").slice(-4);
+    const row = `[data-room="${code}"]`;
+    await guest.goto(url);
+    await expect(guest.locator(row)).toContainText("Lan <img>");
+    await expect(guest.locator(`${row} img`)).toHaveCount(0);
+    await expect(guest.locator(`${row} .seat-count`)).toHaveText("1/8");
+    await click(guest, "Đang chơi");
+    await expect(guest.locator(row)).toHaveCount(0);
+    await click(guest, "Còn chỗ");
+    expect(await fits(guest)).toBe(true);
+    await guest.locator(`${row} .primary`).click();
+    await expect(guest.locator(".number")).toContainText(code);
+    await viewer.goto(url);
+    await expect(viewer.locator(`${row} .seat-count`)).toHaveText("2/8");
+    await viewer.locator(`${row} .bare`).click();
+    await expect(viewer.locator(".welcome")).toContainText("Bạn là khán giả");
+    await expect(viewer.locator("#chat-input")).toBeDisabled();
+    await click(viewer, "Rời phòng");
+    await click(guest, "Rời phòng");
+    await click(page, "Rời phòng");
+    await expect(viewer.locator(row)).toHaveCount(0);
+  } finally {
+    await guest.close();
+    await viewer.close();
+  }
+});
+
+test("phòng riêng, mã không đủ, vé dùng một lần đúng vai trò và không lưu khóa", async ({ page, browser }) => {
+  const player = await browser.newPage();
+  const viewer = await browser.newPage({ viewport: { width: 360, height: 740 } });
+  const invite = async (role: string) => {
+    await page.locator("#share").click();
+    await page.locator(`#invite-${role}`).click();
+    await expect(page.locator("#invite-url")).toBeVisible();
+    const link = await page.locator("#invite-url").inputValue();
+    await click(page, "Đóng lời mời");
+    return link;
+  };
+  try {
+    await page.goto(url);
+    await page.locator("#create").click();
+    await page.locator("#private").check();
+    await page.locator("#confirm-create").click();
+    await expect(page.locator(".privacy")).toHaveText("Riêng tư");
+    const code = ((await page.locator(".number").textContent()) ?? "").slice(-4);
+    await viewer.goto(url);
+    await expect(viewer.locator("#room-count")).toBeVisible();
+    await expect(viewer.locator(`[data-room="${code}"]`)).toHaveCount(0);
+    await viewer.locator("#show-code").click();
+    await viewer.locator("#code").fill(code);
+    await click(viewer, "Tham gia");
+    await expect(viewer.locator("#entry [role=alert]")).toContainText("liên kết mời");
+    await viewer.locator("#back").click();
+    const watch = await invite("observer");
+    await viewer.goto(watch);
+    await expect(viewer.locator("#private-notice")).toBeVisible();
+    expect(await fits(viewer)).toBe(true);
+    expect(new URL(viewer.url()).hash).toBe("");
+    await expect(viewer.locator("#observer")).toBeHidden();
+    await click(viewer, "Tham gia");
+    await expect(viewer.locator(".welcome")).toContainText("Bạn là khán giả");
+    await expect(viewer.locator("#share")).toHaveCount(0);
+    const inviteKey = new URLSearchParams(new URL(watch).hash.slice(1)).get("key");
+    expect(inviteKey).toBeTruthy();
+    expect(await viewer.evaluate((key) => JSON.stringify(sessionStorage).includes(key), String(inviteKey))).toBe(false);
+    await player.goto(watch);
+    await click(player, "Tham gia");
+    await expect(player.locator("#entry [role=alert]")).toContainText("đã dùng");
+    await player.locator("#back").click();
+    const play = await invite("player");
+    await player.goto(play);
+    await click(player, "Tham gia");
+    await expect(player.locator(".privacy")).toHaveText("Riêng tư");
+    await click(player, "Sẵn sàng");
+    await expect(page.locator(".welcome")).toContainText("1/2 sẵn sàng");
+    await viewer.reload();
+    await expect(viewer.locator(".welcome")).toContainText("Bạn là khán giả");
+  } finally {
+    for (const p of [viewer, player, page]) if (await p.locator(".number").isVisible()) await click(p, "Rời phòng");
+    await player.close();
+    await viewer.close();
+  }
+});

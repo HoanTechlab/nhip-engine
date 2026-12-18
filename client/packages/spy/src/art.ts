@@ -1,90 +1,60 @@
-// Chân dung 16 × 16 vẽ từ các ô màu, dùng lại theo ghế trên mọi kích thước màn hình.
+// Chân dung vẽ ở độ phân giải cao, cùng bảng màu giữa ghế, phòng và tin nhắn.
 const palettes = [
-  ["#ffc670", "#c06b48", "#573956"],
-  ["#8de2c0", "#409597", "#2a475c"],
-  ["#ef96ad", "#b94b7e", "#53304e"],
-  ["#a3c9ff", "#607ac6", "#333461"],
-  ["#caadff", "#8155ce", "#402b6c"],
-  ["#ffe87c", "#db9240", "#563e57"],
-  ["#ffa58d", "#d35a59", "#6f2c53"],
-  ["#70d0df", "#4597c1", "#2b355a"],
+  ["#fff0d5", "#f7ae5a", "#9e452a"],
+  ["#ddf7f0", "#55c4ae", "#1c5b6f"],
+  ["#ffe2ef", "#ef93b5", "#903b65"],
+  ["#e3ecff", "#7d9bf4", "#353574"],
+  ["#eee7ff", "#b096fa", "#523993"],
+  ["#fff5ce", "#fbd069", "#995d2c"],
+  ["#ffe7de", "#f49879", "#8e4242"],
+  ["#dcf5ff", "#61bbc9", "#23416b"],
 ] as const;
+
 export function avatar(index: number) {
   const canvas = document.createElement("canvas");
   canvas.className = "avatar";
-  canvas.width = canvas.height = 16;
+  canvas.width = canvas.height = 160;
   canvas.setAttribute("aria-hidden", "true");
   const c = canvas.getContext("2d");
   if (!c) return canvas;
-  const [coat, shade, back] = palettes[index % palettes.length] ?? palettes[0];
-  const ink = "#161326",
-    light = "#fff1cf";
-  function box(x: number, y: number, w: number, h: number, color: string) {
-    if (!c) return;
+  c.scale(2, 2);
+  const [back, fur, shade] = palettes[index % palettes.length] ?? palettes[0];
+  const ink = "#252242";
+  const path = (fill: string, d: string) => {
+    c.fillStyle = fill;
+    c.fill(new Path2D(d));
+  };
+  const oval = (color: string, x: number, y: number, rx: number, ry: number) => {
     c.fillStyle = color;
-    c.fillRect(x, y, w, h);
+    c.beginPath();
+    c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    c.fill();
+  };
+  oval(back, 40, 40, 40, 40);
+  oval(shade, 40, 82, 26, 21);
+  path("#fff", "M28 65H52L40 80Z");
+  path(fur, "M14 38Q12 8 18 12L34 23H46L62 12Q68 8 66 38Z");
+  path(shade, "M19 34 18 18 32 30ZM61 34 62 18 48 30Z");
+  oval(fur, 40, 44, 29, 23);
+  path(shade, "M33 22Q40 48 47 22Z");
+  oval("#fff6e7", 40, 55, 13, 9);
+  path(ink, "M35 51Q40 48 45 51L40 56Z");
+  path(ink, "M30 56Q36 60 40 54Q44 60 50 56Q45 63 40 58Q35 63 30 56");
+  for (const x of [28, 52]) {
+    oval(ink, x, 43, 3.7, 5);
+    oval("#fff", x - 1, 41, 1.3, 1.3);
+    oval("#fc8e86", x === 28 ? 21 : 59, 51, 4, 2.4);
   }
-  box(0, 0, 16, 16, back);
-  box(1, 1, 1, 1, coat);
-  box(14, 4, 1, 1, coat);
-  box(2, 14, 12, 2, ink);
-  box(4, 13, 8, 3, shade);
-  for (const x of [2, 10]) {
-    if (index % 4 === 0) {
-      box(x, 2, 4, 5, ink);
-      box(x + 1, 3, 2, 4, coat);
-      box(x + 1, 4, 2, 3, "#f9968d");
-    } else if (index % 4 === 1) {
-      box(x + 1, 0, 3, 6, ink);
-      box(x + 2, 1, 1, 5, coat);
-    } else if (index % 4 === 2) {
-      box(x - 1, 3, 6, 5, ink);
-      box(x, 4, 4, 4, shade);
-    }
+  if (index % 3 === 1) {
+    c.lineWidth = 2.5;
+    c.strokeStyle = ink;
+    c.stroke(new Path2D("M37 43Q40 41 43 43M37 43a9 9 0 1 1-18 0a9 9 0 1 1 18 0M61 43a9 9 0 1 1-18 0a9 9 0 1 1 18 0"));
+  } else if (index % 3 === 0) {
+    path(ink, "M25 23 30 9Q32 7 40 10L49 8 55 23Z");
+    path(shade, "M26 18H54L56 25H24Z");
+    oval(ink, 40, 25, 25, 4);
+  } else {
+    path(shade, "M28 72 29 63 40 68 51 63 52 72 40 69Z");
   }
-  box(3, 4, 10, 10, ink);
-  box(2, 6, 12, 6, ink);
-  box(3, 6, 10, 6, shade);
-  box(4, 5, 8, 8, shade);
-  box(3, 6, 10, 5, coat);
-  box(4, 5, 8, 7, coat);
-  box(5, 10, 6, 3, light);
-  box(7, 10, 2, 1, ink);
-  box(7, 11, 1, 1, shade);
-  for (const x of [5, 10]) {
-    if (index % 4 === 2) box(x - 1, 7, 3, 3, back);
-    box(x, 7, 1, 3, ink);
-    box(x, 7, 1, 1, light);
-    box(x === 5 ? 3 : 11, 10, 2, 1, "#f59283");
-  }
-  if (index % 4 === 3) {
-    box(4, 2, 8, 4, ink);
-    box(2, 5, 12, 1, ink);
-    box(5, 3, 6, 1, shade);
-    box(4, 4, 8, 1, "#ffc670");
-  }
-  if (index >= 4) {
-    box(3, 7, 10, 1, ink);
-    box(4, 8, 3, 2, ink);
-    box(9, 8, 3, 2, ink);
-    box(4, 8, 1, 1, light);
-    box(9, 8, 1, 1, light);
-  }
-  box(6, 14, 4, 1, light);
-  box(7, 14, 2, 2, coat);
   return canvas;
-}
-
-export function snow() {
-  const sky = document.createElement("div");
-  sky.className = "snow";
-  sky.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < 32; i++) {
-    const star = document.createElement("i");
-    star.style.left = `${(i * 31.17) % 100}%`;
-    star.style.animationDuration = `${12 + ((i * 7) % 16)}s`;
-    star.style.animationDelay = `-${(i * 11.34) % 25}s`;
-    sky.append(star);
-  }
-  document.body.prepend(sky);
 }

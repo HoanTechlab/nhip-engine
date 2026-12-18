@@ -3,9 +3,10 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-    <meta name="theme-color" content="#111020">
+    <meta name="theme-color" content="#f5f6fc">
     <title>Gián Điệp · Mật Hội</title>
     <link rel="stylesheet" href="./src/style.css">
+    <link rel="stylesheet" href="./src/room.css">
     <link rel="stylesheet" href="./src/chat.css">
   </head>
   <body>
@@ -21,38 +22,54 @@
       <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
       <symbol id="join" viewBox="0 0 24 24"><path d="M12 4h8v16h-8M2 12h13M9 6l6 6-6 6"/></symbol>
       <symbol id="name" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q0-7 8-7t8 7"/></symbol>
+      <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+      <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></symbol>
+      <symbol id="edit" viewBox="0 0 24 24"><path d="m4 16 13-13 4 4L8 20l-5 1Zm10-10 4 4"/></symbol>
+      <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5M20 11a8 8 0 1 0-2 7"/></symbol>
+      <symbol id="send" viewBox="0 0 24 24"><path d="m3 3 19 9-19 9 2-9Zm2 9h10"/></symbol>
+      <symbol id="mask" viewBox="0 0 40 40"><path fill="currentColor" fill-rule="evenodd" stroke="none" d="m9 16 4-10q1-2 4-1l3 1 4-1q2-1 3 1l4 10q-10-3-22 0Zm-6 4q17-7 34 0v2H3Zm3 4h28q-1 11-8 10-3 0-6-4-3 4-6 4-7 1-8-10Zm5 2q1 5 6 3Zm18 0-6 3q5 2 6-3Z"/></symbol>
     </svg>
-    <header>
-      <div class="brand"><span><svg aria-hidden="true"><use href="#eye"/></svg></span>MẬT HỘI</div>
-      <div class="nav"><small id="online">Đang kết nối</small><button class="bare" id="guide" type="button"><svg aria-hidden="true"><use href="#rules"/></svg>Luật chơi</button></div>
-    </header>
+    <header><div class="appbar">
+      <div class="brand"><span><svg aria-hidden="true"><use href="#mask"/></svg></span>Mật Hội</div>
+      <small id="online" role="status">Đang kết nối</small>
+      <button class="bare" id="guide" type="button" aria-label="Luật chơi"><svg aria-hidden="true"><use href="#rules"/></svg><span>Luật chơi</span></button>
+      <div id="profile"><label id="player-name"><span class="portrait"><svg aria-hidden="true"><use href="#name"/></svg></span>
+        <input aria-label="Biệt danh" type="text" id="nickname" required autocomplete="nickname" maxlength="16" placeholder="Biệt danh" value="Bí Ẩn">
+        <svg aria-hidden="true"><use href="#edit"/></svg>
+      </label></div>
+    </div></header>
     <main>
       <div id="home">
-        <section class="cover">
-          <div class="tagline"><i></i>TRÒ CHƠI SUY LUẬN<i></i></div>
-          <h1>GIÁN ĐIỆP</h1>
-          <img src="./src/night.svg" alt="Điệp viên mèo dưới trăng bên những mái nhà thành phố">
+        <section class="cover" aria-labelledby="game-name">
+          <img class="skyline" src="./src/night.svg" alt="">
+          <div class="genre">Trò chơi suy luận</div>
+          <h1 id="game-name">Gián Điệp</h1>
           <div class="badges">
             <span><svg aria-hidden="true"><use href="#group"/></svg>4–8 người</span>
             <span><svg aria-hidden="true"><use href="#time"/></svg>40 giây / lượt</span>
           </div>
-        </section>
-        <section class="entry">
-          <div class="eyebrow">HỒ SƠ NGƯỜI CHƠI</div>
-          <h2>Ai giữ từ khác?</h2>
-          <p>Mô tả từ bí mật của bạn và tìm ra gián điệp trước khi quá muộn.</p>
-          <label for="nickname">Biệt danh</label>
-          <div class="field"><svg aria-hidden="true"><use href="#name"/></svg><input type="text" id="nickname" autocomplete="nickname" maxlength="16" placeholder="Nhập tên bạn" value="Bí Ẩn"></div>
           <div id="modes">
-            <div class="duo"><button type="button" class="primary" id="create" data-needs-server><svg aria-hidden="true"><use href="#plus"/></svg>Tạo phòng</button>
-            <button type="button" id="show-code"><svg aria-hidden="true"><use href="#join"/></svg>Vào phòng</button></div>
+            <button type="button" id="create" data-needs-server><svg aria-hidden="true"><use href="#plus"/></svg>Tạo phòng</button>
+            <button type="button" id="show-code"><svg aria-hidden="true"><use href="#join"/></svg>Vào bằng mã</button>
           </div>
-          <form id="join-form" hidden>
-            <label for="code">Mã phòng</label>
-            <input type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" id="code" autocomplete="off" placeholder="Nhập 4 chữ số" required>
-            <label class="observe"><input id="observer" type="checkbox">Vào làm khán giả</label>
-            <div class="duo"><button class="bare" type="button" id="back">Quay lại</button><button class="primary" type="submit" data-needs-server>Tham gia</button></div>
-          </form>
+        </section>
+        <section class="directory panel" aria-labelledby="room-label">
+          <div class="panel-title"><svg aria-hidden="true"><use href="#globe"/></svg>
+            <h2 id="room-label">Phòng công khai</h2><span id="room-count" hidden></span>
+            <button id="reload" type="button" class="bare icon" data-needs-server aria-label="Làm mới danh sách" title="Làm mới danh sách"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+          </div>
+          <fieldset id="filters" aria-label="Lọc phòng">
+            <button type="button" data-filter="all" aria-pressed="true">Tất cả</button>
+            <button type="button" data-filter="open" aria-pressed="false">Còn chỗ</button>
+            <button type="button" data-filter="playing" aria-pressed="false">Đang chơi</button>
+          </fieldset>
+          <p id="directory-status" role="status" hidden></p>
+          <div id="room-list"></div>
+          <div id="room-empty">
+            <img src="./src/search.svg" alt="">
+            <h3>Đang tìm phòng…</h3><p></p>
+            <button type="button" id="empty-action" class="bare" hidden></button>
+          </div>
         </section>
       </div>
       <section id="mic-test" hidden aria-label="Kiểm tra micro">
@@ -86,13 +103,47 @@
         <div id="chat-status" role="status" hidden></div>
         <form id="chat-form">
           <input type="text" aria-label="Tin nhắn" id="chat-input" autocomplete="off" enterkeyhint="send">
-          <button type="submit" class="primary" aria-label="Gửi tin nhắn"><svg aria-hidden="true"><use href="#next"/></svg></button>
+          <button type="submit" class="primary" aria-label="Gửi tin nhắn"><svg aria-hidden="true"><use href="#send"/></svg></button>
         </form>
       </aside>
     </main>
-    <footer><span class="footer-brand">GIÁN ĐIỆP</span><i></i>MẬT HỘI <b>✦</b> Chơi vui</footer>
+    <dialog id="entry" aria-labelledby="entry-title">
+      <button type="button" id="back" class="bare close" aria-label="Đóng">×</button>
+      <h2 id="entry-title">Tạo phòng</h2>
+      <label for="nickname">Biệt danh</label><div id="entry-name"></div>
+      <form id="create-form">
+        <fieldset><legend>Quyền vào phòng</legend>
+          <label class="choice"><svg aria-hidden="true"><use href="#globe"/></svg><span><strong>Công khai</strong>Hiện trong sảnh. Mọi người có thể vào chơi hoặc xem.</span><input type="radio" name="privacy" value="public" checked></label>
+          <label class="choice"><svg aria-hidden="true"><use href="#lock"/></svg><span><strong>Riêng tư</strong>Ẩn khỏi sảnh. Chỉ vào được bằng liên kết mời của chủ phòng.</span><input type="radio" name="privacy" id="private" value="private"></label>
+        </fieldset>
+        <button class="primary" type="submit" id="confirm-create" data-needs-server>Tạo phòng</button>
+      </form>
+      <form id="join-form" hidden>
+        <label for="code">Mã phòng</label>
+        <input type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" id="code" autocomplete="off" placeholder="Nhập 4 chữ số" required>
+        <label class="observe"><input id="observer" type="checkbox">Vào làm khán giả</label>
+        <p id="private-notice" hidden>Chủ phòng đã chọn vai trò cho bạn. Liên kết chỉ dùng được một lần.</p>
+        <button class="primary" type="submit" data-needs-server>Tham gia</button>
+      </form>
+      <p role="alert" hidden></p>
+    </dialog>
+    <dialog id="invite" aria-labelledby="invite-title">
+      <form method="dialog"><button type="submit" class="bare close" aria-label="Đóng lời mời">×</button></form>
+      <h2 id="invite-title">Mời vào phòng</h2>
+      <p id="invite-hint"></p>
+      <div id="invite-actions">
+        <button type="button" class="primary" id="invite-player"><svg aria-hidden="true"><use href="#group"/></svg>Mời người chơi</button>
+        <button type="button" id="invite-observer"><svg aria-hidden="true"><use href="#eye"/></svg>Mời khán giả</button>
+      </div>
+      <div id="ticket" hidden>
+        <label for="invite-url">Liên kết mời</label>
+        <input type="text" id="invite-url" readonly autocomplete="off">
+        <button type="button" class="primary" id="copy">Sao chép liên kết</button>
+      </div>
+      <p role="status" hidden></p>
+    </dialog>
     <dialog id="manual">
-      <form method="dialog"><button type="submit" class="close" aria-label="Đóng luật chơi">×</button></form>
+      <form method="dialog"><button type="submit" class="bare close" aria-label="Đóng luật chơi">×</button></form>
       <div class="eyebrow">HƯỚNG DẪN NHANH</div><h2>Luật chơi</h2>
       <ol>
         <li><strong>Nhận từ riêng.</strong> Dân cùng một từ. Gián điệp có một từ gần nghĩa. Không ai biết trước phe mình. Có một gián điệp trong nhóm 4–6 người, hai trong nhóm 7–8 người.</li>
@@ -103,6 +154,7 @@
       </ol>
       <p>Thảo luận trong phòng để cùng suy đoán. Cả khán giả cũng đọc được. Giữ kín từ của bạn và gửi gợi ý bằng nút Gửi mô tả khi đến lượt.</p>
       <p>Nếu phòng có thoại, chọn Chỉ nghe hoặc Bật mic khi bạn đã ngồi vào ghế. Nút Thử mic chỉ kiểm tra quyền trên thiết bị. Người bị loại và khán giả không vào kênh thoại. Bạn vẫn cần gửi mô tả bằng chữ để hoàn thành lượt.</p>
+      <small><a href="./Roboto-OFL.txt" target="_blank" rel="noopener">Giấy phép phông chữ Roboto</a></small>
     </dialog>
     <div id="phase-alert" role="status" aria-atomic="true"></div>
     <div id="notice" role="status" hidden></div>

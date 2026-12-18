@@ -17,7 +17,8 @@
     "@bufbuild/protobuf": "2.17.0",
     "@bzn/net": "workspace:*",
     "@bzn/protocol": "workspace:*",
-    "@bzn/voice": "workspace:*"
+    "@bzn/voice": "workspace:*",
+    "@fontsource-variable/roboto": "5.3.1"
   },
   "devDependencies": {
     "@bufbuild/buf": "1.75.0",

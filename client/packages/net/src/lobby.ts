@@ -34,6 +34,47 @@ export interface LobbySnapshot {
   readonly onlinePlayers: number;
 }
 
+async function readRooms<T>(
+  connection: Connection,
+  select: (room: LobbyRoom) => T | undefined,
+  ensureValid?: () => void,
+): Promise<{ rooms: T[]; onlinePlayers: number }> {
+  const owner = connection.pendingOwner;
+  if (!owner) throw new Error("Chưa xác thực người chơi");
+  const rooms: T[] = [];
+  let afterRoomId = BigInt(0);
+  for (;;) {
+    ensureValid?.();
+    const page = await connection.requestMessage(
+      SystemOp.LOBBY_LIST,
+      LobbyListRequestSchema,
+      { afterRoomId },
+      LobbyListResponseSchema,
+    );
+    ensureValid?.();
+    if (owner.userId !== connection.pendingOwner?.userId) throw new Error("Đã đổi tài khoản");
+    let last = afterRoomId;
+    for (const room of page.rooms) {
+      const id = BigInt(room.roomId);
+      if (id <= last) throw new Error("Danh mục phòng sai thứ tự");
+      last = id;
+      const selected = select(room);
+      if (selected !== undefined) rooms.push(selected);
+    }
+    if (!BigInt(page.nextAfterRoomId)) return { rooms, onlinePlayers: page.onlinePlayers };
+    if (last <= afterRoomId || last !== BigInt(page.nextAfterRoomId)) throw new Error("Trang phòng không hợp lệ");
+    afterRoomId = last;
+  }
+}
+
+/** Sảnh của game độc lập dùng cùng phân trang và kiểm tra phiên với sảnh đa game. */
+export async function publicRooms(connection: Connection, moduleId: string): Promise<readonly LobbyRoom[]> {
+  const { rooms } = await readRooms(connection, (room) =>
+    room.moduleId === moduleId && room.hosted && room.occupied && !room.inviteOnly ? room : undefined,
+  );
+  return rooms;
+}
+
 /** Kênh chữ của một game độc lập hoặc của sảnh đã xác thực cấu hình. */
 export class ChatClient {
   constructor(
@@ -88,33 +129,15 @@ export class Lobby extends ChatClient {
     this.names = new Map(config.games.map(({ id, name }) => [id, name]));
   }
 
-  async list(): Promise<LobbySnapshot> {
-    const owner = this.connection.pendingOwner;
-    if (!owner) throw new Error("Chưa xác thực người chơi");
-    const rooms: ListedRoom[] = [];
-    let afterRoomId = BigInt(0);
-    for (;;) {
-      this.ensureValid();
-      const page = await this.connection.requestMessage(
-        SystemOp.LOBBY_LIST,
-        LobbyListRequestSchema,
-        { afterRoomId },
-        LobbyListResponseSchema,
-      );
-      this.ensureValid();
-      if (owner.userId !== this.connection.pendingOwner?.userId) throw new Error("Đã đổi tài khoản");
-      let last = afterRoomId;
-      for (const room of page.rooms) {
-        const id = BigInt(room.roomId);
-        if (id <= last) throw new Error("Danh mục phòng sai thứ tự");
-        last = id;
+  list(): Promise<LobbySnapshot> {
+    return readRooms(
+      this.connection,
+      (room) => {
         const gameName = this.names.get(room.moduleId);
-        if (gameName !== undefined) rooms.push({ ...room, gameName });
-      }
-      if (!BigInt(page.nextAfterRoomId)) return { rooms, onlinePlayers: page.onlinePlayers };
-      if (last <= afterRoomId || last !== BigInt(page.nextAfterRoomId)) throw new Error("Trang phòng không hợp lệ");
-      afterRoomId = last;
-    }
+        return gameName === undefined ? undefined : { ...room, gameName };
+      },
+      () => this.ensureValid(),
+    );
   }
 
   /** Mỗi ảnh thay thế ảnh trước. Gateway bắt đầu phát sau khi đọc danh mục thành công. */

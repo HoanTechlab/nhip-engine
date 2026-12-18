@@ -124,6 +124,7 @@ test("đo thoại hai người: thời gian vào, cổng TURN, băng thông, s�
     await page.goto(url);
     await page.locator("#nickname").fill("Linh");
     await click(page, "Tạo phòng");
+    await page.locator("#confirm-create").click();
     const code = ((await page.locator(".number").textContent()) ?? "").split(" ").at(-1);
     await other.goto(`${url}#room=${code}`);
     await other.locator("#nickname").fill("Sơn");

@@ -1,15 +1,15 @@
 import { equals } from "@bufbuild/protobuf";
 import { Connection, GatewayError, HostedRoom, IdentityError, WebIdentity } from "@bzn/net";
 import { ErrorCode, type RoomMatch, RoomRole, type RoomView, RoomViewSchema } from "@bzn/protocol";
-import { snow } from "./art.js";
 import { discussion } from "./chat.js";
+import { directory } from "./directory.js";
 import { freeSeat, seats } from "./game.js";
+import { closeInvitation, readLink } from "./invitations.js";
 import { endStage } from "./phase.js";
 import { clearCard, hideCard } from "./secret.js";
 import { display, tick } from "./table.js";
 import { voiceControls } from "./voice.js";
 
-snow();
 window.addEventListener("pagehide", hideCard);
 function el<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
@@ -25,7 +25,16 @@ const key = () => sessionStorage.getItem("spy-key") ?? "";
 const demo = (url: string, headers: Record<string, string> = {}) =>
   fetch(url, { method: "POST", headers: { "x-trial-key": key(), ...headers } });
 let timer: number | undefined;
+const entry = el<HTMLDialogElement>("entry");
+const entryAlert = entry.querySelector("[role=alert]") as HTMLElement;
+const observerBox = el<HTMLInputElement>("observer");
+let invitation: ReturnType<typeof readLink>["ticket"];
 function message(text: string) {
+  if (entry.open) {
+    entryAlert.textContent = text;
+    entryAlert.hidden = false;
+    return;
+  }
   window.clearTimeout(timer);
   notice.textContent = text;
   notice.hidden = false;
@@ -47,7 +56,9 @@ function explain(e: unknown) {
         return "Bạn thao tác hơi nhanh. Thử lại sau giây lát.";
       case ErrorCode.PERMISSION_DENIED:
       case ErrorCode.NOT_FOUND:
-        return "Không vào được phòng. Kiểm tra mã phòng hoặc quyền tham gia.";
+        return invitation
+          ? "Liên kết mời không hợp lệ, đã dùng hoặc đã hết hạn. Hãy xin chủ phòng liên kết mới."
+          : "Không vào được phòng. Kiểm tra mã phòng. Phòng riêng tư cần liên kết mời.";
     }
   }
   return "Chưa thực hiện được. Hãy kiểm tra kết nối và thử lại.";
@@ -60,11 +71,29 @@ async function session(): Promise<Session> {
   sessionStorage.setItem("spy-key", s.key);
   return s;
 }
-function joining(enable: boolean) {
-  el("modes").hidden = enable;
-  el("join-form").hidden = !enable;
-  if (enable) code.focus();
+function showEntry(create: boolean, shared?: ReturnType<typeof readLink>) {
+  invitation = shared?.ticket;
+  code.value = shared?.code ?? "";
+  code.readOnly = !!invitation;
+  observerBox.checked = false;
+  el<HTMLInputElement>("private").checked = false;
+  (document.querySelector('input[value="public"]') as HTMLInputElement).checked = true;
+  el("entry-title").textContent = create ? "Tạo phòng" : invitation ? "Lời mời vào phòng" : "Vào bằng mã";
+  el("create-form").hidden = !create;
+  el("join-form").hidden = create;
+  el("private-notice").hidden = !invitation;
+  (observerBox.parentElement as HTMLElement).hidden = !!invitation;
+  entryAlert.hidden = true;
+  el("entry-name").append(el("player-name"));
+  if (!entry.open) entry.showModal();
+  (create || code.value ? nameInput : code).select();
 }
+entry.onclose = () => {
+  if (entry.open) return;
+  invitation = undefined;
+  el("profile").append(el("player-name"));
+  if (location.hash) history.replaceState(null, "", location.pathname);
+};
 function lockHome(locked: boolean) {
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-needs-server]")) b.disabled = locked;
 }
@@ -78,8 +107,9 @@ if (trial) {
 }
 lockHome(true);
 el("guide").onclick = () => el<HTMLDialogElement>("manual").showModal();
-el("show-code").onclick = () => joining(true);
-el("back").onclick = () => joining(false);
+el("show-code").onclick = () => showEntry(false);
+el("create").onclick = () => showEntry(true);
+el("back").onclick = () => entry.close();
 nameInput.value = sessionStorage.getItem("spy-name") ?? nameInput.value;
 
 async function connect() {
@@ -130,7 +160,7 @@ async function start() {
     urls: init.urls,
     wallet: false,
     environment: trial ? "spy-trial" : "spy",
-    clientVersion: "spy-3",
+    clientVersion: "spy-4",
     platform: "web",
     getToken: init.getToken,
   });
@@ -143,6 +173,12 @@ async function start() {
   let solo = false;
   const names = new Map<bigint, string>();
   const chat = discussion(conn, names);
+  const rooms = directory(conn, init.firstRoom, init.rooms, (number, watch) => {
+    if (busy || room || conn.state !== "ready") return;
+    code.value = number;
+    observerBox.checked = watch;
+    void run(() => open("join"));
+  });
   const redraw = () => {
     if (!room || !view) return;
     display({
@@ -158,7 +194,6 @@ async function start() {
       replay,
       leave,
       solo,
-      message,
     });
     if (!solo) {
       voice.sync(room, me, view);
@@ -185,7 +220,10 @@ async function start() {
     table.replaceChildren();
     table.hidden = true;
     home.hidden = false;
-    joining(false);
+    closeInvitation();
+    entry.close();
+    nameInput.readOnly = false;
+    void rooms.refresh();
   };
   async function leave() {
     voice.hangup();
@@ -237,7 +275,7 @@ async function start() {
     busy = true;
     table.inert = true;
     lockHome(true);
-    notice.hidden = true;
+    notice.hidden = entryAlert.hidden = true;
     try {
       await action();
     } catch (e) {
@@ -299,20 +337,22 @@ async function start() {
     }
     sessionStorage.setItem("spy-name", name);
     solo = trial && (mode === "solo" || (mode === "resume" && sessionStorage.getItem("spy-mode") === "solo"));
-    const observer =
-      mode === "resume"
-        ? sessionStorage.getItem("spy-mode") === "watch"
-        : mode === "join" && el<HTMLInputElement>("observer").checked;
+    let observer =
+      mode === "resume" ? sessionStorage.getItem("spy-mode") === "watch" : mode === "join" && observerBox.checked;
     let joined: RoomView;
     if (mode === "join" || mode === "resume") {
       const number = Number(code.value);
       if (!Number.isInteger(number) || number < init.firstRoom || number >= init.firstRoom + init.rooms)
         throw new Feedback("Mã phòng không đúng. Hãy nhập 4 số từ chủ phòng.");
       const r = new HostedRoom(conn, BigInt(number));
-      joined = await r.enter(name, observer ? RoomRole.OBSERVER : RoomRole.PLAYER);
+      joined =
+        invitation && mode === "join"
+          ? await r.accept(invitation, name)
+          : await r.enter(name, observer ? RoomRole.OBSERVER : RoomRole.PLAYER);
+      observer = joined.members.find((m) => m.userId === me)?.role === RoomRole.OBSERVER;
       room = r;
     } else {
-      const created = await createRoom(name, solo);
+      const created = await createRoom(name, solo || el<HTMLInputElement>("private").checked);
       room = created.room;
       joined = created.snapshot;
     }
@@ -320,6 +360,10 @@ async function start() {
     sessionStorage.setItem("spy-mode", solo ? "solo" : observer ? "watch" : "group");
     off = room.onChange(() => void refresh());
     chat.clear();
+    rooms.reset();
+    entry.close();
+    nameInput.value = name;
+    nameInput.readOnly = true;
     home.hidden = true;
     table.hidden = false;
     table.textContent = mode === "solo" ? "Đang mời ba người máy vào phòng…" : "Đang mở phòng…";
@@ -354,7 +398,10 @@ async function start() {
     online.textContent = ready ? "Đã kết nối" : state === "stopped" ? "Đã ngắt" : "Đang kết nối…";
     online.classList.toggle("ok", ready);
     lockHome(!ready || busy);
-    if (!ready) hideCard();
+    if (!ready) {
+      hideCard();
+      rooms.reset();
+    } else void rooms.refresh();
     if (ready) {
       if (!room && me) chat.sync(me);
       if (room && view && !solo) voice.sync(room, me, view);
@@ -371,21 +418,31 @@ async function start() {
   conn.start();
   await conn.whenReady();
   if (trial) el("solo").onclick = () => run(() => open("solo"));
-  el("create").onclick = () => run(() => open("group"));
+  el("create-form").onsubmit = (e) => {
+    e.preventDefault();
+    void run(() => open("group"));
+  };
   el("join-form").onsubmit = (e) => {
     e.preventDefault();
     void run(() => open("join"));
   };
-  const invitedRoom = () => new URLSearchParams(location.hash.slice(1)).get("room");
+  const link = () => {
+    try {
+      return readLink();
+    } catch {
+      message("Liên kết mời không hợp lệ. Hãy xin chủ phòng liên kết mới.");
+      return undefined;
+    }
+  };
   window.addEventListener("hashchange", () => {
+    const shared = link();
     if (room || busy) return;
-    const invitation = invitedRoom();
-    code.value = invitation ?? "";
-    joining(!!invitation);
+    if (shared?.code) showEntry(false, shared);
+    else entry.close();
   });
-  const shared = invitedRoom();
+  const shared = link();
   const previous = sessionStorage.getItem("spy-room");
-  if (previous && (!shared || shared === previous)) {
+  if (previous && (!shared?.code || shared.code === previous)) {
     code.value = previous;
     await run(async () => {
       try {
@@ -395,10 +452,7 @@ async function start() {
         throw e;
       }
     });
-  } else if (shared) {
-    code.value = shared;
-    joining(true);
-  }
+  } else if (shared?.code) showEntry(false, shared);
   window.setInterval(() => {
     if (room) void refresh();
   }, 3000);
@@ -407,7 +461,8 @@ async function start() {
   }, 250);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) hideCard();
-    else void refresh();
+    else if (room) void refresh();
+    else void rooms.refresh();
   });
 }
 start().catch((e) => {

@@ -29,7 +29,12 @@ public final class LobbyRoutes implements AutoCloseable {
                    m.rules_version, m.accepting, m.notice, d.currency, d.stake, d.buy_in, d.fee,
                    m.jackpot_id, m.fee_code, coalesce(d.finished,m.completed_rounds) AS completed_rounds,
                    m.cancelled_rounds, s.capacity, x.room_id IS NOT NULL AS hosted,
-                   x.host_id IS NOT NULL AS occupied,x.invite_only,x.active,coalesce(x.season,'') AS season,
+                   x.host_id IS NOT NULL AS occupied,x.active,coalesce(x.season,'') AS season,
+                   coalesce(host.nickname,'') AS host_nickname,
+                   CASE WHEN x.host_id IS NULL THEN 0 ELSE (
+                       SELECT count(*) FROM lobby_seat seat WHERE seat.room_id=m.room_id
+                         AND seat.confirmed AND seat.released_ms IS NULL
+                   ) END AS seated_players,
                    x.team_count,x.replay_days,
                    l.expires_at > statement_timestamp() AS live, f.room_id IS NOT NULL AS fault,
                    (SELECT bzn_dr_admission_state()) AS admission
@@ -37,9 +42,11 @@ public final class LobbyRoutes implements AutoCloseable {
               LEFT JOIN room_seating s USING(room_id)
               LEFT JOIN duel_table d USING(room_id)
               LEFT JOIN hosted_room x USING(room_id)
+              LEFT JOIN hosted_member host ON host.room_id=x.room_id AND host.user_id=x.host_id
               LEFT JOIN node_lease l ON l.node_id=h.owner_node
               LEFT JOIN room_faulted f ON f.room_id=m.room_id
              WHERE m.room_id > ?
+               AND (x.invite_only IS NOT TRUE OR (x.host_id IS NULL AND NOT x.active))
                AND NOT EXISTS(SELECT FROM room_module stop WHERE stop.room_id=m.room_id AND stop.closed_at IS NOT NULL)
              ORDER BY m.room_id LIMIT ?
             """;
@@ -194,7 +201,8 @@ public final class LobbyRoutes implements AutoCloseable {
                             .setMode(HostedRooms.mode(r.getInt("currency") != 0 || !"state".equals(r.getString("archetype")),
                                     r.getString("season"))).setSeason(r.getString("season"))
                             .setHosted(r.getBoolean("hosted")).setOccupied(r.getBoolean("occupied"))
-                            .setInviteOnly(r.getBoolean("invite_only")).setInMatch(r.getBoolean("active"))
+                            .setHostNickname(r.getString("host_nickname")).setSeatedPlayers(r.getInt("seated_players"))
+                            .setInMatch(r.getBoolean("active"))
                             .setJackpotId(r.getLong("jackpot_id"))
                             .setFeeCode(java.util.Objects.requireNonNullElse(r.getString("fee_code"), ""))
                             .setCompletedRounds(r.getLong("completed_rounds")).setCancelledRounds(r.getLong("cancelled_rounds"))
