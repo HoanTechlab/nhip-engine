@@ -68,7 +68,9 @@ export type ConnectionState =
   | "stopped";
 
 export interface ConnectionOptions {
-  /** Bỏ đồng bộ số dư trong ứng dụng tắt ví. */
+  /** Đồng bộ số dư khi kết nối và khi quay lại trang. Không ảnh hưởng quyền đọc ví của người chơi. */
+  autoSyncBalances?: boolean;
+  /** @deprecated Dùng autoSyncBalances để chỉ bỏ đồng bộ tự động. */
   wallet?: boolean;
   /** Danh sách gateway (ws:// hoặc wss://, đường dẫn /ws). Xoay vòng khi lỗi hoặc rút êm. Token không bao giờ nằm trên URL. */
   urls: readonly string[];
@@ -117,6 +119,8 @@ export interface ResyncedEvent {
   /** Vì sao đồng bộ lại: "connect", "resume-failed", "gateway-switch", "gap", "server", ... */
   reason: string;
   balances: Balance[];
+  /** Phân biệt việc bỏ qua tải số dư với ảnh chụp ví rỗng. */
+  balancesSkipped?: boolean;
   snapshots: RoomSnapshotResponse[];
   /** Phòng chưa có ảnh hợp lệ: bỏ khỏi kho hiển thị. Lỗi tạm thời được thử lại riêng và phát `roomSnapshot`. */
   failedRooms: bigint[];
@@ -241,7 +245,7 @@ export class Connection {
       | "actionRetryCapMs"
     >
   >;
-  private readonly wallet: boolean;
+  private readonly autoSyncBalances: boolean;
   private readonly urls: readonly string[];
   private readonly getToken: () => Promise<string>;
   private readonly socketFactory: SocketFactory;
@@ -306,7 +310,7 @@ export class Connection {
     if (typeof options.environment !== "string" || options.environment.trim() === "") {
       throw new Error("cần environment: tên môi trường server để tách lệnh đang chờ");
     }
-    this.wallet = options.wallet ?? true;
+    this.autoSyncBalances = options.autoSyncBalances ?? options.wallet ?? true;
     this.urls = [...options.urls];
     this.getToken = options.getToken;
     this.clientVersion = options.clientVersion;
@@ -607,7 +611,7 @@ export class Connection {
 
   /** Lấy số dư của MỌI loại tiền (WALLET_OP_BALANCES_GET). */
   async getBalances(): Promise<Balance[]> {
-    if (!this.wallet || this.session?.guest) return [];
+    if (this.session?.guest) return [];
     const res = await this.requestMessage(
       WalletOp.BALANCES_GET,
       BalancesGetRequestSchema,
@@ -637,7 +641,7 @@ export class Connection {
       this.connect();
       return;
     }
-    if (this.currentState !== "ready") return;
+    if (this.currentState !== "ready" || !this.autoSyncBalances) return;
     const gen = this.gen;
     try {
       await this.refreshBalances("foreground");
@@ -936,6 +940,7 @@ export class Connection {
     this.emitter.emit("resynced", {
       reason,
       balances,
+      balancesSkipped: !this.autoSyncBalances,
       snapshots: snapshots.filter((s) => this.joined.has(big(s.roomId))),
       failedRooms: failedRooms.filter((room) => !this.joined.has(room)),
     });
@@ -1004,7 +1009,7 @@ export class Connection {
   }
 
   private async fetchBalances(gen: number): Promise<Balance[]> {
-    if (!this.wallet || this.session?.guest) return [];
+    if (!this.autoSyncBalances || this.session?.guest) return [];
     const reply = await this.sendForResync(
       gen,
       WalletOp.BALANCES_GET,

@@ -24,6 +24,7 @@ http {
     "" $remote_addr;
   }
   limit_req_zone $key zone=guests:2m rate=2r/s;
+  limit_req_zone $key zone=accounts:2m rate=15r/m;
   limit_conn_zone $key zone=links:2m;
   limit_req_status 429;
   limit_conn_status 429;
@@ -48,9 +49,15 @@ http {
     location = /gian-diep { return 308 /gian-diep/; }
     location = /gian-diep/ { try_files /gian-diep/index.html =404; }
     location = /gian-diep/Roboto-OFL.txt { try_files $uri =404; }
-    location ~ ^/(games\.css|night\.svg|gian-diep/assets/[a-zA-Z0-9_-]+\.(js|css|svg|woff2))$ { try_files $uri =404; }
+    location ~ ^/(games\.css|night\.svg|(gian-diep/)?assets/[a-zA-Z0-9_-]+\.(js|css|svg|woff2))$ { try_files $uri =404; }
     location = /health { proxy_pass http://127.0.0.1:3088/identity/health; }
-    location ~ ^/identity/(guest|refresh)$ {
+    location ~ ^/identity/account/(login|register)$ {
+      if ($request_method != POST) { return 405; }
+      if ($http_origin != "https://GAME_HOST") { return 403; }
+      limit_req zone=accounts burst=6 nodelay;
+      proxy_pass http://127.0.0.1:3088;
+    }
+    location ~ ^/identity/(guest|refresh|logout|account/session)$ {
       if ($request_method != POST) { return 405; }
       if ($http_origin != "https://GAME_HOST") { return 403; }
       limit_req zone=guests burst=40 nodelay;

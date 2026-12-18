@@ -78,3 +78,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0071 | Sửa phiếu trước hạn và thông báo của phòng | K2–K7 | [0071-room-ballots-notices.md](0071-room-ballots-notices.md) |
 | 0072 | Hạn bắt đầu ván và đổi chủ phòng | K2–K7 | [0072-host-start-clock.md](0072-host-start-clock.md) |
 | 0073 | Khung dùng chung cho game nhóm theo lượt và giai đoạn | Đề xuất | [0073-social-game-engine.md](0073-social-game-engine.md) |
+| 0074 | Tài khoản và ví chung của người chơi | Áp dụng | [0074-player-account.md](0074-player-account.md) |

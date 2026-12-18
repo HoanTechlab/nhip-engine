@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#141420">
+  <title>Game · Mật Hội</title>
+  <link rel="stylesheet" href="./src/games.css">
+  <script type="module" src="./src/main.ts"></script>
+</head>
+<body>
+  <header>
+    <div class="appbar">
+      <span class="mark"><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" stroke="none" d="m9 16 4-10q1-2 4-1l3 1 4-1q2-1 3 1l4 10q-10-3-22 0Zm-6 4q17-7 34 0v2H3Zm3 4h28q-1 11-8 10-3 0-6-4-3 4-6 4-7 1-8-10Zm5 2q1 5 6 3Zm18 0-6 3q5 2 6-3Z"/></svg></span>
+      Mật Hội <span class="divider"></span><span class="section">Sảnh chung</span>
+      <div class="account">
+        <div id="actions">
+          <button id="login" type="button">Đăng nhập</button>
+          <button id="register" type="button" class="tonal">Đăng ký</button>
+        </div>
+        <button id="profile" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="panel" hidden>
+          <span id="avatar"></span><span id="display"></span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="panel" hidden>
+          <p>Tài khoản Mật Hội</p>
+          <strong id="handle"></strong>
+          <button type="button" id="logout">Đăng xuất</button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main>
+    <h1>Chọn trò chơi</h1>
+    <div class="catalog">
+      <article>
+        <div class="art">
+          <img src="../spy/src/night.svg" alt="Mèo điệp viên quan sát thành phố trong đêm" width="760" height="300">
+          <span>Suy luận</span>
+        </div>
+        <div class="details">
+          <div class="meta"><span>3–12 người</span><i></i>40 giây / lượt<i></i>Chơi vui</div>
+          <h2>Gián Điệp</h2>
+          <p>Ai đang giữ từ khác? Đưa ra gợi ý, nghe bạn bè lý giải và cùng bỏ phiếu tìm gián điệp.</p>
+          <a href="./gian-diep/">Vào sảnh <span aria-hidden="true">→</span></a>
+        </div>
+      </article>
+    </div>
+    <p class="help" id="welcome">Bạn có thể chơi ngay với tư cách khách hoặc đăng nhập để dùng cùng một tài khoản cho mọi trò chơi.</p>
+    <p id="notice" role="status"></p>
+  </main>
+  <dialog id="auth" aria-labelledby="title">
+    <button type="button" id="close" aria-label="Đóng"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    <h2 id="title">Đăng nhập</h2>
+    <p id="intro">Dùng tài khoản Mật Hội của bạn.</p>
+    <form id="form" method="post" novalidate>
+      <label for="username">Tên đăng nhập</label>
+      <input id="username" name="username" required maxlength="16" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="user-hint">
+      <small id="user-hint">3–16 ký tự, bắt đầu bằng chữ cái hoặc số. Có thể dùng dấu chấm, gạch dưới và gạch ngang.</small>
+      <div id="alias">
+        <label for="nickname">Biệt danh <span>(không bắt buộc)</span></label>
+        <input id="nickname" name="nickname" maxlength="16" autocomplete="nickname" placeholder="Mặc định dùng tên đăng nhập">
+      </div>
+      <label for="password">Mật khẩu</label>
+      <div class="password">
+        <input id="password" name="password" type="password" required maxlength="256" autocomplete="current-password" aria-describedby="pass-hint">
+        <button id="reveal" type="button" aria-label="Hiện mật khẩu" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg>
+        </button>
+      </div>
+      <small id="pass-hint">Từ 12 đến 256 ký tự.</small>
+      <div id="repeat">
+        <label for="confirm">Nhập lại mật khẩu</label>
+        <input id="confirm" name="confirm" type="password" maxlength="256" autocomplete="new-password">
+      </div>
+      <p role="alert" id="error"></p>
+      <button type="submit" id="submit">Đăng nhập</button>
+    </form>
+    <div class="switch"><span id="question"></span><button type="button" id="switch"></button></div>
+  </dialog>
+</body>
+</html>

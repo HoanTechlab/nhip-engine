@@ -55,6 +55,7 @@ public final class IdentityMain {
         Clock clock = Clock.system();
         var shutdown = new CountDownLatch(1);
         boolean standalone = Boolean.parseBoolean(get("STANDALONE", "false"));
+        boolean passwordLogin = Boolean.parseBoolean(get("PASSWORD_LOGIN", "false"));
         var bus = standalone ? null : Nats.connect(new Options.Builder()
                 .servers(required("WALLET_NATS_URLS").split(",")).maxReconnects(-1)
                 .connectionName("identity-wallet").build());
@@ -67,7 +68,7 @@ public final class IdentityMain {
             int port = Integer.parseInt(get("PORT", "0"));
             boolean secure = !Boolean.parseBoolean(get("LOCAL_HTTP_COOKIE", "false"));
             try (var http = new IdentityHttpServer(service, clock, port, required("ORIGIN"), secure,
-                    Boolean.parseBoolean(get("ALLOW_GUESTS", "false")))) {
+                    Boolean.parseBoolean(get("ALLOW_GUESTS", "false")), passwordLogin)) {
                 scheduler.scheduleWithFixedDelay(() -> purge(service), 1, 1, TimeUnit.MINUTES);
                 Runtime.getRuntime().addShutdownHook(new Thread(shutdown::countDown, "identity-stop"));
                 System.out.println("IDENTITY_READY port=" + http.port());

@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.text.Normalizer;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Locale;
@@ -38,7 +39,7 @@ public final class IdentityService {
     }
 
     public enum Error {
-        INVALID_INPUT, INVALID_CREDENTIALS, ACCOUNT_EXISTS, OTP_THROTTLED, INVALID_OTP, INVALID_REFRESH
+        INVALID_INPUT, INVALID_CREDENTIALS, ACCOUNT_EXISTS, OTP_THROTTLED, INVALID_OTP, INVALID_REFRESH, LOGIN_THROTTLED
     }
 
     public static final class Rejected extends RuntimeException {
@@ -56,8 +57,11 @@ public final class IdentityService {
 
     public record Attempt(UUID challengeId, long expiresInSeconds) { }
 
+    public record Profile(String userId, String username, String nickname) { }
+
     // toString rút gọn để token không lọt vào log khi chẩn đoán.
-    public record Grant(String accessToken, long accessExpiresAtMs, String refreshToken, long refreshExpiresAtMs) {
+    public record Grant(String accessToken, long accessExpiresAtMs, String refreshToken, long refreshExpiresAtMs,
+                        Profile account) {
         @Override
         public String toString() {
             return "Grant[accessExpiresAtMs=" + accessExpiresAtMs + ", refreshExpiresAtMs=" + refreshExpiresAtMs + "]";
@@ -139,6 +143,43 @@ public final class IdentityService {
         return deliver(normalized, challenge);
     }
 
+    Grant registerWithPassword(String username, String password, String nickname) {
+        String normalized = normalizedUsername(username, password);
+        String name = Normalizer.normalize(nickname, Normalizer.Form.NFKC).strip();
+        if (name.isEmpty()) name = normalized;
+        if (normalized.length() > 16 || password.isBlank() || name.length() > 16
+                || name.getBytes(StandardCharsets.UTF_8).length > 48
+                || name.codePoints().anyMatch(cp -> Character.isISOControl(cp)
+                        || Character.getType(cp) == Character.FORMAT || cp == 0x2028 || cp == 0x2029)) {
+            throw new Rejected(Error.INVALID_INPUT);
+        }
+        String display = name;
+        String hash = passwords.hash(password);
+        // Chốt chủ tài khoản trước khi yêu cầu khởi tạo ví. Nếu mất phản hồi vẫn đăng nhập lại cùng ID.
+        long user = store.inTransaction(c -> store.insertPasswordAccount(c, normalized, hash, display));
+        if (user == 0) throw new Rejected(Error.ACCOUNT_EXISTS);
+        return store.inTransaction(c -> openSession(c, user, clock.millis(), true));
+    }
+
+    Grant loginWithPassword(String username, String password) {
+        String normalized = normalizedUsername(username, password);
+        var account = store.inTransaction(c -> store.findPasswordAccount(c, normalized));
+        boolean correct = passwords.matches(password, account == null ? unknownUserHash : account.passwordHash());
+        if (account == null) throw new Rejected(Error.INVALID_CREDENTIALS);
+        Grant result = store.inTransaction(c -> {
+            long now = clock.millis();
+            if (!store.recordLogin(c, account.userId(), now, correct)) throw new Rejected(Error.LOGIN_THROTTLED);
+            return correct ? openSession(c, account.userId(), now, true) : null;
+        });
+        if (result == null) throw new Rejected(Error.INVALID_CREDENTIALS);
+        return result;
+    }
+
+    Profile currentProfile(String token) {
+        if (token == null || !REFRESH.matcher(token).matches()) return null;
+        return store.inTransaction(c -> store.currentProfile(c, tokenDigest(token), clock.millis()));
+    }
+
     public Attempt login(String username, String password) {
         String normalized = normalizedUsername(username, password);
         var account = store.inTransaction(conn -> store.findAccount(conn, normalized));
@@ -179,9 +220,7 @@ public final class IdentityService {
                 return null;
             }
             store.setAttempts(conn, challengeId, 0);
-            var session = new IdentityStore.Session(UUID.randomUUID(), challenge.userId(), now + SESSION_TTL, false);
-            store.insertSession(conn, session.sessionId(), session.userId(), session.expiresMs());
-            return grant(conn, session, now);
+            return openSession(conn, challenge.userId(), now, false);
         });
         if (result == null) {
             throw new Rejected(Error.INVALID_OTP);
@@ -190,6 +229,10 @@ public final class IdentityService {
     }
 
     public Grant refresh(String refreshToken) {
+        return refresh(refreshToken, false);
+    }
+
+    Grant refresh(String refreshToken, boolean passwordLogin) {
         if (refreshToken == null || !REFRESH.matcher(refreshToken).matches()) {
             throw new Rejected(Error.INVALID_REFRESH);
         }
@@ -204,7 +247,7 @@ public final class IdentityService {
                 store.revoke(conn, session.sessionId());
                 return null;
             }
-            return grant(conn, session, now);
+            return grant(conn, session, now, passwordLogin);
         });
         if (result == null) {
             throw new Rejected(Error.INVALID_REFRESH);
@@ -228,8 +271,16 @@ public final class IdentityService {
         return store.inTransaction(conn -> store.purgeExpired(conn, clock.millis()));
     }
 
-    private Grant grant(Connection conn, IdentityStore.Session session, long now) throws SQLException {
+    private Grant openSession(Connection conn, long user, long now, boolean passwordLogin) throws SQLException {
+        var session = new IdentityStore.Session(UUID.randomUUID(), user, now + SESSION_TTL, false);
+        store.insertSession(conn, session.sessionId(), user, session.expiresMs());
+        return grant(conn, session, now, passwordLogin);
+    }
+
+    private Grant grant(Connection conn, IdentityStore.Session session, long now, boolean passwordLogin) throws SQLException {
         // Nếu mất ACK, toàn bộ giao dịch OTP hoặc refresh được hoàn tác. Lần sau mở lại cùng chủ.
+        Profile account = store.profile(conn, session.userId());
+        if (passwordLogin != (account != null)) throw new Rejected(Error.INVALID_REFRESH);
         ensureWallet.accept(session.userId());
         byte[] secret = new byte[32];
         random.nextBytes(secret);
@@ -237,7 +288,7 @@ public final class IdentityService {
         long accessExpiry = Math.min(now + ACCESS_TTL, session.expiresMs()) / 1000 * 1000;
         String jwt = tokens.sign(session.userId(), session.sessionId(), now, accessExpiry);
         store.insertRefresh(conn, session.sessionId(), tokenDigest(refresh));
-        return new Grant(jwt, accessExpiry, refresh, session.expiresMs());
+        return new Grant(jwt, accessExpiry, refresh, session.expiresMs(), account);
     }
 
     private String normalizedUsername(String username, String password) {

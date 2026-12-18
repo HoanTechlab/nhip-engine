@@ -31,8 +31,8 @@ afterAll(async () => {
 });
 
 it("máy chủ ẩn phòng riêng khỏi danh mục, mã phòng không thay lời mời, khán giả không chiếm ghế", async () => {
-  const a = makeClient(h, 42, [h.url("A")], { wallet: false }).conn;
-  const b = makeClient(h, 43, [h.url("B")], { wallet: false }).conn;
+  const a = makeClient(h, 42, [h.url("A")], { autoSyncBalances: false }).conn;
+  const b = makeClient(h, 43, [h.url("B")], { autoSyncBalances: false }).conn;
   const host = new HostedRoom(a, 6100n),
     guest = new HostedRoom(b, 6100n);
   a.start();
@@ -79,7 +79,7 @@ it("máy chủ ẩn phòng riêng khỏi danh mục, mã phòng không thay lờ
 
 it("hết 45 giây máy chủ tự chuyển quyền đúng một lần cho ghế khác, giữ chỗ và thu hồi vé cũ", async () => {
   const group = [71n, 72n, 73n, 74n, 75n].map((id) => {
-    const { conn } = makeClient(h, Number(id), [h.url(id % 2n ? "A" : "B")], { wallet: false });
+    const { conn } = makeClient(h, Number(id), [h.url(id % 2n ? "A" : "B")], { autoSyncBalances: false });
     conn.start();
     return { id, conn, room: new HostedRoom(conn, 6100n) };
   });
@@ -159,7 +159,7 @@ it("hết 45 giây máy chủ tự chuyển quyền đúng một lần cho ghế
 it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả và phát lại", async () => {
   const ids = [21n, 22n, 23n, 24n, 25n];
   const players = ids.map((id) => {
-    const { conn } = makeClient(h, Number(id), [h.url(id % 2n ? "A" : "B")], { wallet: false });
+    const { conn } = makeClient(h, Number(id), [h.url(id % 2n ? "A" : "B")], { autoSyncBalances: false });
     conn.start();
     return { id, conn, room: new HostedRoom(conn, 6100n) };
   });
@@ -316,7 +316,7 @@ it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả v�
 
 it("mất quyền thoại từ lúc bị loại và không gia hạn ghế chỉ vì cuộc gọi còn mở", async () => {
   const team = [31n, 32n, 33n, 34n, 35n].map((id) => {
-    const { conn } = makeClient(h, Number(id), [h.url(id % 2n ? "A" : "B")], { wallet: false });
+    const { conn } = makeClient(h, Number(id), [h.url(id % 2n ? "A" : "B")], { autoSyncBalances: false });
     conn.start();
     return { id, conn, room: new HostedRoom(conn, 6101n) };
   });
@@ -382,7 +382,7 @@ it("mất quyền thoại từ lúc bị loại và không gia hạn ghế chỉ
 it.each([3, 12])("bàn %i người, khán giả, đủ phiếu và kết quả hai phe", { timeout: 155_000 }, async (size) => {
   const group = Array.from({ length: size + 1 }, (_, i) => {
     const id = BigInt(51 + i);
-    const { conn } = makeClient(h, Number(id), [h.url(i % 2 ? "A" : "B")], { wallet: false });
+    const { conn } = makeClient(h, Number(id), [h.url(i % 2 ? "A" : "B")], { autoSyncBalances: false });
     conn.start();
     return { id, conn, room: new HostedRoom(conn, 6100n) };
   });

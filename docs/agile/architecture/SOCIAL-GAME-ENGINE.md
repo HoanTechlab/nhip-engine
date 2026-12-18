@@ -10,7 +10,7 @@
 
 Đề xuất một **sub-engine** (khung nghiệp vụ dùng chung cho một nhóm game) gồm thư viện luật thuần trên máy chủ và khung phòng trên trình duyệt. Lõi hiện có vẫn chịu trách nhiệm về phiên, phân quyền kỹ thuật, lưu trữ, đồng hồ và khôi phục. Trò mới cần cung cấp thông số phòng, luật, dữ liệu và vùng thao tác của riêng nó. Mục tiêu kiểm chứng là thêm được game theo lượt đơn giản mà không sửa dịch vụ phòng, câu lệnh cơ sở dữ liệu, mã Gián Điệp hay giao diện phòng dùng chung.
 
-**Thứ tự đầu tư** là khung phòng và giao diện trước, bộ xử lý lượt và chia vai sau, rồi mới đến hành động bí mật nhiều người. Dùng một tình huống Nối Từ rất nhỏ và một đêm Ma Sói giả lập để kiểm chứng sớm. Chưa cần làm hai trò hoàn chỉnh. Mọi mô tả về hai trò này dưới đây là kịch bản thiết kế đề xuất.
+**Thứ tự đầu tư** bắt đầu từ tài khoản sảnh chung theo [quyết định 0074](decisions/0074-player-account.md). Sau đó đến khung phòng và giao diện, bộ xử lý lượt, chia vai và hành động bí mật nhiều người. Dùng một tình huống Nối Từ rất nhỏ và một đêm Ma Sói giả lập để kiểm chứng sớm. Chưa cần làm hai trò hoàn chỉnh. Mọi mô tả về hai trò này dưới đây là kịch bản thiết kế đề xuất.
 
 ### Ba quyết định sản phẩm có tác động đến kiến trúc
 
@@ -24,7 +24,7 @@
 
 - **Chế độ** quyết định xác thực, giá trị phải bảo vệ và cách kết thúc. `CASUAL` cho phép khách, điểm trong ván, hủy theo chính sách bạn bè. `RANKED` cần tài khoản, ghép trình độ, luật mùa và xử lý bỏ cuộc. `WALLET` cần kiểm quyền, giữ tiền, chốt hoặc hoàn, đối soát. Chỉ mở `CASUAL` cho khung đề xuất trong đợt này.
 - **Cách chơi** là tập khả năng ghép được. Một lượt riêng, một lượt chung, một vòng thảo luận, chọn phe, phiếu, từ điển hoặc hành động kín có thể cùng xuất hiện. Thẻ thể loại để tìm trò ở sảnh không cấp quyền hoặc kích hoạt ví.
-- **Ranh giới tiền** nằm ở cấu hình đã kiểm trên máy chủ. Phòng và ván giữ nguyên chế độ. Điểm ván không quy đổi thành tiền. Gói chơi vui chạy được khi không có ví. Nếu sau này có biến thể có tiền, cần cấu hình phòng, luồng chấp nhận điều kiện và chính sách quyết toán riêng. Không cho chủ phòng bật tiền trong nhóm đang chơi.
+- **Ví thuộc người chơi.** Sảnh, phòng và tất cả trò dùng cùng mã người chơi. Mỗi loại tiền có một số dư trên ví đó. Điểm ván không quy đổi thành tiền. Chỉ luật giao dịch thay đổi theo chế độ. Máy chủ kiểm điều kiện, ghi nhận sự chấp thuận và quyết toán trên ví chung. Chủ phòng không thể đổi điều kiện tiền trong lúc chơi.
 
 ## 2. Kiến trúc đích
 
@@ -38,7 +38,11 @@ flowchart TB
   Pack["Thư viện nghiệp vụ nhóm<br/>Lượt · Phân bổ · Quyền · Sẵn sàng · Phiếu"]
   Logic["Luật từng trò<br/>Nội dung · Giai đoạn · Kết quả"]
   Econ["Bàn và ván có tiền<br/>TableRules · RoundRules · InstantRules"]
-  Wallet["Giữ tiền · Quyết toán · Hoàn · Đối soát"]
+  Player["Tài khoản nền tảng · user_id"]
+  Wallet["Ví người chơi · user_id và loại tiền<br/>Số dư · Khoản giữ · Sổ giao dịch"]
+  Portal -->|"Đăng nhập"| Player
+  Player -->|"Sở hữu"| Wallet
+  Player -->|"Cùng mã người chơi"| Core
   Portal --> Shell
   Shell --- Views
   Shell <-->|"Giao thức phòng và lệnh trò"| Core
@@ -46,14 +50,15 @@ flowchart TB
   Host -->|"Gọi luật đã đăng ký"| Logic
   Logic -->|"Chọn thành phần cần dùng"| Pack
   Core --> Econ
-  Econ --> Wallet
+  Econ -->|"Lệnh giữ, chốt hoặc hoàn đã kiểm quyền"| Wallet
 ```
 
-Sơ đồ chỉ đường xử lý nghiệp vụ. Bàn có tiền cũng có thể sử dụng phần quản lý phòng hiện có. Hai nhánh có thể dùng chung danh tính, vận chuyển và các thành phần hiển thị, nhưng không chia sẻ cơ chế chốt kết quả tài chính với điểm chơi vui.
+Ví dụ, người chơi có 137 VIN trước khi vào Gián Điệp. Sau khi đổi phòng, chơi xong và mở trò khác, người đó vẫn có 137 VIN nếu không có giao dịch nào khác. Với bàn cần giữ 20 VIN, dịch vụ ví ghi nhận 117 VIN khả dụng và 20 VIN đang giữ. Đổi màn hình không làm mất khoản giữ. Hủy hợp lệ và hoàn đủ sẽ đưa số khả dụng về 137 VIN.
 
 | Hợp phần | Sở hữu và bảo đảm | Không được phụ thuộc vào |
 |---|---|---|
 | Sảnh chung và danh mục | Danh tính, phiên khách, trò được mở, chế độ, số người, đường vào, kênh chat sảnh | Dữ liệu vai hoặc điều kiện thắng |
+| Ví của người chơi | Số dư theo loại tiền, lệnh giữ, quyết toán, hoàn và đối soát theo người chơi | Tên trò, biệt danh, ghế hay phòng làm khóa sở hữu |
 | Lõi phòng và tiến trình xử lý | Danh mục phòng, khóa, phiên thành viên, ghế, quyền quản lý, thời gian, giao dịch, biên nhận, ghi ảnh, kiểm soát gửi | Các tên như Gián điệp, Sói, Mr. White |
 | `bzn-social`, thư viện Java đề xuất | Hàm thuần cho danh sách theo thứ tự, phân bổ không trùng, quyền theo giai đoạn, đủ xác nhận, đếm phiếu | Cơ sở dữ liệu, mạng, ví, đồng hồ hệ điều hành, trạng thái dùng chung có thể ghi |
 | Gói luật từng trò | Chọn các hàm trên, luật hợp lệ, nội dung, thứ tự giải quyết, kết quả và dữ liệu riêng | Dịch vụ phòng, truy vấn trực tiếp, đăng tin trực tiếp |

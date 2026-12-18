@@ -1,0 +1,21 @@
+{
+  "name": "@bzn/lobby",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json",
+    "test:browser": "playwright test browser"
+  },
+  "dependencies": {
+    "@bzn/net": "workspace:*",
+    "@fontsource-variable/roboto": "5.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

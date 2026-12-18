@@ -4,14 +4,16 @@
 
 Đề xuất tiếp theo ngày 19/12/2026 về [khung game nhóm theo lượt và giai đoạn](SOCIAL-GAME-ENGINE.md) và [các bước tách khỏi Gián Điệp](../tasks/SOCIAL-GAME-EXTRACTION.md).
 
-**Mục tiêu đầu tiên** là nhóm bạn vào bằng biệt danh, tạo phòng, gửi mã hoặc liên kết, chơi nhiều trận, kết nối lại và xem lịch sử khi tắt ví. Một phòng tồn tại qua nhiều trận. Mỗi trận có mã, danh sách người chơi và phiên bản luật riêng.
+**Mục tiêu đầu tiên** là nhóm bạn vào bằng biệt danh, tạo phòng, gửi mã hoặc liên kết, chơi nhiều trận, kết nối lại và xem lịch sử mà không cần giao dịch. Một phòng tồn tại qua nhiều trận. Mỗi trận có mã, danh sách người chơi và phiên bản luật riêng.
+
+**Cập nhật 19/12 theo [quyết định 0074](decisions/0074-player-account.md).** Ví thuộc người chơi trên toàn nền tảng. Người đã đăng nhập dùng một mã tài khoản khi đổi trò, phòng và chế độ. Chế độ xác định điều kiện tham gia và những giao dịch được phép phát sinh. Việc chọn chế độ không thể mở thêm, tắt hay đặt lại ví.
 
 ## 1. Phân loại theo hai trục
 
 | Chế độ sản phẩm | Dịch vụ cần dùng |
 |---|---|
-| Chơi vui cùng bạn bè | Phiên khách hoặc tài khoản, phòng tùy chỉnh, điểm trong trận, chơi tiếp. Không cần ví |
-| Thi đấu xếp hạng | Tài khoản, ghép đối thủ, luật thống nhất, điểm hạng, mùa giải và xử lý bỏ cuộc. Không cần ví |
+| Chơi vui cùng bạn bè | Phiên khách hoặc tài khoản, phòng tùy chỉnh, điểm trong trận, chơi tiếp. Ván chơi không giữ hay trừ tiền |
+| Thi đấu xếp hạng | Tài khoản, ghép đối thủ, luật thống nhất, điểm hạng, mùa giải và xử lý bỏ cuộc. Thay đổi điểm hạng không đổi số dư |
 | Chơi có tiền | Xác thực, xác nhận mức tham gia và phí, giữ tiền, quyết toán, hoàn và đối soát |
 
 Một trò có thể hỗ trợ nhiều chế độ. Cố định chế độ khi bắt đầu trận. Tham khảo [phòng bạn bè](https://dautri.com/noi-tu), [xếp hạng](https://dautri.com/caro) và [vai trò ẩn](https://dautri.com/ma-soi) trên Đấu Trí.
@@ -30,7 +32,7 @@ Một trò có thể hỗ trợ nhiều chế độ. Cố định chế độ kh
 2. **Sảnh và phòng.** Tạo, tìm và ghép phòng công khai hoặc riêng. Mời theo tài khoản, mã hoặc liên kết có hạn và thu hồi được. Chuyển chủ, quản lý ghế, chat sảnh, phòng và đội. Khách quan sát chỉ thấy phần công khai, không chiếm ghế chơi.
 3. **Trận đấu.** Sẵn sàng, chốt danh sách, chơi, kết thúc hoặc hủy. Máy chủ kiểm lệnh, lượt và thời hạn. Khôi phục đúng trạng thái khi đổi thiết bị hoặc máy chủ. Lệnh gửi lại chỉ có hiệu lực một lần.
 4. **Lịch sử và quản trị.** Tra theo người, trò, phòng, trận. Mỗi trò chọn tóm tắt, diễn biến hoặc phát lại, quyền xem và thời hạn lưu. Giữ dấu vết ván hủy và thao tác quản trị để xử lý tranh chấp.
-5. **Xếp hạng và ví tùy chọn.** Hủy hợp lệ không tính thắng thua, điểm hạng hay phí. Chặn thanh toán trùng và sửa kết quả đã chốt.
+5. **Xếp hạng và giao dịch theo chế độ.** Hủy hợp lệ không tính thắng thua, điểm hạng hay phí. Chặn thanh toán trùng và sửa kết quả đã chốt.
 6. **Tích hợp và vận hành.** Chuẩn hóa giao diện viết luật và thư viện máy khách. Giám sát, chống gian lận, cô lập phòng lỗi. Dùng luật giả để chứng minh có thể thay trò mà không sửa lõi. Chưa thêm game.
 
 ## 3. Quy tắc phòng

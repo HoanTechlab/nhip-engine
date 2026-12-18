@@ -37,11 +37,11 @@
       <symbol id="mask" viewBox="0 0 40 40"><path fill="currentColor" fill-rule="evenodd" stroke="none" d="m9 16 4-10q1-2 4-1l3 1 4-1q2-1 3 1l4 10q-10-3-22 0Zm-6 4q17-7 34 0v2H3Zm3 4h28q-1 11-8 10-3 0-6-4-3 4-6 4-7 1-8-10Zm5 2q1 5 6 3Zm18 0-6 3q5 2 6-3Z"/></symbol>
     </svg>
     <header><div class="appbar">
-      <div class="brand"><span><svg aria-hidden="true"><use href="#mask"/></svg></span><b>Mật Hội</b></div>
+      <a href="/" id="back-lobby" class="brand"><span><svg aria-hidden="true"><use href="#mask"/></svg></span><b>Mật Hội</b></a>
       <small id="online" role="status">Đang kết nối</small>
       <button class="bare icon" id="turn-settings" type="button" aria-label="Nhắc lượt" aria-haspopup="dialog" aria-controls="reminders" title="Nhắc lượt"><svg aria-hidden="true"><use href="#bell"/></svg></button>
       <button class="bare" id="guide" type="button" aria-label="Luật chơi"><svg aria-hidden="true"><use href="#rules"/></svg><span>Luật chơi</span></button>
-      <div id="profile"><label id="player-name"><span class="portrait"><svg aria-hidden="true"><use href="#name"/></svg></span>
+      <div id="profile"><label id="player-name"><span class="portrait" id="portrait" aria-hidden="true"><svg aria-hidden="true"><use href="#name"/></svg></span>
         <input aria-label="Biệt danh" type="text" id="nickname" required autocomplete="nickname" maxlength="16" placeholder="Biệt danh" value="Bí Ẩn">
         <svg aria-hidden="true"><use href="#edit"/></svg>
       </label></div>

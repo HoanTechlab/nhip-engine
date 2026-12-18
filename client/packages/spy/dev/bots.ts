@@ -307,7 +307,7 @@ export class TrialBots {
     const id = this.next++;
     const me = BigInt(id);
     const conn = new Connection({
-      wallet: false,
+      autoSyncBalances: false,
       urls: [this.harness.url(id % 2 ? "A" : "B")],
       getToken: () => this.harness.token(id),
       clientVersion: "spy-bot",

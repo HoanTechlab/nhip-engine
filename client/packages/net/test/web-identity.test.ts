@@ -8,6 +8,61 @@ function grant(accessToken: string, now: number): Response {
 }
 
 describe("Web Identity", () => {
+  it("dùng cùng mã tài khoản khi đăng nhập, kiểm tra phiên và làm mới", async () => {
+    let now = NOW;
+    const account = { userId: "137", username: "mai.tran", nickname: "Mai" };
+    const http = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () =>
+        Response.json({ account, accessToken: "login", accessExpiresAtMs: now + 300_000 }),
+      )
+      .mockImplementationOnce(async () => Response.json({ signedIn: true, account }))
+      .mockImplementationOnce(async () =>
+        Response.json({ account, accessToken: "rotated", accessExpiresAtMs: now + 300_000 }),
+      )
+      .mockImplementationOnce(async () =>
+        Response.json({
+          account: { ...account, userId: "138" },
+          accessToken: "other",
+          accessExpiresAtMs: now + 300_000,
+        }),
+      );
+    const auth = new WebIdentity(http, () => now);
+    expect(await auth.signInWithPassword("register", "mai.tran", "password-for-test", "Mai")).toEqual(account);
+    expect(await auth.sessionProfile()).toEqual(account);
+    expect(await auth.getToken()).toBe("login");
+    expect(auth.needsRefresh).toBe(false);
+    now += 280_000;
+    expect(auth.needsRefresh).toBe(true);
+    expect(await auth.getToken()).toBe("rotated");
+    now += 280_000;
+    await expect(auth.getToken()).rejects.toMatchObject({ code: "IDENTITY_CHANGED" });
+    expect(auth.account).toEqual(account);
+    expect(http.mock.calls.map(([url]) => url)).toEqual([
+      "/identity/account/register",
+      "/identity/account/session",
+      "/identity/refresh",
+      "/identity/refresh",
+    ]);
+  });
+
+  it("chỉ gửi thông tin đăng nhập cần thiết và xóa hồ sơ khi đăng xuất", async () => {
+    const account = { userId: "12", username: "linh", nickname: "Linh" };
+    const http = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () =>
+        Response.json({ account, accessToken: "login", accessExpiresAtMs: NOW + 300_000 }),
+      )
+      .mockImplementationOnce(async () => new Response(null, { status: 204 }))
+      .mockImplementationOnce(async () => Response.json({ signedIn: false }));
+    const auth = new WebIdentity(http, () => NOW);
+    expect(await auth.signInWithPassword("login", "linh", "password-for-test", "Bỏ qua")).toEqual(account);
+    expect(http.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ username: "linh", password: "password-for-test" }));
+    await auth.logout();
+    expect(auth.account).toBeUndefined();
+    expect(await auth.sessionProfile()).toBeUndefined();
+  });
+
   it("phiên khách không dùng cookie và không tự nhận tài khoản khác sau khi hết hạn", async () => {
     let now = NOW;
     const http = vi.fn<typeof fetch>().mockImplementationOnce(async () => grant("guest", now));

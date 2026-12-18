@@ -1,5 +1,5 @@
 import { equals } from "@bufbuild/protobuf";
-import { Connection, GatewayError, HostedRoom, IdentityError, WebIdentity } from "@bzn/net";
+import { Connection, GatewayError, HostedRoom, IdentityError, onAccountChange, WebIdentity } from "@bzn/net";
 import { ErrorCode, type RoomMatch, RoomRole, type RoomView, RoomViewSchema } from "@bzn/protocol";
 import { discussion } from "./chat.js";
 import { directory } from "./directory.js";
@@ -110,7 +110,21 @@ el("guide").onclick = () => el<HTMLDialogElement>("manual").showModal();
 el("show-code").onclick = () => showEntry(false);
 el("create").onclick = () => showEntry(true);
 el("back").onclick = () => entry.close();
-nameInput.value = sessionStorage.getItem("spy-name") ?? nameInput.value;
+const lobbyLink = el<HTMLAnchorElement>("back-lobby");
+function allowLobbyLink(enable: boolean) {
+  if (enable && !trial) {
+    lobbyLink.href = "/";
+    lobbyLink.setAttribute("aria-label", "Mật Hội · Về sảnh chung");
+  } else {
+    lobbyLink.removeAttribute("href");
+    lobbyLink.removeAttribute("aria-label");
+  }
+}
+allowLobbyLink(true);
+
+function clearRoomMemory() {
+  for (const key of ["spy-owner", "spy-name", "spy-room", "spy-mode"]) sessionStorage.removeItem(key);
+}
 
 async function connect() {
   if (!trial) {
@@ -132,11 +146,12 @@ async function connect() {
       if (!(e instanceof IdentityError) || e.status !== 401) throw e;
       await id.guest();
     }
-    return { firstRoom, rooms, urls: [`wss://${location.host}/ws`], getToken: id.getToken };
+    return { firstRoom, rooms, urls: [`wss://${location.host}/ws`], getToken: id.getToken, identity: id };
   }
   const init = await session();
   let first: string | undefined = init.token;
   return {
+    identity: undefined,
     firstRoom: 6100,
     rooms: init.rooms,
     urls: init.urls,
@@ -155,10 +170,22 @@ async function connect() {
 
 async function start() {
   const init = await connect();
+  const identity = init.identity,
+    account = identity?.account;
+  const owner = account?.userId ?? (trial ? "trial" : "guest");
+  if ((sessionStorage.getItem("spy-owner") ?? "guest") !== owner) clearRoomMemory();
+  sessionStorage.setItem("spy-owner", owner);
+  nameInput.value = sessionStorage.getItem("spy-name") ?? account?.nickname ?? nameInput.defaultValue;
+  if (account) {
+    const portrait = el("portrait");
+    portrait.classList.add("account");
+    portrait.textContent = Array.from(account.nickname)[0]?.toUpperCase() ?? "";
+    el("profile").title = `Đã đăng nhập · ${account.nickname}`;
+  }
   let me = 0n;
   const conn = new Connection({
     urls: init.urls,
-    wallet: false,
+    autoSyncBalances: false,
     environment: trial ? "spy-trial" : "spy",
     clientVersion: "spy-5",
     platform: "web",
@@ -173,6 +200,54 @@ async function start() {
   let solo = false;
   const names = new Map<bigint, string>();
   const chat = discussion(conn, names);
+  let switching = false;
+  function endSession() {
+    if (switching) return;
+    switching = true;
+    clearCard();
+    voice.clear();
+    chat.clear();
+    conn.signOut();
+    clearRoomMemory();
+    table.replaceChildren();
+    location.replace("/");
+  }
+  if (identity) {
+    const verifySession = async () => {
+      if (switching || (!account && room)) return;
+      try {
+        const profile = await identity.sessionProfile();
+        if (profile?.userId !== account?.userId && (account || !room)) endSession();
+      } catch {
+        // Khi mạng trở lại, chính kết nối cũng xác thực lại cùng người chơi.
+      }
+    };
+    onAccountChange(verifySession);
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) void verifySession();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void verifySession();
+    });
+    if (account) {
+      const checkError = (error: unknown) => {
+        if (error instanceof IdentityError && error.status === 401) endSession();
+      };
+      conn.on("error", ({ error }) => checkError(error));
+      let refreshing = false;
+      window.setInterval(async () => {
+        if (refreshing || switching || !identity.needsRefresh || conn.state !== "ready") return;
+        refreshing = true;
+        try {
+          await conn.reauthenticate();
+        } catch (error) {
+          checkError(error);
+        } finally {
+          refreshing = false;
+        }
+      }, 10_000);
+    }
+  }
   const rooms = directory(conn, init.firstRoom, init.rooms, (number, watch) => {
     if (busy || room || conn.state !== "ready") return;
     code.value = number;
@@ -219,6 +294,7 @@ async function start() {
     if (location.hash) history.replaceState(null, "", location.pathname);
     table.replaceChildren();
     table.hidden = true;
+    allowLobbyLink(true);
     home.hidden = false;
     closeInvitation();
     entry.close();
@@ -361,6 +437,7 @@ async function start() {
       joined = created.snapshot;
     }
     sessionStorage.setItem("spy-room", String(room.roomId));
+    allowLobbyLink(false);
     sessionStorage.setItem("spy-mode", solo ? "solo" : observer ? "watch" : "group");
     off = room.onChange(() => void refresh());
     chat.clear();
@@ -392,6 +469,7 @@ async function start() {
   }
 
   conn.on("authenticated", ({ userId }) => {
+    if (account && account.userId !== String(userId)) return endSession();
     const different = me && me !== userId;
     me = userId;
     if (different) reset();
