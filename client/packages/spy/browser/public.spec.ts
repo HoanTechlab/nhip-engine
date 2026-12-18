@@ -179,7 +179,10 @@ if (origin) {
         for (const p of group) {
           const target = p === third ? "An" : "Chi";
           await p.getByRole("button", { name: `Bầu ${target}`, exact: true }).click();
-          await expect(p.getByRole("button", { name: `Hủy bầu ${target}` })).toBeVisible();
+          const cancel = p.getByRole("button", { name: `Hủy bầu ${target}` });
+          await expect(cancel).toBeVisible();
+          await cancel.hover();
+          await expect(cancel).toHaveCSS("background-color", "rgb(255, 206, 103)");
           if (p === mobile) await shot("chon-phieu");
         }
         const result = page.locator(".result h2");
