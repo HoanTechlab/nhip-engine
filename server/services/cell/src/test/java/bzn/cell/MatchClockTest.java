@@ -20,14 +20,14 @@ class MatchClockTest {
     @Test void commandNeedsTheRightTurnPlayerAndVersionBeforeDeadline() throws Exception {
         var cmd = StateCommand.newBuilder().setTurn(3).setExpectedVersion(8).build();
         var stale = ErrorCode.ERROR_CODE_STALE_STATE;
-        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 8, 3, 25, 8, false)).isNull();
-        assertThat(MatchClock.check(null, 4, 2, 26, cmd, 8, 3, 25, 8, false))
+        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 8, 3, 25, 8, false, false)).isNull();
+        assertThat(MatchClock.check(null, 4, 2, 26, cmd, 8, 3, 25, 8, false, false))
                 .isEqualTo(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
-        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 8, 3, 25, 8, true)).isEqualTo(stale);
-        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 9, 3, 25, 8, false)).isEqualTo(stale);
-        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 9, 3, 0, 9, false)).isEqualTo(stale);
-        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 7, 3, 0, 7, false)).isEqualTo(stale);
-        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 8, 4, 0, 8, false)).isEqualTo(stale);
+        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 8, 3, 25, 8, true, false)).isEqualTo(stale);
+        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 9, 3, 25, 8, false, false)).isEqualTo(stale);
+        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 9, 3, 0, 9, false, false)).isEqualTo(stale);
+        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 7, 3, 0, 7, false, false)).isEqualTo(stale);
+        assertThat(MatchClock.check(null, 4, 2, 25, cmd, 8, 4, 0, 8, false, false)).isEqualTo(stale);
     }
 
     @Test void exactClockAndBoundedCatchUp() {

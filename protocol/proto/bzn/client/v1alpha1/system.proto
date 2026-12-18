@@ -157,6 +157,7 @@ message RoomChatRequest {
 
 message RoomChatEvent {
   uint64 room_id = 1;
+  // 0 là thông báo hệ thống trong lịch sử phòng, không do người chơi gửi.
   uint64 user_id = 2;
   string text = 3;
   uint64 message_id = 4;
@@ -369,6 +370,8 @@ message RoomView {
   uint32 replay_days = 20;
   // Danh sách ghế có quyền thoại theo luật. Rỗng khi chính người nhận không có quyền.
   repeated uint64 voice_players = 21;
+  // Mốc đồng bộ lịch sử khi phòng có thông báo mới.
+  uint64 last_notice_id = 22;
 }
 message RoomMembership {
   string membership_id = 1;

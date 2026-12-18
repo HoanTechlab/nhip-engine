@@ -1,22 +1,30 @@
+import type { Hand } from "./game.js";
+
 let round = "";
 let word = "";
+let white = false;
+let roles = "";
 export function hideCard() {
   document.getElementById("secret")?.remove();
 }
 export function clearCard() {
   round = "";
   word = "";
+  white = false;
+  roles = "";
   hideCard();
 }
-export function newCard(match: string, value?: string) {
-  if (!value) {
+export function newCard(match: string, hand?: Hand, summary = "", open = false) {
+  if (!hand || (!hand.word && !hand.mrWhite)) {
     clearCard();
     return;
   }
   if (match === round) return;
   round = match;
-  word = value;
-  if (!document.hidden) showCard();
+  white = hand.mrWhite;
+  word = white ? "Mr. White" : hand.word;
+  roles = summary;
+  if (open && !document.hidden) showCard();
 }
 export function showCard() {
   hideCard();
@@ -26,6 +34,10 @@ export function showCard() {
   dialog.setAttribute("aria-label", "Từ bí mật của bạn");
   const heading = document.createElement("h2");
   heading.textContent = "Từ bí mật của bạn";
+  const summary = document.createElement("div");
+  summary.className = "role-summary";
+  summary.textContent = roles;
+  summary.hidden = !roles;
   const hint = document.createElement("p");
   hint.textContent = "Chạm để lật thẻ. Đừng để ai nhìn thấy nhé!";
   const timer = document.createElement("small");
@@ -48,11 +60,15 @@ export function showCard() {
     const open = card.classList.toggle("flipped");
     front.textContent = open ? word : "";
     card.setAttribute("aria-label", open ? "Úp thẻ" : "Lật thẻ");
-    hint.textContent = open ? "Ghi nhớ từ của bạn rồi úp thẻ lại." : "Chạm để lật thẻ. Đừng để ai nhìn thấy nhé!";
+    hint.textContent = open
+      ? white
+        ? "Bạn không có từ. Hãy nghe gợi ý để đoán từ của Dân."
+        : "Ghi nhớ từ của bạn rồi úp thẻ lại."
+      : "Chạm để lật thẻ. Đừng để ai nhìn thấy nhé!";
     close.textContent = open ? "Đã nhớ" : "Xem sau";
   };
   card.append(back, front);
-  dialog.append(heading, hint, card, close, timer);
+  dialog.append(heading, summary, hint, card, close, timer);
   document.body.append(dialog);
   dialog.showModal();
 }

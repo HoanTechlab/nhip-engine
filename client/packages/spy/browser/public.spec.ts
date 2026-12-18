@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { audioState, observeAudio } from "./audio-probe.js";
+import { playWhiteRound } from "./white-round.js";
 
 // Cần chỉ định đích rõ ràng. Không tạo tài khoản khách bên ngoài khi chạy bộ kiểm tra mặc định.
 const origin = process.env.BZN_GAMES_QA_ORIGIN;
@@ -86,8 +87,15 @@ if (origin) {
       await guest.close();
     }
   });
+  if (process.env.BZN_GAMES_QA_WHITE === "1") {
+    test("phòng riêng, sáu người chơi đến lượt đoán của Mr. White", async ({ browser, page }) => {
+      test.setTimeout(160_000);
+      await playWhiteRound(browser, page, new URL("/gian-diep/", base).href);
+    });
+  }
   if (process.env.BZN_GAMES_QA_ROUND === "1") {
     test("phòng riêng, ba khách mô tả, trao đổi và bầu tới kết quả", async ({ browser, page }) => {
+      test.setTimeout(155_000);
       const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
       const third = await browser.newPage({ viewport: { width: 360, height: 740 } });
       const group = [page, mobile, third];
@@ -121,7 +129,12 @@ if (origin) {
         await mobile.getByRole("button", { name: "Đóng nhắc lượt" }).click();
         for (const p of group) await p.getByRole("button", { name: "Sẵn sàng", exact: true }).click();
         await page.getByRole("button", { name: "Bắt đầu", exact: true }).click();
+        await expect(page.locator(".chat-notice").filter({ hasText: "Bình đã vào phòng" })).toHaveCount(1);
+        await expect(
+          page.locator(".chat-notice").filter({ hasText: "3 người chơi · 2 Dân · 1 Gián điệp · 0 Mr. White" }),
+        ).toHaveCount(1);
         for (const p of group) {
+          await expect(p.locator("#secret .role-summary")).toContainText("3 người chơi");
           await p.getByRole("button", { name: "Lật thẻ" }).click();
           await p.getByRole("button", { name: "Đã nhớ" }).click();
         }
@@ -164,12 +177,14 @@ if (origin) {
         await shot("mo-phieu");
         await mobile.locator("#chat-return").click();
         for (const p of group) {
-          await p.getByRole("radio", { name: p === third ? "An" : "Chi", exact: true }).check();
+          const target = p === third ? "An" : "Chi";
+          await p.getByRole("button", { name: `Bầu ${target}`, exact: true }).click();
+          await expect(p.getByRole("button", { name: `Hủy bầu ${target}` })).toBeVisible();
           if (p === mobile) await shot("chon-phieu");
-          await p.getByRole("button", { name: "Chốt phiếu" }).click();
         }
         const result = page.locator(".result h2");
-        await expect(result).toHaveText(/thắng/);
+        await expect(page.locator(".submitted")).toContainText("3/3");
+        await expect(result).toHaveText(/thắng/, { timeout: 34_000 });
         for (const p of [mobile, third])
           await expect(p.locator(".result h2")).toHaveText((await result.textContent()) ?? "");
       } finally {

@@ -33,6 +33,8 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     error = "",
     cooldown = false;
   const messages = new Map<bigint, RoomChatEvent>();
+  let noticeCursor = 0n;
+  let refreshing = false;
   const label = (id: bigint) => (channel && names.get(id)) || `Khách ${id.toString().slice(-5)}`;
   const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   let bookmark: { id: string; offset: number } | undefined;
@@ -61,7 +63,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
   // Giữ dòng đang đọc khi bề rộng và độ dài mỗi dòng thay đổi.
   function remember() {
     if (panel.hidden) return;
-    const lines = log.querySelectorAll<HTMLElement>(".chat-line");
+    const lines = log.querySelectorAll<HTMLElement>("[data-id]");
     const line = nearEnd() ? undefined : Array.from(lines).find((el) => el.offsetTop + el.clientHeight > log.scrollTop);
     bookmark = line?.dataset.id ? { id: line.dataset.id, offset: line.offsetTop - log.scrollTop } : undefined;
   }
@@ -154,7 +156,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
   back.onclick = () => {
     if (narrow.matches) close();
     else layout(true);
-    const target = document.querySelector<HTMLElement>("#ready-to-vote:enabled, #clue, .pick input");
+    const target = document.querySelector<HTMLElement>("#ready-to-vote:enabled, #clue, #guess, button.pick:enabled");
     if (target) target.focus();
     else document.querySelector(".phase")?.scrollIntoView({ block: "nearest" });
   };
@@ -204,6 +206,12 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
       const id = BigInt(msg.userId);
       const line = document.createElement("div");
       line.dataset.id = String(msg.messageId);
+      if (id === 0n && channel) {
+        line.className = "chat-notice";
+        line.textContent = msg.text;
+        content.append(line);
+        continue;
+      }
       line.className = id === me ? "chat-line own" : "chat-line";
       const text = document.createElement("p"),
         who = document.createElement("strong");
@@ -254,8 +262,31 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     messages.clear();
     for (const [key, item] of ordered) messages.set(key, item);
   }
+  // Phòng báo mốc đã ghi. Lấy đủ cả lượt vào rồi rời giữa hai lần cập nhật bàn,
+  // không mở lại đăng ký chat, không gián đoạn tin đang gửi hoặc tăng số tin chưa đọc.
+  async function syncNotices() {
+    const target = view?.lastNoticeId ?? 0n;
+    if (!channel || conn.state !== "ready" || loading || refreshing || target <= noticeCursor) return;
+    const attempt = version;
+    refreshing = true;
+    try {
+      const history = await client.history(channel);
+      if (attempt !== version) return;
+      for (const msg of history.messages) if (msg.userId === 0n) apply(msg);
+      noticeCursor = target;
+      sort();
+      render();
+    } catch {
+      // Giữ mốc cũ để thử lại ở lần đồng bộ phòng kế tiếp.
+      return;
+    } finally {
+      if (attempt === version) refreshing = false;
+    }
+    void syncNotices();
+  }
   async function reload() {
     if (channel === undefined || conn.state !== "ready" || loading) return;
+    const target = view?.lastNoticeId ?? 0n;
     const room = channel,
       attempt = ++version;
     subscription?.();
@@ -283,6 +314,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
       const history = await client.history(room);
       if (attempt !== version) return;
       messages.clear();
+      noticeCursor = target;
       for (const msg of history.messages) apply(msg);
       for (const msg of pending) apply(msg);
       sort();
@@ -294,6 +326,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
         loading = false;
         render();
         update();
+        void syncNotices();
       }
     }
   }
@@ -302,6 +335,8 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     subscription?.();
     subscription = undefined;
     sending = loading = false;
+    refreshing = false;
+    noticeCursor = 0n;
     channel = view = undefined;
     input.value = error = "";
     messages.clear();
@@ -332,11 +367,13 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     if (me === user && channel === room && next?.membershipId === view?.membershipId) {
       const changed =
         next?.host !== view?.host ||
+        next?.members.length !== view?.members.length ||
         next?.members.some(
           (m) =>
             !view?.members.some((old) => old.userId === m.userId && old.seat === m.seat && old.nickname === m.nickname),
         );
       view = next;
+      void syncNotices();
       if (changed && messages.size) render();
       update();
       return;
@@ -356,7 +393,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     else {
       version++;
       subscription?.();
-      loading = sending = false;
+      refreshing = loading = sending = false;
       update();
     }
   });

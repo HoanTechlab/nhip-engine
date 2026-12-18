@@ -1,7 +1,7 @@
 import type { Connection, HostedRoom } from "@bzn/net";
 import { type RoomMatch, RoomOperation, RoomRole, type RoomView } from "@bzn/protocol";
 import { avatar } from "./art.js";
-import { type Board, boardOf, choices, freeSeat, handOf, move, Outcome, Phase, seats } from "./game.js";
+import { type Board, boardOf, choices, freeSeat, handOf, move, Outcome, Phase, roleSummary, seats } from "./game.js";
 import { inviteTo } from "./invitations.js";
 import { endStage, enterStage, stageOf } from "./phase.js";
 import { newCard, showCard } from "./secret.js";
@@ -130,7 +130,9 @@ function lobby(s: Screen) {
           ? "Phe dân thắng"
           : end.outcome === Outcome.SPIES
             ? "Gián điệp thắng"
-            : "Hai phe hòa";
+            : end.outcome === Outcome.MR_WHITE
+              ? "Mr. White đoán đúng và thắng"
+              : "Hai phe hòa";
       waiting.append(
         label(`KẾT QUẢ · VÁN ${result.match}`),
         node("h2", winner),
@@ -141,6 +143,7 @@ function lobby(s: Screen) {
         ),
         node("strong", `Gián điệp là ${end.spies.map((id) => person(s, id)).join(", ")}`, "agents"),
       );
+      if (end.mrWhite) waiting.append(node("strong", `Mr. White là ${person(s, end.mrWhite)}`, "agents"));
       const points = result.scores.find((p) => p.userId === me)?.points;
       waiting.append(note(`Bạn nhận ${String(points ?? 0n)} điểm · ${board.round} vòng`));
       const recap = node("details");
@@ -251,16 +254,44 @@ function input(s: Screen, board: Board, match: RoomMatch) {
   const box = wrap("panel control");
   const count = node("strong", "", "ready-count");
   count.setAttribute("role", "status");
+  if (board.phase === Phase.GUESS) {
+    if (match.turnPlayer !== me || !hand?.mrWhite) {
+      box.append(
+        title(`${person(s, match.turnPlayer)} là Mr. White`),
+        note("Mr. White đang đoán từ của Dân. Đoán đúng sẽ thắng một mình."),
+      );
+      return box;
+    }
+    box.append(title("Bạn có một lần đoán"), note("Đoán đúng từ của Dân để thắng một mình. Có thể gõ không dấu."));
+    const form = node("form");
+    const field = node("input");
+    field.id = "guess";
+    field.placeholder = "Từ của Dân…";
+    field.setAttribute("aria-label", "Đoán từ của Dân");
+    field.maxLength = 60;
+    field.required = true;
+    field.autocomplete = "off";
+    const submit = node("button", "Gửi đáp án", "primary");
+    submit.type = "submit";
+    form.append(field, submit);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const guess = field.value.trim();
+      if (guess) void s.run(() => move(room, conn, match, { guess }));
+    };
+    box.append(form);
+    return box;
+  }
   if (!hand) {
     box.append(
       label("KHÁN GIẢ"),
       title("Đang quan sát"),
-      note("Bạn có thể xem các gợi ý. Chỉ người trong ván nhận từ và được bỏ phiếu."),
+      note("Bạn có thể xem các gợi ý. Chỉ người trong ván nhận thẻ và được bỏ phiếu."),
     );
     if (board.phase === Phase.DISCUSSION) box.append(count);
     return box;
   }
-  const open = node("button", "Xem từ", "small see-word");
+  const open = node("button", hand.mrWhite ? "Xem thẻ" : "Xem từ", "small see-word");
   open.type = "button";
   open.onclick = showCard;
   box.append(open);
@@ -277,7 +308,14 @@ function input(s: Screen, board: Board, match: RoomMatch) {
       );
       return box;
     }
-    box.append(title("Đến lượt bạn"), note("Mô tả mà không nhắc từ của bạn hoặc lặp gợi ý cũ."));
+    box.append(
+      title("Đến lượt bạn"),
+      note(
+        hand.mrWhite
+          ? "Bạn không có từ. Hãy dựa vào gợi ý của cả phòng."
+          : "Mô tả mà không nhắc từ của bạn hoặc lặp gợi ý cũ.",
+      ),
+    );
     const form = node("form");
     const field = node("input");
     field.placeholder = "Nhập mô tả…";
@@ -315,32 +353,15 @@ function input(s: Screen, board: Board, match: RoomMatch) {
       title(board.phase === Phase.VOTE ? "Ai đáng ngờ nhất?" : "Bầu lại giữa các ghế hòa"),
       node("p", voteCount(board), "note submitted"),
     );
-    if (hand.votedFor)
-      box.append(
-        wrap(
-          "tally",
-          node("strong", `Đã bỏ phiếu cho ${person(s, hand.votedFor)}`),
-          note("Lựa chọn của bạn được giữ kín."),
-        ),
-      );
-    else {
-      const form = node("form", "", "poll");
-      const submit = node("button", "Chốt phiếu", "primary");
-      submit.type = "submit";
-      form.id = "ballot";
-      submit.disabled = true;
-      form.append(note("Chọn một thẻ người chơi để bầu."));
-      form.append(submit);
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        const choice = new FormData(form).get("target");
-        if (!choice) return;
-        const vote = BigInt(String(choice));
-        if (!choices(board, me).includes(vote)) return;
-        void s.run(() => move(room, conn, match, { vote }));
-      };
-      box.append(form);
-    }
+    const summary = node(
+      "p",
+      hand.votedFor
+        ? `Đã bầu ${person(s, hand.votedFor)}. Chọn người khác để đổi hoặc bấm Hủy bầu.`
+        : "Bấm Bầu trên thẻ người bạn nghi ngờ.",
+      "choice-status",
+    );
+    summary.setAttribute("role", "status");
+    box.append(summary, note("Phiếu được giữ kín và tự chốt khi hết giờ."));
   }
   return box;
 }
@@ -348,7 +369,7 @@ function input(s: Screen, board: Board, match: RoomMatch) {
 function tiles(s: Screen, board: Board, match: RoomMatch, animate: boolean) {
   const grid = wrap(`tiles size-${match.players.length}`);
   const hand = handOf(s.view);
-  const targets = hand && !hand.votedFor ? choices(board, s.me) : [];
+  const targets = hand ? choices(board, s.me) : [];
   const newest = board.clues.at(-1);
   for (const id of match.players) {
     const live = board.active.includes(id);
@@ -357,7 +378,7 @@ function tiles(s: Screen, board: Board, match: RoomMatch, animate: boolean) {
     const card = wrap("tile");
     card.classList.toggle("own", id === s.me);
     card.classList.toggle("speaking", turn);
-    card.classList.toggle("out", !live);
+    card.classList.toggle("out", !live && !turn);
     const info = wrap("identity", portrait(s, id), node("strong", name), micBadge(s, id));
     card.append(info);
     const clues = board.clues.filter((c) => c.player === id);
@@ -371,7 +392,9 @@ function tiles(s: Screen, board: Board, match: RoomMatch, animate: boolean) {
         ),
       );
     }
-    if (!live) {
+    if (turn && board.phase === Phase.GUESS) {
+      card.append(node("span", "Mr. White đang đoán", "ready-flag"));
+    } else if (!live) {
       card.append(node("span", "BỊ LOẠI", "stamp"));
     } else if (board.phase === Phase.DISCUSSION) {
       card.dataset.discussant = String(id);
@@ -380,23 +403,18 @@ function tiles(s: Screen, board: Board, match: RoomMatch, animate: boolean) {
       card.append(wrap("typing", node("i"), node("i"), node("i")));
     } else if (!clues.length && board.phase === Phase.CLUE) card.append(node("small", "Chưa có gợi ý", "empty"));
     if (targets.includes(id)) {
-      const choice = node("label", "", "pick");
-      const radio = node("input");
-      radio.type = "radio";
-      radio.name = "target";
-      radio.value = String(id);
-      radio.setAttribute("form", "ballot");
-      radio.setAttribute("aria-label", name);
-      radio.required = true;
-      radio.onchange = () => {
-        const button = document.querySelector<HTMLButtonElement>("#ballot button");
-        if (button) button.disabled = false;
-        const status = document.querySelector("#ballot .note");
-        if (status) status.textContent = `Bạn chọn ${name}`;
-      };
-      choice.append(radio, node("span", "Bầu"));
-      card.append(choice);
-    } else if (hand?.votedFor === id) card.append(node("span", "Đã chọn", "voted"));
+      const selected = hand?.votedFor === id;
+      const caption = selected ? "Hủy bầu" : "Bầu";
+      const button = action(
+        s,
+        caption,
+        () => move(s.room, s.conn, match, selected ? { cancelVote: true } : { vote: id }),
+        "pick",
+      );
+      button.setAttribute("aria-label", `${caption} ${name}`);
+      button.setAttribute("aria-pressed", String(selected));
+      card.append(button);
+    }
     grid.append(card);
   }
   return grid;
@@ -451,6 +469,7 @@ export function tick(room: HostedRoom, view: RoomView, now: number) {
     if (chatClock) chatClock.textContent = clock.textContent;
     for (const ready of document.querySelectorAll<HTMLElement>("#ready-to-vote, #chat-ready"))
       ready.inert = seconds === 0;
+    for (const pick of document.querySelectorAll<HTMLButtonElement>("button.pick")) pick.disabled = seconds === 0;
     const form = document.querySelector<HTMLFormElement>(".control form");
     if (form) form.inert = seconds === 0;
   }
@@ -465,7 +484,7 @@ export function display(s: Screen) {
   const turn = `${marker}-${match?.turn}`;
   const changed = table.dataset.turn !== turn;
   // Giữ nguyên biểu mẫu khi các phiếu đến đồng thời, kể cả giữa lúc nhấn và thả chuột.
-  // Engine chấp nhận phiên bản ban đầu suốt lượt chung và chỉ cho mỗi người gửi một lần.
+  // Chỉ dựng lại các nút bầu khi chính mình đổi phiếu hoặc khi chuyển lượt.
   const voted = String(handOf(view)?.votedFor ?? 0n);
   if (
     match &&
@@ -513,7 +532,7 @@ export function display(s: Screen) {
     const board = boardOf(match);
     table.dataset.phase = Phase[board.phase];
     const active = board.active.includes(me);
-    const myTurn = board.phase === Phase.CLUE && active && match.turnPlayer === me;
+    const myTurn = (board.phase === Phase.CLUE || board.phase === Phase.GUESS) && match.turnPlayer === me;
     table.dataset.myTurn = myTurn ? "yes" : "";
     const clock = node("span", "", "clock");
     clock.id = "clock";
@@ -543,7 +562,9 @@ export function display(s: Screen) {
     tools.open = !!rosterOpen;
     tools.append(node("summary", view.host === me ? "Quản lý phòng" : "Thành viên"), roster(s, board));
     table.append(header, progress);
-    if (match.players.length > 8 && !controls.querySelector(".poll")) table.append(controls, deck);
+    const summary = roleSummary(board);
+    if (summary) table.append(node("div", summary, "role-summary"));
+    if (match.players.length > 8 || board.phase === Phase.GUESS) table.append(controls, deck);
     else table.append(deck, controls);
     if (board.phase === Phase.DISCUSSION) updateReady(table, board, me);
     if (board.tallies.length) {
@@ -561,7 +582,7 @@ export function display(s: Screen) {
       const reminderKey = myTurn && (room.remainingMs(match) ?? 0) > 0 ? `${me}-${turn}` : undefined;
       enterStage(board, myTurn, !prev || prevRound !== String(board.round), active, reminderKey);
     }
-    newCard(marker, hand?.word);
+    newCard(marker, hand, summary, board.phase === Phase.CLUE);
   } else {
     if (table.dataset.phase) endStage(!!s.result);
     delete table.dataset.phase;

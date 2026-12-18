@@ -168,6 +168,16 @@ public final class HostedRooms implements AutoCloseable {
                     return error(ErrorCode.ERROR_CODE_STALE_STATE);
                 }
                 String action = play ? "VIEW" : op.name().substring("ROOM_OPERATION_".length());
+                if (op == RoomOperation.ROOM_OPERATION_CREATE) {
+                    var binding = rules.get(room);
+                    boolean notices = binding != null && binding.rules() instanceof StateRules.Notices;
+                    try (var q = query(c, """
+                            UPDATE hosted_room SET last_notice_id=CASE WHEN ? THEN 0 END
+                            WHERE room_id=? AND bzn_hosted_lock(room_id)
+                            """, notices, room)) {
+                        q.executeUpdate();
+                    }
+                }
                 try (var q = query(c, "SELECT bzn_hosted_act(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         room, user, action, cmd.getTarget(), cmd.getRole().name().substring("ROOM_ROLE_".length()),
                         invite, hash, cmd.getMatch(), uuid(cmd.getVoteId()), nickname(cmd.getNickname()),
@@ -287,6 +297,12 @@ public final class HostedRooms implements AutoCloseable {
             }
             byte[] visible = binding.rules().view(state.clone());
             if (state.length > 32768 || visible.length > 16384) throw new IllegalArgumentException();
+            if (binding.rules() instanceof StateRules.Notices policy) {
+                String text = "Bắt đầu ván " + r.getLong(2) + " · " + policy.openingNotice(visible.clone());
+                try (var notice = query(c, "SELECT bzn_room_notice(?,?)", room, text)) {
+                    notice.execute();
+                }
+            }
             try (var save = query(c, """
                     UPDATE hosted_match SET private_state=?,public_state=? WHERE room_id=? AND match_no=?
                     """, state, visible, room, r.getLong(2))) {
@@ -318,7 +334,8 @@ public final class HostedRooms implements AutoCloseable {
         String season;
         List<Long> roster;
         long version;
-        Long shared = null;
+        Long singleAnswer = null;
+        boolean shared = false;
         long epoch;
         try (var q = query(c, """
                 SELECT a.players,a.private_state,a.version,a.module_id,a.rules_version,a.binding_id,a.season,
@@ -337,29 +354,31 @@ public final class HostedRooms implements AutoCloseable {
             version = r.getLong(3);
             epoch = r.getLong(13);
             if (game instanceof StateRules.Realtime || r.getInt(12) != 0) return ErrorCode.ERROR_CODE_PERMISSION_DENIED;
-            if (game instanceof StateRules.Timed) {
-                ErrorCode failure = MatchClock.check(c, room, input.getMatch(), user, cmd,
-                        version, r.getLong(8), r.getLong(9), r.getLong(10), r.getBoolean(11));
-                if (failure != null) return failure;
-                if (r.getLong(9) == 0) shared = cmd.getTurn();
-            } else if (version != cmd.getExpectedVersion() || cmd.getTurn() != 0 || r.getLong(8) != 0) {
-                return ErrorCode.ERROR_CODE_STALE_STATE;
-            }
             if (!binding.module().equals(r.getString(4)) || game.version() != r.getInt(5)
                     || !Objects.equals(binding.pin(), r.getObject(6))) return ErrorCode.ERROR_CODE_UNAVAILABLE;
             state = r.getBytes(2);
             roster = players(r);
             season = r.getString(7);
             if (state == null) state = initial(game, roster);
+            if (game instanceof StateRules.Timed timed) {
+                shared = r.getLong(9) == 0;
+                boolean revisable = shared && timed.revisable(state.clone());
+                ErrorCode failure = MatchClock.check(c, room, input.getMatch(), user, cmd,
+                        version, r.getLong(8), r.getLong(9), r.getLong(10), r.getBoolean(11), revisable);
+                if (failure != null) return failure;
+                if (shared && !revisable) singleAnswer = cmd.getTurn();
+            } else if (version != cmd.getExpectedVersion() || cmd.getTurn() != 0 || r.getLong(8) != 0) {
+                return ErrorCode.ERROR_CODE_STALE_STATE;
+            }
         }
         var next = game.apply(state, user, cmd.getCommand(), cmd.getPayload().toByteArray());
         if (next.reply().length > 16384) throw new IllegalArgumentException();
         if (!transition(c, room, input.getMatch(), version, user, binding, roster, season, next.state(),
-                cmd.getTurn(), shared == null)) return ErrorCode.ERROR_CODE_STALE_STATE;
+                cmd.getTurn(), !shared)) return ErrorCode.ERROR_CODE_STALE_STATE;
         try (var q = query(c, """
                 INSERT INTO hosted_action(action_id,room_id,match_no,user_id,request_hash,version,reply,shared_turn)
                 VALUES(?,?,?,?,?,?,?,?)
-                """, id, room, input.getMatch(), user, hash, version + 1, next.reply(), shared)) {
+                """, id, room, input.getMatch(), user, hash, version + 1, next.reply(), singleAnswer)) {
             q.executeUpdate();
         }
         if (game instanceof StateRules.Timed) {
@@ -463,11 +482,12 @@ public final class HostedRooms implements AutoCloseable {
         try (var q = query(c, """
                 SELECT h.host_id,h.idle_seconds,h.invite_only,s.capacity,h.last_match,
                        EXISTS(SELECT FROM duel_table WHERE room_id=h.room_id),h.season,
-                       h.team_count,h.replay_days,h.active
+                       h.team_count,h.replay_days,h.active,h.last_notice_id
                 FROM hosted_room h JOIN room_seating s USING(room_id) WHERE h.room_id=?
                 """, room); var r = q.executeQuery()) {
             r.next();
             playing = r.getBoolean(10);
+            if (!history) view.setLastNoticeId(r.getLong(11));
             view.setHost(r.getLong(1)).setIdleSeconds(r.getInt(2)).setInviteOnly(r.getBoolean(3))
                     .setCapacity(r.getInt(4)).setLastMatch(r.getLong(5)).setWallet(r.getBoolean(6))
                     .setSeason(r.getString(7)).setMode(mode(r.getBoolean(6), r.getString(7)))

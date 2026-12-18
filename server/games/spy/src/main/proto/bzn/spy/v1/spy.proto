@@ -13,6 +13,7 @@ enum Phase {
   PHASE_RUNOFF = 3;
   PHASE_OVER = 4;
   PHASE_DISCUSSION = 5;
+  PHASE_GUESS = 6;
 }
 
 enum Outcome {
@@ -20,6 +21,7 @@ enum Outcome {
   OUTCOME_CITIZENS = 1;
   OUTCOME_SPIES = 2;
   OUTCOME_DRAW = 3;
+  OUTCOME_MR_WHITE = 4;
 }
 
 message Clue {
@@ -45,6 +47,7 @@ message Reveal {
   repeated int64 spies = 2;
   string common_word = 3;
   string spy_word = 4;
+  int64 mr_white = 5;
 }
 
 message Board {
@@ -57,10 +60,15 @@ message Board {
   repeated Tally tallies = 7;
   Reveal reveal = 8; // Chỉ khi ván kết thúc tự nhiên.
   repeated int64 ready_to_vote = 9; // Chỉ trong thảo luận. Không chứa đích lá phiếu.
+  // Số lượng ban đầu giữ nguyên suốt ván. Không gắn vai với người đang chơi.
+  uint32 citizen_count = 10;
+  uint32 spy_count = 11;
+  uint32 white_count = 12;
 }
 
 // Chỉ đưa vào personal_state của đúng người nhận.
 message Hand {
   string word = 1;
   int64 voted_for = 2;
+  bool mr_white = 3;
 }

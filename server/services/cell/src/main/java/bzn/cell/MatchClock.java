@@ -48,13 +48,22 @@ final class MatchClock {
     }
 
     static ErrorCode check(Connection c, long room, long match, long user, StateCommand cmd,
-                           long version, long number, long player, long startVersion, boolean expired)
+                           long version, long number, long player, long startVersion, boolean expired, boolean revisable)
             throws SQLException {
         if (number <= 0 || expired || cmd.getTurn() != number || cmd.getExpectedVersion() > version
                 || cmd.getExpectedVersion() < startVersion) return ErrorCode.ERROR_CODE_STALE_STATE;
         if (player > 0) {
             if (user != player) return ErrorCode.ERROR_CODE_PERMISSION_DENIED;
             return cmd.getExpectedVersion() == version ? null : ErrorCode.ERROR_CODE_STALE_STATE;
+        }
+        if (revisable) {
+            if (cmd.getExpectedVersion() == version) return null;
+            // Cùng lượt có thể nhận đồng thời phiếu từ nhiều người. Chỉ chặn lệnh cũ của chính người gửi.
+            try (var q = query(c, """
+                    SELECT FROM hosted_action WHERE room_id=? AND match_no=? AND user_id=? AND version>? LIMIT 1
+                    """, room, match, user, cmd.getExpectedVersion()); var r = q.executeQuery()) {
+                return r.next() ? ErrorCode.ERROR_CODE_STALE_STATE : null;
+            }
         }
         try (var q = query(c, """
                 SELECT FROM hosted_action WHERE room_id=? AND match_no=? AND shared_turn=? AND user_id=?

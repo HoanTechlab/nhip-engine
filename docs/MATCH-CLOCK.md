@@ -13,7 +13,8 @@ Bản này dùng [phòng có chủ](LOBBY.md#phòng-có-chủ), hai người ch�
 
 - `begin(players)` tạo trạng thái riêng, `turn(state)` trả `new Turn(number, player, millis)`. Bắt đầu ở 1 và sang lượt kế tăng đúng 1. Thời lượng từ 100 đến 86.400.000 mili giây. Mã người chơi phải nằm trong danh sách đầu trận.
 - Lượt riêng nhận một lệnh hợp lệ rồi kết thúc trận hoặc sang lượt kế. Lượt chung cho phép giữ nguyên số lượt trong khi đợi người khác. Hạn cũ vẫn giữ nguyên. Có thể kết thúc sớm sau khi nhận đủ câu trả lời. Luật nên giữ câu trả lời trong trạng thái riêng tới lúc công bố.
-- Với cùng lượt chung, phiên bản do ứng dụng gửi phải thuộc khoảng từ đầu lượt đến bản mới nhất. Hai người cùng quan sát một phiên bản đều có thể trả lời. Cùng người gửi lại cùng mã và dữ liệu thì nhận lại biên nhận. Đổi mã để trả lời lần thứ hai bị từ chối.
+- Với cùng lượt chung, phiên bản do ứng dụng gửi phải thuộc khoảng từ đầu lượt đến bản mới nhất. Hai người cùng quan sát một phiên bản đều có thể trả lời. Cùng người gửi lại cùng mã và dữ liệu thì nhận lại biên nhận. Mặc định đổi mã để trả lời lần thứ hai bị từ chối.
+- Với luật cho sửa theo [ADR 0071](agile/architecture/decisions/0071-room-ballots-notices.md), mỗi lần sửa dùng mã mới và phiên bản đã bao gồm lần gửi gần nhất của chính mình. Máy chủ từ chối bản cũ, giữ nguyên hạn, vẫn cho phép nhiều người gửi đồng thời.
 - Khi đã đến hạn theo thời gian của kho phòng, máy chủ từ chối lệnh và phiếu đồng ý có thể hủy kết quả. `timeout(state)` do luật định nghĩa, chẳng hạn bỏ qua lượt, chấm phần trả lời đã có hoặc kết thúc trận. Hàm này bắt buộc chuyển lượt hoặc kết thúc. Hạn mới được đặt khi xử lý lượt tiếp theo, kể cả sau gián đoạn.
 - `finished`, `view`, `scores`, `forPlayer` giữ nguyên ý nghĩa. Hàm luật chỉ tính toán, không tự đặt đồng hồ, gọi mạng, ghi ví hay gửi sự kiện. Khi thử lại giao dịch, cùng đầu vào phải cho cùng kết quả. Xem [hợp đồng module](ENGINE-MODULES.md).
 

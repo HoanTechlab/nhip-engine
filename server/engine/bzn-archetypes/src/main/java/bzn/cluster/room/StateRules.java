@@ -28,6 +28,11 @@ public non-sealed interface StateRules extends GameRules {
         java.util.List<Long> speakers(byte[] state);
     }
 
+    /** Bật thông báo vào, rời phòng và lời mở ván công khai trong lịch sử trò chuyện. */
+    interface Notices extends Match {
+        String openingNotice(byte[] publicState);
+    }
+
     /** Lượt bắt đầu từ 1. player=0 cho phép mỗi người gửi một lệnh trong cùng lượt. */
     record Turn(long number, long player, int millis) {
         public Turn {
@@ -41,6 +46,9 @@ public non-sealed interface StateRules extends GameRules {
     interface Timed extends Match {
         Turn turn(byte[] state);
         byte[] timeout(byte[] state);
+
+        /** Chỉ áp dụng cho lượt chung. Gửi lại cần thấy phiên bản của lệnh trước của chính mình. */
+        default boolean revisable(byte[] state) { return false; }
     }
 
     /** Một mẫu điều khiển thay thế mẫu trước của cùng người chơi. */
