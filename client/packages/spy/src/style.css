@@ -232,6 +232,38 @@ main {
   letter-spacing: -0.9px;
   margin-right: auto;
 }
+.brand b {
+  font-weight: inherit;
+  white-space: nowrap;
+}
+#turn-settings {
+  color: var(--muted);
+  flex: none;
+}
+#turn-settings.enabled {
+  color: var(--gold);
+  background: #ffce671a;
+}
+:where(#turn-settings.enabled) svg {
+  fill: #ffce672b;
+}
+.buzz-demo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+#buzz-info {
+  color: var(--muted);
+  font-size: 14px;
+}
+:where(#buzz-preview) strong {
+  display: block;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--tint);
+}
 .brand span,
 .portrait {
   display: grid;
@@ -994,6 +1026,12 @@ dialog label:not(.observe, .choice, #player-name) {
   .choice {
     gap: 10px;
     padding: 13px;
+  }
+}
+@media (max-width: 450px) {
+  .brand b {
+    position: absolute;
+    clip-path: inset(50%);
   }
 }
 @media (max-width: 370px) {

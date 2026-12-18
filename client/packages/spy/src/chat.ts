@@ -11,6 +11,9 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     log = get("chat-log"),
     toggle = get("chat-toggle");
   const badge = toggle.querySelector("b") as HTMLElement;
+  const size = get<HTMLButtonElement>("chat-size");
+  const mic = get("mic");
+  const micHint = get("mic-hint");
   const ready = get<HTMLButtonElement>("chat-ready");
   const back = get<HTMLButtonElement>("chat-return");
   const form = get<HTMLFormElement>("chat-form"),
@@ -31,47 +34,137 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     cooldown = false;
   const messages = new Map<bigint, RoomChatEvent>();
   const label = (id: bigint) => (channel && names.get(id)) || `Khách ${id.toString().slice(-5)}`;
+  const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  let bookmark: { id: string; offset: number } | undefined;
+
+  // Máy chủ giới hạn một tin mỗi giây cho cả sảnh và phòng, kể cả khi tải lại trang.
+  function resumeCooldown() {
+    const remaining = Number(sessionStorage.getItem("spy-chat-until")) - Date.now();
+    if (!(remaining > 0)) return;
+    cooldown = true;
+    window.setTimeout(
+      () => {
+        cooldown = false;
+        update();
+      },
+      Math.min(remaining, 1000),
+    );
+  }
+  resumeCooldown();
 
   function bottom() {
+    bookmark = undefined;
     log.scrollTop = log.scrollHeight;
     latest.hidden = badge.hidden = true;
     unread = 0;
   }
-  function expand(open: boolean) {
-    toggle.hidden = channel === undefined || !narrow.matches || open;
-    toggle.setAttribute("aria-expanded", String(open));
-    panel.hidden = channel === undefined || (narrow.matches && !open);
-    if (open) {
+  // Giữ dòng đang đọc khi bề rộng và độ dài mỗi dòng thay đổi.
+  function remember() {
+    if (panel.hidden) return;
+    const lines = log.querySelectorAll<HTMLElement>(".chat-line");
+    const line = nearEnd() ? undefined : Array.from(lines).find((el) => el.offsetTop + el.clientHeight > log.scrollTop);
+    bookmark = line?.dataset.id ? { id: line.dataset.id, offset: line.offsetTop - log.scrollTop } : undefined;
+  }
+  function restore() {
+    if (panel.hidden) return;
+    if (!bookmark) return bottom();
+    const line = log.querySelector<HTMLElement>(`[data-id="${bookmark.id}"]`);
+    log.scrollTop = line ? line.offsetTop - bookmark.offset : 0;
+    if (unread) latest.hidden = false;
+    badge.hidden = true;
+    unread = 0;
+    if (nearEnd()) bottom();
+  }
+  function layout(open: boolean, large = false) {
+    remember();
+    panel.hidden = channel === undefined || !open;
+    toggle.hidden = channel === undefined || !panel.hidden;
+    toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    panel.classList.toggle("large", large);
+    const title = large ? "Khôi phục kích thước trò chuyện" : "Phóng to trò chuyện";
+    size.title = title;
+    size.setAttribute("aria-label", title);
+    size.querySelector("use")?.setAttribute("href", large ? "#restore" : "#enlarge");
+    if (!panel.hidden && narrow.matches) {
       panel.setAttribute("role", "dialog");
       panel.setAttribute("aria-modal", "true");
+      // Dùng lại nút mic đang có, không di chuyển các nguồn phát của cuộc gọi.
+      if (!panel.contains(mic)) {
+        size.before(mic);
+        log.before(micHint);
+      }
     } else {
       panel.removeAttribute("role");
       panel.removeAttribute("aria-modal");
+      if (panel.contains(mic)) {
+        get("sound").before(mic);
+        get("hangup").after(micHint);
+      }
     }
-    if (!panel.hidden) {
-      bottom();
-      if (open) (input.disabled ? log : input).focus();
-    }
+    restore();
   }
   function close() {
-    expand(false);
+    layout(false);
     toggle.focus();
   }
-  narrow.addEventListener("change", () => expand(false));
-  toggle.onclick = () => expand(true);
+  narrow.addEventListener("change", () => layout(!narrow.matches));
+  toggle.onclick = () => {
+    layout(true);
+    // Trên điện thoại, chỉ mở bàn phím khi người chơi chạm vào ô nhập.
+    (narrow.matches || input.disabled ? size : input).focus({ preventScroll: true });
+  };
+  size.onclick = () => layout(true, !panel.classList.contains("large"));
+  // Chỉ kéo ở thanh nắm, để cử chỉ trên tin nhắn luôn cuộn lịch sử.
+  const grip = get("chat-grip");
+  grip.onpointerdown = (start) => {
+    if (!start.isPrimary || start.button !== 0 || !narrow.matches) return;
+    // Không để thao tác kéo mặc định của trình duyệt lấy mất sự kiện thả trên thanh nắm.
+    start.preventDefault();
+    const height = panel.offsetHeight;
+    const follow = nearEnd();
+    const top = log.scrollTop;
+    grip.setPointerCapture(start.pointerId);
+    grip.onpointermove = (event) => {
+      if (event.pointerId !== start.pointerId) return;
+      panel.style.height = `clamp(120px, ${height + start.clientY - event.clientY}px, 100dvh)`;
+      if (follow) log.scrollTop = log.scrollHeight;
+    };
+    grip.onpointerup = grip.onlostpointercapture = (event) => {
+      if (event.pointerId !== start.pointerId) return;
+      grip.onpointerup = grip.onpointermove = grip.onlostpointercapture = null;
+      panel.style.removeProperty("height");
+      if (panel.hidden || !narrow.matches) return;
+      log.scrollTop = follow ? log.scrollHeight : top;
+      if (event.type !== "pointerup") return;
+      const delta = event.clientY - start.clientY;
+      if (delta < -42) layout(true, true);
+      if (delta > 42) {
+        if (panel.classList.contains("large")) layout(true);
+        else close();
+      }
+    };
+  };
   panel.parentElement?.addEventListener("click", (event) => {
     if (narrow.matches && !panel.hidden && event.target === panel.parentElement) close();
   });
   get("chat-close").onclick = close;
+  get("chat-stay").onclick = () => {
+    document.querySelector<HTMLButtonElement>("#table:not([hidden], [inert]) #stay:not([hidden])")?.click();
+  };
   back.onclick = () => {
-    close();
+    if (narrow.matches) close();
+    else layout(true);
     const target = document.querySelector<HTMLElement>("#ready-to-vote:enabled, #clue, .pick input");
     if (target) target.focus();
     else document.querySelector(".phase")?.scrollIntoView({ block: "nearest" });
   };
   panel.onkeydown = (e) => {
+    if (e.key === "Escape" && !e.isComposing) {
+      if (panel.classList.contains("large")) layout(true);
+      else close();
+      return;
+    }
     if (!narrow.matches) return;
-    if (e.key === "Escape") close();
     if (e.key === "Tab") {
       const controls = Array.from(panel.querySelectorAll<HTMLElement>("button:enabled, input:enabled")).filter(
         (el) => el.getClientRects().length,
@@ -86,13 +179,12 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     }
   };
   latest.onclick = bottom;
-  const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   log.onscroll = () => {
-    if (nearEnd()) latest.hidden = true;
+    if (!panel.hidden && nearEnd()) latest.hidden = true;
   };
 
   function render() {
-    const previous = log.scrollTop;
+    remember();
     const content = document.createDocumentFragment();
     if (!messages.size) {
       const empty = document.createElement("div");
@@ -111,6 +203,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     for (const msg of messages.values()) {
       const id = BigInt(msg.userId);
       const line = document.createElement("div");
+      line.dataset.id = String(msg.messageId);
       line.className = id === me ? "chat-line own" : "chat-line";
       const text = document.createElement("p"),
         who = document.createElement("strong");
@@ -126,7 +219,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
       content.append(line);
     }
     log.replaceChildren(content);
-    log.scrollTop = previous;
+    restore();
   }
   function update() {
     const member = view?.members.find((m) => m.userId === me);
@@ -200,7 +293,6 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
       if (attempt === version) {
         loading = false;
         render();
-        if (!panel.hidden) bottom();
         update();
       }
     }
@@ -215,7 +307,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     messages.clear();
     log.replaceChildren();
     bottom();
-    expand(false);
+    layout(false);
   }
   function sync(user: bigint, next?: RoomView) {
     const room = next ? BigInt(next.roomId) : 0n;
@@ -256,7 +348,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     get("chat-title").textContent = room ? "Thảo luận phòng" : "Trò chuyện ở sảnh";
     const title = toggle.querySelector("span");
     if (title) title.textContent = room ? "Thảo luận" : "Chat sảnh";
-    expand(false);
+    layout(!narrow.matches);
     void reload();
   }
   conn.on("state", ({ state }) => {
@@ -282,14 +374,11 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     update();
     try {
       await client.chat(channel, raw.normalize("NFKC").trim());
+      sessionStorage.setItem("spy-chat-until", String(Date.now() + 1000));
+      resumeCooldown();
       if (attempt !== version) return;
       if (input.value === raw) input.value = "";
       sending = false;
-      cooldown = true;
-      window.setTimeout(() => {
-        cooldown = false;
-        update();
-      }, 1000);
     } catch (e) {
       if (attempt !== version) return;
       sending = false;

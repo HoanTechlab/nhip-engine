@@ -588,6 +588,27 @@ details .roster {
 .phase-cue[data-phase="DISCUSSION"] {
   background: #056553;
 }
+.phase-cue.buzz,
+#buzz-preview .buzz {
+  box-shadow:
+    0 0 0 2px var(--gold),
+    0 8px 32px #17143866;
+  color: var(--gold);
+  animation: buzz 0.44s ease-in-out;
+}
+@keyframes buzz {
+  15%,
+  63% {
+    transform: translateX(-5px);
+  }
+  30%,
+  78% {
+    transform: translateX(5px);
+  }
+  45% {
+    transform: translateX(0);
+  }
+}
 .phase-cue:is([data-phase="VOTE"], [data-phase="RUNOFF"]) {
   background: #8e4015;
 }
@@ -816,7 +837,8 @@ details .roster {
   padding: 0 21px;
   font-size: 15px;
 }
-#voice button:where(:not(#call)) {
+#voice button:where(:not(#call)),
+.chat-head #mic {
   width: 44px;
   height: 44px;
   min-height: 44px;
@@ -830,14 +852,17 @@ details .roster {
 #voice button:hover {
   filter: brightness(1.15);
 }
-#voice button[aria-pressed="true"] {
+#voice button[aria-pressed="true"],
+#chat #mic[aria-pressed="true"] {
   background: var(--primary);
   color: var(--on-primary);
 }
-#voice button[aria-pressed="true"] .slash {
+#mic[aria-pressed="true"] .slash,
+#sound[aria-pressed="true"] .slash {
   display: none;
 }
-#voice button[aria-pressed="false"] .slash {
+#mic[aria-pressed="false"] .slash,
+#sound[aria-pressed="false"] .slash {
   stroke-width: 2.75;
 }
 #voice button#hangup {
@@ -913,7 +938,26 @@ details .roster {
   padding: 12px 16px;
 }
 @media (max-width: 979px) {
-  .tiles:is(.size-9, .size-10, .size-11, .size-12):has(:checked) + .control:has(.poll) {
+  #table .tiles:has(:checked) + .control:has(.poll) {
+    position: sticky;
     bottom: calc(78px + env(safe-area-inset-bottom));
+    z-index: 3;
+    background: #292340;
+    padding: 8px 12px;
+  }
+  .tiles:has(:checked) + .control:has(.poll) > h3 {
+    display: none;
+  }
+  .control .poll:has(button:enabled) {
+    clear: both;
+    margin-top: 0;
+    flex-wrap: nowrap;
+  }
+  .poll button:enabled {
+    width: auto;
+    flex: none;
+  }
+  .poll .note {
+    overflow-wrap: anywhere;
   }
 }

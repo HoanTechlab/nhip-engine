@@ -86,6 +86,104 @@ if (origin) {
       await guest.close();
     }
   });
+  if (process.env.BZN_GAMES_QA_ROUND === "1") {
+    test("phòng riêng, ba khách mô tả, trao đổi và bầu tới kết quả", async ({ browser, page }) => {
+      const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      const third = await browser.newPage({ viewport: { width: 360, height: 740 } });
+      const group = [page, mobile, third];
+      const shot = async (name: string) => {
+        if (process.env.BZN_GAMES_QA_SHOTS === "1")
+          await mobile.screenshot({ path: test.info().outputPath(`${name}.png`), animations: "disabled" });
+      };
+      try {
+        await page.goto(new URL("/gian-diep/", base).href);
+        await page.locator("#nickname").fill("An");
+        await page.locator("#create").click();
+        await page.locator("#private").check();
+        await page.locator("#confirm-create").click();
+        await expect(page.locator(".privacy")).toHaveText("Riêng tư");
+        for (const p of [mobile, third]) {
+          await page.locator("#share").click();
+          await page.locator("#invite-player").click();
+          await expect(page.locator("#invite-url")).toBeVisible();
+          const ticket = await page.locator("#invite-url").inputValue();
+          await page.getByRole("button", { name: "Đóng lời mời" }).click();
+          await p.goto(ticket);
+          await expect(p.locator("#private-notice")).toBeVisible();
+          await p.locator("#nickname").fill(p === mobile ? "Bình" : "Chi");
+          await p.locator("#join-form button").click();
+          await expect(p.locator(".privacy")).toHaveText("Riêng tư");
+        }
+        await mobile.locator("#turn-settings").click();
+        await mobile.locator("#turn-buzz").check();
+        await mobile.locator("#try-buzz").click();
+        await shot("nhac-luot");
+        await mobile.getByRole("button", { name: "Đóng nhắc lượt" }).click();
+        for (const p of group) await p.getByRole("button", { name: "Sẵn sàng", exact: true }).click();
+        await page.getByRole("button", { name: "Bắt đầu", exact: true }).click();
+        for (const p of group) {
+          await p.getByRole("button", { name: "Lật thẻ" }).click();
+          await p.getByRole("button", { name: "Đã nhớ" }).click();
+        }
+        await mobile.locator("#chat-toggle").click();
+        await mobile.locator("#chat-size").click();
+        await mobile.locator("#chat-input").fill("Mọi người nghi ai nhất?");
+        for (const clue of ["Thường gặp trong đời sống", "Có nhiều loại", "Nhìn là nhận ra"]) {
+          await expect
+            .poll(async () =>
+              (await Promise.all(group.map((p) => p.locator("#clue").count()))).reduce((a, b) => a + b, 0),
+            )
+            .toBe(1);
+          const current = group[(await Promise.all(group.map((p) => p.locator("#clue").count()))).indexOf(1)];
+          if (!current) throw new Error("Thiếu người chơi đang tới lượt");
+          if (current === mobile) {
+            await expect(mobile.locator("#chat-phase")).toHaveText("Đến lượt bạn");
+            await shot("dang-chat-den-luot");
+            await mobile.locator("#chat-return").click();
+          }
+          await current.locator("#clue").fill(clue);
+          await current.getByRole("button", { name: "Gửi mô tả" }).click();
+          await expect(current.locator("#clue")).toHaveCount(0);
+        }
+        await expect(page.locator("#ready-to-vote")).toBeVisible();
+        await mobile.locator("#chat-toggle").click();
+        await mobile.locator("#chat-size").click();
+        await expect(mobile.locator("#chat-input")).toHaveValue("Mọi người nghi ai nhất?");
+        await mobile.locator("#chat-input").press("Enter");
+        await expect(page.locator("#chat-log")).toContainText("Mọi người nghi ai nhất?");
+        await page.locator("#chat-size").click();
+        await page.locator("#chat-input").fill("Mình muốn nghe thêm về gợi ý thứ hai.");
+        await page.locator("#chat-input").press("Enter");
+        await expect(mobile.locator("#chat-log")).toContainText("Mình muốn nghe thêm");
+        await page.locator("#ready-to-vote").click();
+        await expect(mobile.locator("#chat-count")).toHaveText("1/3");
+        await shot("thao-luan");
+        await mobile.locator("#chat-ready").click();
+        await third.locator("#ready-to-vote").click();
+        await expect(mobile.locator("#chat-phase")).toHaveText("Bỏ phiếu");
+        await shot("mo-phieu");
+        await mobile.locator("#chat-return").click();
+        for (const p of group) {
+          await p.getByRole("radio", { name: p === third ? "An" : "Chi", exact: true }).check();
+          if (p === mobile) await shot("chon-phieu");
+          await p.getByRole("button", { name: "Chốt phiếu" }).click();
+        }
+        const result = page.locator(".result h2");
+        await expect(result).toHaveText(/thắng/);
+        for (const p of [mobile, third])
+          await expect(p.locator(".result h2")).toHaveText((await result.textContent()) ?? "");
+      } finally {
+        for (const p of group) {
+          if (await p.locator("dialog[open]").isVisible()) await p.keyboard.press("Escape");
+          if (await p.locator("#chat-close").isVisible()) await p.locator("#chat-close").click();
+          if (await p.locator(".number").isVisible())
+            await p.getByRole("button", { name: "Rời phòng", exact: true }).click();
+        }
+        await mobile.close();
+        await third.close();
+      }
+    });
+  }
   if (process.env.BZN_GAMES_QA_VOICE === "1") {
     test("phòng riêng, ba máy chỉ nghe nhau sau khi bật thoại", async ({ browserName, browser, page }) => {
       test.skip(browserName !== "chromium", "Chỉ dùng mic mô phỏng");

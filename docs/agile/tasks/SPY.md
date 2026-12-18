@@ -121,3 +121,21 @@ Thử nâng phòng trên bản sao trước khi cập nhật cụm trống. Vi�
 - Cuộc gọi WSS hai chiều chạy được trên Chromium, Firefox và WebKit. Chromium dùng mic mô phỏng. Firefox và WebKit dùng âm chuẩn. Bài Chromium 12 người nhận đủ 11 nguồn ở từng máy khi mở trận. Thử thêm đóng mic sau phản hồi quyền muộn, mất kết nối rồi vào lại thủ công và tắt tiếng riêng một người.
 - Bài WebKit có bốn người chơi và một khán giả vượt thời hạn khi chạy đồng thời với nhiều phiên khác. Chạy riêng với thời hạn 200 giây đã hoàn thành trong khoảng 90 giây. Bộ thử âm thanh WebKit cần giữ đối tượng thiết bị mô phỏng suốt lần nạp trang.
 - Phòng riêng qua tên miền công khai nhận đúng ba phiên, phiên chưa tham gia không nghe tiếng, các phiên đã tham gia nhận đủ hai nguồn còn lại. Kiểm tra lại 16 phòng có chủ xử lý, mỗi phòng 12 ghế, không có phòng lỗi. Còn cần thử trên điện thoại thật qua Wi-Fi và mạng di động độc lập để đánh giá độ trễ và tiếng vọng.
+
+## Chat, nhắc lượt cá nhân và màn hình hẹp
+
+Xem [báo cáo một vòng từ phòng riêng tới bảng kết quả](SPY-ROUND-UX.md). Đợt này thay giao diện, giữ hợp đồng mạng, luật 3, thời hạn ván, quyền người xem và luồng gọi của engine.
+
+| Điều kiện | Nghiệm thu |
+| --- | --- |
+| Hai máy trong phòng có cùng lúc bật nhắc | Chỉ người còn chơi, đến lượt mô tả và chưa hết hạn mới được nhắc. Không rung ở thảo luận, bầu, nhận tin, cập nhật đồng hồ hay tải lại cùng lượt. Thử hiệu ứng tại chỗ không bật tùy chọn. |
+| Đọc hoặc soạn dở | Đổi cỡ không thay kênh. Trên điện thoại kéo lên, kéo xuống, đóng, nhận tin rồi mở lại. Nút tin mới đưa về cuối. Rời phòng xóa nháp của phòng đó. |
+| Chat khi đang chơi | Thấy đồng hồ, quay về đúng ô nhập, xác nhận thảo luận bằng nút dùng chung, đổi sang bỏ phiếu mà không mất nháp. Khán giả vẫn chỉ đọc. |
+| Chat khi đang gọi | Chuyển cùng nút mic giữa thanh gọi và chat, giữ trạng thái tắt và kết nối. Không tự bật lại. |
+| Gần hết hạn | Trong phút cuối xuất hiện lối xác nhận ở chat. Chỉ gia hạn nếu người dùng chủ động thao tác. |
+
+Ngoài bài trong `browser/spy.spec.ts`, có thể chạy riêng một ván qua tên miền đã triển khai. Cần đặt `BZN_GAMES_QA_ORIGIN` cho cụm Game được phép kiểm thử. Kịch bản tạo phòng riêng và ba phiên khách, dùng vé mời, gửi mô tả, nhắn trong phòng, kiểm phiếu tới kết quả rồi rời phòng. Chỉ thêm `BZN_GAMES_QA_SHOTS=1` nếu cần lưu ảnh ở thư mục kiểm thử cục bộ.
+
+```bash
+BZN_GAMES_QA_ROUND=1 pnpm --filter @bzn/spy exec playwright test browser/public.spec.ts --project=chromium --grep "ba khách mô tả"
+```

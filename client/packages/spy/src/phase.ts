@@ -1,4 +1,5 @@
 import { type Board, Phase } from "./game.js";
+import { remindMe } from "./reminder.js";
 import { hideCard } from "./secret.js";
 
 export function stageOf(phase: Phase) {
@@ -70,6 +71,7 @@ function announce(heading: string, detail: string, symbol: string, phase: Phase)
   cue.append(svg, copy);
   alert.replaceChildren(cue);
   scheduleDismiss();
+  return cue;
 }
 
 export function endStage(finished = false) {
@@ -80,20 +82,22 @@ export function endStage(finished = false) {
 }
 
 // Chỉ gọi khi sang lượt. Xác nhận của người khác và tin nhắn không phát lại hiệu ứng.
-export function enterStage(board: Board, myTurn: boolean, newRound: boolean, active: boolean) {
+export function enterStage(board: Board, myTurn: boolean, newRound: boolean, active: boolean, reminderKey?: string) {
   clearCue();
   const { phase, round } = board;
   const stage = stageOf(phase);
   const name = myTurn ? "Đến lượt bạn" : stage.label;
   const voting = phase === Phase.VOTE || phase === Phase.RUNOFF;
   document.title = `${name} · Vòng ${round} · ${originalTitle}`;
-  chatStage.hidden = phase === Phase.CLUE && !myTurn;
+  chatStage.hidden = false;
   chatStage.dataset.phase = Phase[phase];
-  get("chat-phase").textContent = name;
+  get("chat-phase").textContent =
+    phase === Phase.CLUE && !myTurn ? (document.querySelector(".phase h3")?.textContent ?? name) : name;
   get("chat-return").textContent = voting && active ? "Đi bỏ phiếu" : "Về bàn";
   if (phase === Phase.CLUE && !myTurn && !newRound) return;
   if (phase !== Phase.CLUE) hideCard();
   const heading = myTurn ? "Đến lượt bạn mô tả" : stage.heading;
   const detail = myTurn ? "Gửi một gợi ý cho cả phòng" : active ? stage.tip : "Đang quan sát";
-  announce(heading, `Vòng ${round} · ${detail}`, stage.icon, phase);
+  const cue = announce(heading, `Vòng ${round} · ${detail}`, stage.icon, phase);
+  if (myTurn && reminderKey) remindMe(reminderKey, cue);
 }

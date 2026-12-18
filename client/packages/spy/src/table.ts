@@ -443,7 +443,8 @@ export function tick(room: HostedRoom, view: RoomView, now: number) {
     const line = document.querySelector<HTMLProgressElement>("#time-left");
     if (line) line.value = ms;
     const secret = document.querySelector(".card-timer");
-    if (secret) secret.textContent = `Lượt hiện tại còn ${seconds} giây`;
+    if (secret)
+      secret.textContent = `${document.getElementById("table")?.dataset.myTurn ? "Đến lượt bạn" : "Lượt hiện tại"} còn ${seconds} giây`;
     clock.textContent = `${seconds}s`;
     clock.classList.toggle("urgent", seconds <= 7);
     const chatClock = document.getElementById("chat-clock");
@@ -511,6 +512,9 @@ export function display(s: Screen) {
   if (match) {
     const board = boardOf(match);
     table.dataset.phase = Phase[board.phase];
+    const active = board.active.includes(me);
+    const myTurn = board.phase === Phase.CLUE && active && match.turnPlayer === me;
+    table.dataset.myTurn = myTurn ? "yes" : "";
     const clock = node("span", "", "clock");
     clock.id = "clock";
     const hand = handOf(view);
@@ -519,7 +523,7 @@ export function display(s: Screen) {
       label(`VÒNG ${board.round}`),
       title(
         board.phase === Phase.CLUE
-          ? me === match.turnPlayer
+          ? myTurn
             ? "Đến lượt bạn"
             : `${person(s, match.turnPlayer)} đang mô tả`
           : stageOf(board.phase).label,
@@ -553,8 +557,10 @@ export function display(s: Screen) {
     table.append(ballot(s, match), wrap("extras", history, tools));
     table.dataset.round = String(board.round);
     table.dataset.clues = String(board.clues.length);
-    if (changed)
-      enterStage(board, match.turnPlayer === me, !prev || prevRound !== String(board.round), board.active.includes(me));
+    if (changed) {
+      const reminderKey = myTurn && (room.remainingMs(match) ?? 0) > 0 ? `${me}-${turn}` : undefined;
+      enterStage(board, myTurn, !prev || prevRound !== String(board.round), active, reminderKey);
+    }
     newCard(marker, hand?.word);
   } else {
     if (table.dataset.phase) endStage(!!s.result);

@@ -16,6 +16,9 @@
       <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Zm13-1q4 4 0 8m3-11q6 7 0 14"/></symbol>
       <symbol id="end-call" viewBox="0 0 24 24"><path d="M2 16v-4q0-4 10-4t10 4v4l-6-1v-3H8v3Z"/></symbol>
       <symbol id="bubble" viewBox="0 0 24 24"><path d="M3 4h18v13H10l-6 4v-4H3Z"/><path d="M7 9h10m-10 4h6"/></symbol>
+      <symbol id="bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0v3l2 4H3l2-4zm5 10q2 3 4 0M12 2v1"/></symbol>
+      <symbol id="enlarge" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+      <symbol id="restore" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></symbol>
       <symbol id="ballot-box" viewBox="0 0 24 24"><path d="M5 11H3v10h18V11h-2M8 15h8M6 11V3h12v8M9 7l2 2 4-4"/></symbol>
       <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.5"/></symbol>
       <symbol id="rules" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1Zm0 0v14"/></symbol>
@@ -34,8 +37,9 @@
       <symbol id="mask" viewBox="0 0 40 40"><path fill="currentColor" fill-rule="evenodd" stroke="none" d="m9 16 4-10q1-2 4-1l3 1 4-1q2-1 3 1l4 10q-10-3-22 0Zm-6 4q17-7 34 0v2H3Zm3 4h28q-1 11-8 10-3 0-6-4-3 4-6 4-7 1-8-10Zm5 2q1 5 6 3Zm18 0-6 3q5 2 6-3Z"/></symbol>
     </svg>
     <header><div class="appbar">
-      <div class="brand"><span><svg aria-hidden="true"><use href="#mask"/></svg></span>Mật Hội</div>
+      <div class="brand"><span><svg aria-hidden="true"><use href="#mask"/></svg></span><b>Mật Hội</b></div>
       <small id="online" role="status">Đang kết nối</small>
+      <button class="bare icon" id="turn-settings" type="button" aria-label="Nhắc lượt" aria-haspopup="dialog" aria-controls="reminders" title="Nhắc lượt"><svg aria-hidden="true"><use href="#bell"/></svg></button>
       <button class="bare" id="guide" type="button" aria-label="Luật chơi"><svg aria-hidden="true"><use href="#rules"/></svg><span>Luật chơi</span></button>
       <div id="profile"><label id="player-name"><span class="portrait"><svg aria-hidden="true"><use href="#name"/></svg></span>
         <input aria-label="Biệt danh" type="text" id="nickname" required autocomplete="nickname" maxlength="16" placeholder="Biệt danh" value="Bí Ẩn">
@@ -87,15 +91,21 @@
       <section id="table" hidden aria-label="Phòng chơi"></section>
       <button type="button" id="chat-toggle" aria-controls="chat" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#bubble"/></svg><span></span><b hidden></b></button>
       <aside id="chat" hidden aria-labelledby="chat-title">
+        <div id="chat-grip" aria-hidden="true"></div>
         <div class="chat-head">
           <svg aria-hidden="true"><use href="#bubble"/></svg>
           <h2 id="chat-title">Trò chuyện</h2>
-          <button type="button" id="chat-close" aria-label="Đóng trò chuyện" class="bare">×</button>
+          <button type="button" id="chat-size" aria-label="Phóng to trò chuyện" title="Phóng to trò chuyện" class="bare icon"><svg aria-hidden="true"><use href="#enlarge"/></svg></button>
+          <button type="button" id="chat-close" aria-label="Đóng trò chuyện" title="Thu gọn trò chuyện" class="bare icon"><svg aria-hidden="true"><path d="M5 12h14"/></svg></button>
         </div>
         <div id="chat-stage" hidden>
           <strong id="chat-phase"></strong><span id="chat-count" hidden></span><span id="chat-clock"></span>
           <button type="button" class="small primary" id="chat-ready" aria-label="Sẵn sàng bỏ phiếu trong chat" hidden>Sẵn sàng</button>
           <button type="button" class="small" id="chat-return">Về bàn</button>
+        </div>
+        <div id="chat-idle">
+          <span role="status">Sắp rời phòng do không thao tác</span>
+          <button type="button" class="small" id="chat-stay" aria-label="Tôi vẫn ở đây trong chat">Tôi vẫn ở đây</button>
         </div>
         <div id="chat-log" role="log" aria-live="polite" tabindex="-1" aria-label="Tin nhắn"></div>
         <button type="button" id="chat-latest" class="small" hidden>Tin mới ↓</button>
@@ -141,6 +151,19 @@
       </div>
       <p role="status" hidden></p>
     </dialog>
+    <dialog id="reminders" aria-labelledby="reminder-title">
+      <form method="dialog"><button type="submit" class="bare close" aria-label="Đóng nhắc lượt">×</button></form>
+      <div class="eyebrow">CÁ NHÂN</div><h2 id="reminder-title">Nhắc lượt</h2>
+      <label class="choice">
+        <input id="turn-buzz" type="checkbox" aria-labelledby="buzz-label">
+        <span><strong id="buzz-label">Rung khi đến lượt tôi</strong>Chỉ nhắc khi bạn cần gửi mô tả. Người khác trong phòng sẽ không nhận được nhắc nhở này.</span>
+      </label>
+      <p id="buzz-info"></p>
+      <div class="buzz-demo">
+        <button type="button" id="try-buzz">Thử nhắc</button>
+        <span id="buzz-preview" role="status"></span>
+      </div>
+    </dialog>
     <dialog id="manual">
       <form method="dialog"><button type="submit" class="bare close" aria-label="Đóng luật chơi">×</button></form>
       <div class="eyebrow">HƯỚNG DẪN NHANH</div><h2>Luật chơi</h2>
@@ -152,6 +175,7 @@
         <li><strong>Lật bài.</strong> Dân thắng nếu bắt hết gián điệp. Gián điệp thắng khi đông ngang hoặc hơn dân. Hai vòng liền không ai bị loại hoặc hết sáu vòng chưa phân thắng bại thì hòa.</li>
       </ol>
       <p>Thảo luận trong phòng để cùng suy đoán. Cả khán giả cũng đọc được. Giữ kín từ của bạn và gửi gợi ý bằng nút Gửi mô tả khi đến lượt.</p>
+      <p>Chọn biểu tượng chuông để bật rung riêng khi đến lượt mô tả. Trong khung trò chuyện, dùng nút bốn góc để phóng to hoặc dấu trừ để thu gọn. Trên điện thoại, bạn cũng có thể kéo thanh trên cùng lên hoặc xuống. Tin đang soạn vẫn được giữ khi bạn quay về bàn.</p>
       <p>Ngồi vào ghế rồi chọn <strong>Bật thoại</strong> ở góc dưới bên phải. Cho phép dùng mic để trò chuyện với những người đã tham gia. Bạn có thể tắt mic, tắt loa riêng hoặc bấm nút đỏ để rời thoại. Khán giả và người bị loại chỉ theo dõi bằng chữ. Bạn vẫn cần gửi mô tả để hoàn thành lượt.</p>
       <small><a href="./Roboto-OFL.txt" target="_blank" rel="noopener">Giấy phép phông chữ Roboto</a></small>
     </dialog>
