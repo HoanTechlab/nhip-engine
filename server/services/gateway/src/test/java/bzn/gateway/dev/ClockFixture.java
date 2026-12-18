@@ -46,7 +46,7 @@ final class ClockFixture {
                 module.setInt(3, rules.version());
                 module.executeUpdate();
                 seats.setLong(1, id);
-                seats.setInt(2, game ? 8 : 2);
+                seats.setInt(2, game ? 12 : 2);
                 seats.executeUpdate();
                 enable.setLong(1, id);
                 enable.execute();

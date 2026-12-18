@@ -14,7 +14,7 @@ Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm 
 ## Chơi thử Gián điệp
 
 Trên máy có sẵn các công cụ xây dựng, Docker và lệnh `ss`, chạy `pnpm install --frozen-lockfile` rồi
-`pnpm demo:spy`. Mở địa chỉ vừa in, chọn **Chơi với máy** hoặc **Tạo phòng** cho nhóm 4–8 người.
+`pnpm demo:spy`. Mở địa chỉ vừa in, chọn **Chơi với máy** hoặc **Tạo phòng** cho nhóm 3–12 người.
 Xem [hướng dẫn chơi và bản phát hành](docs/SPY.md), [thoại trong phòng của engine](docs/VOICE.md) và [phân tích luật cùng kế hoạch giao diện, máy chủ](docs/agile/tasks/SPY.md).
 
 ## Thử sảnh, bốn phòng và ví

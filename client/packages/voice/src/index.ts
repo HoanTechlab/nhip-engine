@@ -1,5 +1,6 @@
 import { type Connection, createActionId, GatewayError, type HostedRoom } from "@bzn/net";
 import { ErrorCode, VoiceKind as Kind, type RoomView, type VoiceAccess, type VoiceSignal } from "@bzn/protocol";
+import { SocketAudio } from "./socket-audio.js";
 
 export type VoiceIssue =
   | "permission"
@@ -8,6 +9,7 @@ export type VoiceIssue =
   | "mic-missing"
   | "mic-busy"
   | "device"
+  | "disconnected"
   | "removed";
 function microphoneIssue(e: unknown): VoiceIssue {
   const name = e instanceof DOMException ? e.name : "";
@@ -44,6 +46,7 @@ export interface CallState {
   requesting: boolean;
   mic: boolean;
   quiet: boolean;
+  speaking: readonly bigint[];
   blocked: boolean;
   retry: boolean;
   peers: { id: bigint; muted: boolean; silent: boolean; connected: boolean }[];
@@ -186,14 +189,18 @@ type Peer = {
   repair?: number;
 };
 
-const enabled = () => typeof RTCPeerConnection !== "undefined" && window.isSecureContext;
+const enabled = () =>
+  window.isSecureContext && (typeof RTCPeerConnection !== "undefined" || typeof AudioContext !== "undefined");
 const renewShare = 0.75;
 const connectLimit = 15_000;
 
 export class RoomCall {
   private readonly disposeListeners: (() => void)[];
   private membership = "";
+  private interrupted: { room: bigint; membership: string; callId: string } | undefined;
   private readonly peers = new Map<bigint, Peer>();
+  private socket: SocketAudio | undefined;
+  private context: AudioContext | undefined;
   private readonly silenced = new Set<bigint>();
   private readonly rebuild = new Map<bigint, { attempts: number; timer?: number }>();
   /** Tín hiệu của người chưa có trong danh sách quyền đã biết, chờ đối soát với máy chủ. */
@@ -232,7 +239,13 @@ export class RoomCall {
     this.disposeListeners = [
       () => window.removeEventListener("pagehide", leave),
       conn.on("state", ({ state }) => {
-        if (state !== "ready") this.clear();
+        if (state === "ready") return;
+        const dropped = state === "backoff" && !!this.room && !!this.call;
+        if (dropped && this.room) {
+          this.interrupted = { room: this.room.roomId, membership: this.membership, callId: this.call };
+        }
+        this.clear();
+        if (dropped) this.options.issue("disconnected");
       }),
       conn.on("roomRemoved", (e) => {
         if (e.room === this.room?.roomId && e.membershipId === this.membership) this.clear();
@@ -249,15 +262,17 @@ export class RoomCall {
   }
   toggleSound() {
     this.quiet = this.blocked() ? false : !this.quiet;
+    this.socket?.sound(this.quiet);
     for (const p of this.peers.values()) void this.play(p);
     this.paint();
   }
   silence(id: bigint) {
     const p = this.peers.get(id);
-    if (!p) return;
+    if (!p && !this.socket?.peers.some((peer) => peer.id === id)) return;
     if (this.silenced.has(id)) this.silenced.delete(id);
     else this.silenced.add(id);
-    void this.play(p);
+    if (p) void this.play(p);
+    this.socket?.sound(this.quiet);
     this.paint();
   }
   /** Gọi khi nhận trạng thái mới của phòng, kể cả sau khi nối lại. */
@@ -269,7 +284,7 @@ export class RoomCall {
       BigInt(view.roomId) !== room.roomId ||
       !view.membershipId ||
       !members.includes(me) ||
-      members.length > 8
+      members.length > 12
     ) {
       if (this.call) this.options.issue("removed");
       this.clear();
@@ -278,6 +293,12 @@ export class RoomCall {
     if (room.roomId !== this.room?.roomId || this.membership !== view.membershipId || me !== this.me) this.clear();
     this.room = room;
     this.membership = view.membershipId;
+    // Xóa lượt tham gia cũ ngay khi nối lại. Không tự bật lại nguồn thu.
+    const old = this.interrupted;
+    this.interrupted = undefined;
+    if (old && old.room === room.roomId && old.membership === view.membershipId) {
+      void room.signalVoice({ kind: Kind.LEAVE, callId: old.callId }).catch(() => {});
+    }
     this.me = me;
     this.members = members;
     this.prune(members);
@@ -295,6 +316,10 @@ export class RoomCall {
   hangup() {
     const callId = this.call;
     this.call = "";
+    this.socket?.close();
+    this.socket = undefined;
+    void this.context?.close();
+    this.context = undefined;
     this.ice = this.access = undefined;
     this.wide = false;
     this.epoch = this.misses = 0;
@@ -324,8 +349,24 @@ export class RoomCall {
     if (!room || this.call || !enabled()) return;
     const callId = this.nonce();
     this.call = callId;
+    // Mở ngõ phát trong chính thao tác chạm. Chưa xin mic khi máy chủ chưa cấp quyền.
+    if (typeof AudioContext !== "undefined") {
+      try {
+        this.context = new AudioContext({ latencyHint: "interactive" });
+        void this.context.resume().catch(() => {});
+      } catch {
+        /* WebRTC vẫn dùng được phần tử audio. */
+      }
+    }
     this.started = performance.now();
     this.stopWatching = room.watchVoice((event) => {
+      if (this.socket) {
+        if (event.peer !== this.me && this.members.includes(event.peer)) {
+          this.socket.receive(event);
+          if (event.kind !== Kind.AUDIO) this.paint();
+        } else if (event.kind === Kind.JOIN) this.nudge();
+        return;
+      }
       if (!this.ice || event.peer === this.me) return;
       if (this.members.includes(event.peer)) void this.receive(event);
       else if (event.kind !== Kind.LEAVE) {
@@ -337,7 +378,7 @@ export class RoomCall {
     });
     this.paint();
     await this.pulse("join");
-    if (options.mic && callId === this.call && this.ice && !this.track) await this.toggleMic();
+    if (options.mic && callId === this.call && (this.ice || this.socket) && !this.track) await this.toggleMic();
   }
   /**
    * Báo hiện diện và đối soát quyền. "join" xin quyền TURN lần đầu. "ask" chào lại để bên đề nghị dò lại đường.
@@ -352,12 +393,38 @@ export class RoomCall {
     const hello = mode !== "presence" || renew || this.awaitingRestart();
     if (hello && mode !== "join") this.asked = performance.now();
     try {
-      const access = await room.signalVoice({ kind: hello ? Kind.JOIN : Kind.PRESENCE, callId, muted: !this.track });
+      const mic = this.track;
+      const access = await room.signalVoice({ kind: hello ? Kind.JOIN : Kind.PRESENCE, callId, muted: !mic });
       if (callId !== this.call) return;
       this.misses = 0;
       // Danh sách quyền của máy chủ mới hơn trạng thái phòng đã đọc trước đó. Nguồn nào đến sau thì dùng nguồn đó.
       if (access.players.includes(this.me)) this.members = [...access.players];
-      if (hello) this.grant(access, mode === "join", renew);
+      if (access.socketAudio) {
+        if (!this.socket) {
+          if (!this.context) throw new Error("Thiết bị không hỗ trợ âm thanh");
+          this.socket = new SocketAudio(
+            this.context,
+            room,
+            callId,
+            this.me,
+            this.silenced,
+            () => {
+              if (callId !== this.call) return;
+              this.hangup();
+              this.options.issue("permission");
+            },
+            () => this.paint(),
+          );
+          this.context = undefined;
+          this.timer = window.setInterval(() => void this.pulse(), Math.min(25000, this.presence));
+        }
+        this.socket.sync(access.participants);
+        if (mic && mic === this.track) this.socket.enable();
+      } else if (hello) {
+        void this.context?.close();
+        this.context = undefined;
+        this.grant(access, mode === "join", renew);
+      }
       this.prune(access.players);
       this.flush();
       this.paint();
@@ -436,6 +503,7 @@ export class RoomCall {
     void this.pulse("ask");
   }
   private prune(ids: bigint[]) {
+    this.socket?.prune(ids);
     const now = performance.now();
     for (const p of this.peers.values()) {
       if (!ids.includes(p.id) || now - p.seen > this.presence * 3) this.drop(p);
@@ -447,7 +515,7 @@ export class RoomCall {
   }
   async toggleMic() {
     const callId = this.call;
-    if (!this.ice || this.requesting) return;
+    if ((!this.ice && !this.socket) || this.requesting) return;
     if (this.track) {
       this.mute();
       return;
@@ -465,10 +533,12 @@ export class RoomCall {
       track.onended = () => {
         if (this.track === track) this.mute();
       };
-      await Promise.all([...this.peers.values()].map((p) => this.attach(p)));
+      if (this.socket) await this.socket.attach(track);
+      else await Promise.all([...this.peers.values()].map((p) => this.attach(p)));
       if (callId === this.call) void this.pulse();
     } catch (e) {
       if (callId !== this.call) return;
+      if (this.track) this.mute();
       this.options.issue(microphoneIssue(e));
     } finally {
       if (callId === this.call) {
@@ -478,6 +548,7 @@ export class RoomCall {
     }
   }
   private mute() {
+    this.socket?.mute();
     this.track?.stop();
     this.track = undefined;
     for (const p of this.peers.values()) void this.attach(p);
@@ -709,6 +780,7 @@ export class RoomCall {
     this.paint();
   }
   private blocked() {
+    if (this.socket) return this.socket.blocked;
     return [...this.peers.values()].some((p) => p.blocked);
   }
   private async play(p: Peer) {
@@ -727,18 +799,21 @@ export class RoomCall {
       me: this.me,
       supported: enabled(),
       eligible: !!this.room,
-      phase: this.ice ? "joined" : this.call ? "joining" : "idle",
+      phase: this.ice || this.socket ? "joined" : this.call ? "joining" : "idle",
       mic: !!this.track,
       requesting: this.requesting,
       quiet: this.quiet,
+      speaking: this.socket?.speaking ?? [],
       blocked: this.blocked(),
       retry: this.retry,
-      peers: [...this.peers.values()].map((p) => ({
-        id: p.id,
-        muted: p.muted,
-        silent: this.silenced.has(p.id),
-        connected: p.pc.connectionState === "connected",
-      })),
+      peers:
+        this.socket?.peers ??
+        [...this.peers.values()].map((p) => ({
+          id: p.id,
+          muted: p.muted,
+          silent: this.silenced.has(p.id),
+          connected: p.pc.connectionState === "connected",
+        })),
     });
   }
 }

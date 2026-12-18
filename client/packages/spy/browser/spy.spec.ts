@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { serve } from "../dev/server.js";
+import { audioState, observeAudio, observeTone, type Probe } from "./audio-probe.js";
 
 let trial: Awaited<ReturnType<typeof serve>> | undefined;
 let url: string;
@@ -267,59 +268,80 @@ test("phòng có mã, người chơi thật, khán giả, quản lý chủ phòn
   }
 });
 
-type Probe = Window & { links: RTCPeerConnection[]; tracks: MediaStreamTrack[] };
-async function observeAudio(p: Page) {
-  await p.addInitScript(() => {
-    const probe = window as unknown as Probe;
-    probe.links = [];
-    probe.tracks = [];
-    window.RTCPeerConnection = class extends RTCPeerConnection {
-      constructor(config?: RTCConfiguration) {
-        super(config);
-        probe.links.push(this);
-      }
-    };
-    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = async (constraints) => {
-      const stream = await open(constraints);
-      probe.tracks.push(...stream.getTracks());
-      return stream;
-    };
-  });
-}
-const audioState = (p: Page) =>
-  p.evaluate(async () => {
-    const { links, tracks } = window as unknown as Probe;
-    const pc = links.at(-1);
-    let energy = 0,
-      packets = 0,
-      route = "";
-    if (pc && pc.connectionState === "connected") {
-      const stats = await pc.getStats();
-      stats.forEach((s) => {
-        if (s.type === "inbound-rtp" && s.kind === "audio") {
-          energy = s.totalAudioEnergy;
-          packets = s.packetsReceived;
-        }
-        if (s.type === "transport" && s.selectedCandidatePairId)
-          route = stats.get(stats.get(s.selectedCandidatePairId).localCandidateId)?.candidateType;
-      });
-    }
-    return {
-      energy,
-      packets,
-      route,
-      live: tracks.filter((t) => t.readyState === "live").length,
-      open: links.filter((c) => c.connectionState !== "closed").length,
-    };
-  });
 test.describe("Thoại trong phòng", () => {
-  test("gọi hai chiều, từ chối quyền, bật tắt mic, rời và bị mời ra", async ({ browser, browserName, page }) => {
+  test("rời lúc hỏi quyền và nối lại sau mất mạng không tự thu âm", async ({ page, browser, browserName }) => {
     test.skip(browserName !== "chromium", "Dùng thiết bị âm thanh mô phỏng của Chromium");
+    const other = await browser.newPage({ viewport: { width: 360, height: 780 } });
+    type Controls = Window & { release: () => void; drop: () => void };
+    try {
+      await Promise.all([page, other].map(observeAudio));
+      await other.addInitScript(() => {
+        const controls = window as unknown as Controls;
+        const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (constraints) => {
+          navigator.mediaDevices.getUserMedia = open;
+          await new Promise<void>((resolve) => {
+            controls.release = resolve;
+          });
+          return open(constraints);
+        };
+        window.WebSocket = class extends WebSocket {
+          constructor(...args: ConstructorParameters<typeof WebSocket>) {
+            super(...args);
+            controls.drop = () => this.close(4000);
+          }
+        };
+      });
+      await page.goto(url);
+      await page.locator("#nickname").fill("Lâm");
+      await click(page, "Tạo phòng");
+      await page.locator("#confirm-create").click();
+      const code = (await page.locator(".number").textContent())?.slice(-4);
+      await other.goto(`${url}#room=${code}`);
+      await other.locator("#nickname").fill("Hồng");
+      await click(other, "Tham gia");
+      await click(page, "Bật thoại");
+      await click(other, "Bật thoại");
+      await expect(other.locator("#mic-hint")).toContainText("Cho phép");
+      await click(other, "Rời thoại");
+      await other.evaluate(() => (window as unknown as Controls).release());
+      await expect.poll(() => other.evaluate(() => (window as unknown as Probe).tracks.length)).toBe(1);
+      await expect.poll(() => audioState(other)).toMatchObject({ live: 0, open: 0 });
+      await click(other, "Bật thoại");
+      await expect.poll(async () => (await audioState(other)).packets).toBeGreaterThan(2);
+      await expect.poll(async () => (await audioState(page)).packets).toBeGreaterThan(2);
+      if (process.env.BZN_VOICE_SOCKET === "1") {
+        await expect(page.locator("[data-silence]")).toHaveText("Đang nói");
+        await page.locator("[data-silence]").click();
+        await expect(page.locator("[data-silence]")).toHaveText("Đã ẩn tiếng");
+        await page.locator("[data-silence]").click();
+      }
+      await other.evaluate(() => (window as unknown as Controls).drop());
+      await expect.poll(() => audioState(other)).toMatchObject({ live: 0, open: 0 });
+      await expect(other.locator("#online")).toHaveClass("ok");
+      await expect(other.locator("#call")).toBeVisible();
+      await expect(page.locator("#voice")).toHaveAttribute("data-connected", "0");
+      expect((await audioState(other)).live).toBe(0);
+      await click(other, "Bật thoại");
+      await expect(page.locator("#voice")).toHaveAttribute("data-connected", "1");
+      await expect.poll(async () => (await audioState(other)).live).toBe(1);
+      await click(other, "Rời phòng");
+      await expect.poll(() => audioState(other)).toMatchObject({ live: 0, open: 0 });
+    } finally {
+      await other.close();
+      if (await page.locator(".number").isVisible()) await click(page, "Rời phòng");
+    }
+  });
+
+  test("gọi hai chiều, từ chối quyền, bật tắt mic, rời và bị mời ra", async ({ browser, browserName, page }) => {
+    test.skip(
+      browserName !== "chromium" && process.env.BZN_VOICE_SOCKET !== "1",
+      "Thiết bị WebRTC mô phỏng của Chromium",
+    );
     const other = await browser.newPage();
     const pages = [page, other];
     try {
-      await Promise.all(pages.map(observeAudio));
+      await Promise.all(pages.map(browserName === "chromium" ? observeAudio : observeTone));
       await page.goto(url);
       await page.locator("#nickname").fill("Linh");
       await click(page, "Tạo phòng");
@@ -328,9 +350,15 @@ test.describe("Thoại trong phòng", () => {
       await other.goto(`${url}#room=${code}`);
       await other.locator("#nickname").fill("Sơn");
       await click(other, "Tham gia");
-      await Promise.all(pages.map((p) => click(p, "Chỉ nghe")));
-      await Promise.all(pages.map((p) => expect(p.locator("#voice")).toHaveAttribute("data-connected", "1")));
-      for (const p of pages) expect((await audioState(p)).live).toBe(0);
+      for (const p of pages) {
+        await expect(p.locator("#call")).toBeVisible();
+        await expect(p.locator("#probe-mic")).toHaveCount(0);
+        expect((await audioState(p)).live).toBe(0);
+      }
+      await click(page, "Bật thoại");
+      await expect(page.locator("#mic")).toHaveAttribute("aria-label", "Tắt mic");
+      await expect.poll(async () => (await audioState(page)).live).toBe(1);
+      await expect(page.locator("#voice")).toHaveAttribute("data-connected", "0");
       await other.evaluate(() => {
         const devices = navigator.mediaDevices;
         const open = devices.getUserMedia;
@@ -339,30 +367,45 @@ test.describe("Thoại trong phòng", () => {
           throw new DOMException("Quyền mic", "NotAllowedError");
         };
       });
-      await click(other, "Bật mic");
+      await click(other, "Bật thoại");
+      await Promise.all(pages.map((p) => expect(p.locator("#voice")).toHaveAttribute("data-connected", "1")));
       await expect(other.locator("#mic-hint")).toContainText("Mic bị chặn");
       expect((await audioState(other)).live).toBe(0);
-      await Promise.all(pages.map((p) => click(p, "Bật mic")));
+      await expect.poll(async () => (await audioState(other)).packets).toBeGreaterThan(1);
+      await click(other, "Bật mic");
       for (const p of pages) {
-        await expect.poll(async () => (await audioState(p)).energy).toBeGreaterThan(0.0001);
+        await expect.poll(async () => (await audioState(p)).packets).toBeGreaterThan(2);
         const received = await audioState(p);
         expect(received.packets).toBeGreaterThan(0);
         expect(received.live).toBe(1);
         if (process.env.BZN_TEST_VOICE_RELAY === "1") expect(received.route).toBe("relay");
         console.log("Âm thanh nhận được", received);
-        expect(
-          await p.locator("audio").evaluate((a) => a instanceof HTMLAudioElement && !a.paused && a.currentTime > 0),
-        ).toBe(true);
+        if (process.env.BZN_VOICE_SOCKET === "1") expect(received.route).toBe("socket");
+        if (received.route !== "socket")
+          expect(
+            await p.locator("audio").evaluate((a) => a instanceof HTMLAudioElement && !a.paused && a.currentTime > 0),
+          ).toBe(true);
       }
       await click(page, "Tắt mic");
       expect((await audioState(page)).live).toBe(0);
       await click(other, "Tắt loa");
-      await expect(other.locator("audio")).toHaveJSProperty("muted", true);
+      await expect(other.locator("#sound")).toHaveAttribute("aria-pressed", "false");
+      expect((await audioState(other)).live).toBe(1);
+      if ((await audioState(other)).route !== "socket")
+        await expect(other.locator("audio")).toHaveJSProperty("muted", true);
+      await click(page, "Bật mic");
+      const before = (await audioState(other)).packets;
+      await expect.poll(async () => (await audioState(page)).live).toBe(1);
+      if ((await audioState(other)).route === "socket") {
+        await page.waitForTimeout(500);
+        expect((await audioState(other)).packets).toBe(before);
+      }
       await click(other, "Bật loa");
+      await expect.poll(async () => (await audioState(other)).packets).toBeGreaterThan(before + 1);
       await click(other, "Rời thoại");
       await expect.poll(() => audioState(other)).toMatchObject({ open: 0, live: 0 });
       await expect(page.locator("audio")).toHaveCount(0);
-      await click(other, "Bật mic");
+      await click(other, "Bật thoại");
       await expect(other.locator("#voice")).toHaveAttribute("data-connected", "1");
       await expect.poll(async () => (await audioState(other)).live).toBe(1);
       await click(page, "Mời ra");
@@ -377,13 +420,17 @@ test.describe("Thoại trong phòng", () => {
 });
 
 if (process.env.BZN_TEST_VOICE_FULL === "1") {
-  test("đủ tám ghế, nhận 56 luồng âm thanh và giữ thoại khi bắt đầu trận", async ({ page, browser, browserName }) => {
+  test("đủ mười hai ghế, nhận 132 luồng âm thanh và giữ thoại khi bắt đầu trận", async ({
+    page,
+    browser,
+    browserName,
+  }) => {
     test.setTimeout(180_000);
     test.skip(browserName !== "chromium", "Thiết bị mô phỏng của Chromium");
     const peers: Page[] = [page];
     try {
       let link = url;
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 12; i++) {
         const p = i === 0 ? page : await browser.newPage();
         if (i) peers.push(p);
         await observeAudio(p);
@@ -396,13 +443,15 @@ if (process.env.BZN_TEST_VOICE_FULL === "1") {
         link = `${url}#room=${code}`;
         await click(p, "Sẵn sàng");
       }
-      await Promise.all(peers.map((p) => click(p, "Chỉ nghe")));
+      await Promise.all(peers.map((p) => click(p, "Bật thoại")));
       await Promise.all(
-        peers.map((p) => expect(p.locator("#voice")).toHaveAttribute("data-connected", "7", { timeout: 45_000 })),
+        peers.map((p) => expect(p.locator("#voice")).toHaveAttribute("data-connected", "11", { timeout: 45_000 })),
       );
-      await Promise.all(peers.map((p) => click(p, "Bật mic")));
+
       const stats = async (p: Page) =>
         p.evaluate(async () => {
+          const speakers = (window as unknown as Probe).speakers;
+          if (speakers.size) return { voices: [...speakers.values()].filter((n) => n >= 2).length, relay: 0 };
           const pcs = (window as unknown as Probe).links.filter((pc) => pc.connectionState === "connected");
           let voices = 0,
             relay = 0;
@@ -435,18 +484,20 @@ if (process.env.BZN_TEST_VOICE_FULL === "1") {
           return { voices, relay };
         });
       const total = async () => Promise.all(peers.map(stats));
-      await expect.poll(async () => (await total()).reduce((sum, p) => sum + p.voices, 0), { timeout: 30000 }).toBe(56);
+      await expect
+        .poll(async () => (await total()).reduce((sum, p) => sum + p.voices, 0), { timeout: 30000 })
+        .toBe(132);
       await click(page, "Bắt đầu");
       await Promise.all(peers.map((p) => click(p, "Xem sau")));
       for (const p of peers) {
         expect(await fits(p)).toBe(true);
-        await expect(p.locator("#voice")).toHaveAttribute("data-connected", "7");
+        await expect(p.locator("#voice")).toHaveAttribute("data-connected", "11");
       }
       const result = await total();
-      console.log("Tám ghế trong trận", result);
+      console.log("Mười hai ghế trong trận", result);
       for (const endpoint of result) {
-        expect(endpoint.voices).toBe(7);
-        if (process.env.BZN_TEST_VOICE_RELAY === "1") expect(endpoint.relay).toBe(7);
+        expect(endpoint.voices).toBe(11);
+        if (process.env.BZN_TEST_VOICE_RELAY === "1") expect(endpoint.relay).toBe(11);
       }
       await Promise.all(peers.map((p) => click(p, "Rời thoại")));
       for (const p of peers) expect(await audioState(p)).toMatchObject({ open: 0, live: 0 });
@@ -470,7 +521,7 @@ test("sảnh công khai, chọn phòng, lọc, đếm ghế và vào xem", async
     await guest.goto(url);
     await expect(guest.locator(row)).toContainText("Lan <img>");
     await expect(guest.locator(`${row} img`)).toHaveCount(0);
-    await expect(guest.locator(`${row} .seat-count`)).toHaveText("1/8");
+    await expect(guest.locator(`${row} .seat-count`)).toHaveText("1/12");
     await click(guest, "Đang chơi");
     await expect(guest.locator(row)).toHaveCount(0);
     await click(guest, "Còn chỗ");
@@ -478,7 +529,7 @@ test("sảnh công khai, chọn phòng, lọc, đếm ghế và vào xem", async
     await guest.locator(`${row} .primary`).click();
     await expect(guest.locator(".number")).toContainText(code);
     await viewer.goto(url);
-    await expect(viewer.locator(`${row} .seat-count`)).toHaveText("2/8");
+    await expect(viewer.locator(`${row} .seat-count`)).toHaveText("2/12");
     await viewer.locator(`${row} .bare`).click();
     await expect(viewer.locator(".welcome")).toContainText("Bạn là khán giả");
     await expect(viewer.locator("#chat-input")).toBeDisabled();

@@ -20,7 +20,7 @@ Dùng `ss -ltunp` trước khi khởi động hoặc thay đổi cổng. Cụm d
 
 1. Chạy các kiểm tra chuẩn của kho mã. Tạo bản cài Java bằng Gradle với các tác vụ `:server:services:identity:installDist`, `:server:services:gateway:installDist`, `:server:services:cell:installDist`, `:server:games:spy:jar`. Mỗi bản phát hành giữ thư mục `identity`, `gateway`, `cell` cùng `cell/lib/spy.jar`. Không ghi đè gói luật khác đang chạy trên một phòng.
 2. Trong bản phát hành có [service.sh](service.sh), `java-home`, `hostname`, các thư mục `temp`, `www` và `games.conf` kết xuất từ [mẫu Nginx](games.conf.in) với `GAME_HOST` là tên miền thật. Dùng `nginx -t` với đúng thư mục gốc và cấu hình của bản này trước khi đổi.
-3. Cơ sở dữ liệu `guests` và `rooms` thuộc hai tài khoản giới hạn riêng. Dịch vụ định danh dùng khóa ký EC riêng và cho phép khách. Gateway chỉ sử dụng bộ khóa công khai lấy từ `/identity/jwks` nội bộ. Với kho phòng mới, chạy `bash service.sh migrate` rồi [cấp ghế](provision.sql) khi chưa có người chơi. Mỗi phòng 6100–6115 có tám ghế và thời hạn không hoạt động 300 giây.
+3. Cơ sở dữ liệu `guests` và `rooms` thuộc hai tài khoản giới hạn riêng. Dịch vụ định danh dùng khóa ký EC riêng và cho phép khách. Gateway chỉ sử dụng bộ khóa công khai lấy từ `/identity/jwks` nội bộ. Với kho phòng mới, chạy `bash service.sh migrate` rồi [cấp ghế](provision.sql) khi chưa có người chơi. Mỗi phòng 6100–6115 có 12 ghế và thời hạn không hoạt động 300 giây.
 4. Chạy `pnpm --filter @bzn/spy exec vite build --base=/gian-diep/` sau khi sinh mã giao thức. Chép nội dung `client/packages/spy/dist` vào `www/gian-diep`, nội dung [public](public/) và `client/packages/spy/src/night.svg` vào `www`. Đưa tài nguyên có mã băm lên trước, sau đó đổi tệp HTML nguyên tử. Không phục vụ `dev/dist` trên Internet.
 5. Với game tiếp theo, dành đường dẫn và dải phòng riêng, đăng ký luật, khai báo tệp tĩnh được phục vụ, thêm thẻ vào danh mục và cập nhật bản hiển thị tại Server Hub. Giữ bản phát hành trước để hoàn tác. Không xóa volume dữ liệu khi đổi phiên bản.
 
@@ -39,4 +39,9 @@ Trạng thái HTTP chỉ kiểm tra dịch vụ định danh. Hai kịch bản t
 
 [Hướng dẫn thoại](../../docs/VOICE.md) mô tả hai lựa chọn TURN. Để dùng coturn, chuẩn bị `turn-urls` và `turn-secret` trong thư mục trạng thái. Nếu chọn Cloudflare Realtime TURN, chạy `bzn-game-turn` đã cài từ [turn.py](turn.py) ở terminal máy chủ. Hai giá trị nhập ẩn là mã khóa TURN và token TURN. Không dùng khóa Tunnel hoặc token quản trị toàn tài khoản. Lệnh kiểm tra cấp quyền tạm thời trước khi lưu, kiểm tra phòng trống và khởi động lại dịch vụ phòng. `bzn-game-turn --status` chỉ kiểm tra sự hiện diện của tệp. Dịch vụ này có thể phát sinh chi phí.
 
-Không có TURN thì vẫn chơi được, thảo luận qua tin nhắn và thử thiết bị cục bộ. Micro được tắt ngay sau khi thử. Kiểm tra hai thiết bị khác mạng trước khi công bố thoại sẵn sàng.
+Khi chưa cấu hình TURN, dịch vụ phòng một nút đã bật `BZN_VOICE_SOCKET=1` để truyền tiếng qua kết nối WSS sẵn có. Không mở thêm cổng. Chỉ người đã vào thoại được nghe nhau. Máy chủ chuyển tiếng có thể xử lý âm thanh, không lưu bản ghi. Khi cấu hình TURN, WebRTC qua TURN được ưu tiên. Kiểm tra hai thiết bị khác mạng trước khi công bố thoại sẵn sàng.
+
+
+## Nâng phòng từ luật 2 lên 3
+
+Kiểm tra cụm trống và sao lưu cơ sở dữ liệu cùng gói cũ. Đóng nhận người cho đủ 16 phòng theo [quy trình nâng luật](../../docs/ENGINE-MODULES.md#nâng-luật-trong-bảo-trì). Nâng từng phòng với số thứ tự thực tế của chính phòng đó. Chạy [mở rộng số ghế](expand-spy-seats.sql) khi tất cả đã ở luật 3 và vẫn đóng. Kiểm tra đủ 16 dòng với 12 ghế trước khi mở lại. Cập nhật cùng đợt thư viện giao thức, dịch vụ phòng, tập lệnh khởi động và tệp web. Không dùng lại bước cấp phòng mới để thay đổi dung lượng phòng cũ.

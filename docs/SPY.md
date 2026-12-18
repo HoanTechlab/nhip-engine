@@ -1,6 +1,6 @@
 # Gián điệp · Mật Hội
 
-Gián điệp là trò chơi suy luận bằng hai từ cùng chủ đề. Mỗi người thấy đúng một từ và phải nghe mô tả của cả nhóm để đoán xem mình thuộc phe nào. Trò chơi dùng phòng có chủ, đồng hồ và lịch sử của BitZero Next. Mỗi ván có 4–8 người, không đặt cược, không dùng ví. Xem [phân tích, luật và kế hoạch cho giao diện và máy chủ](agile/tasks/SPY.md).
+Gián điệp là trò chơi suy luận bằng hai từ cùng chủ đề. Mỗi người thấy đúng một từ và phải nghe mô tả của cả nhóm để đoán xem mình thuộc phe nào. Trò chơi dùng phòng có chủ, đồng hồ và lịch sử của BitZero Next. Mỗi ván có 3–12 người, không đặt cược, không dùng ví. Xem [phân tích, luật và kế hoạch cho giao diện và máy chủ](agile/tasks/SPY.md).
 
 ## Chơi trên máy phát triển
 
@@ -18,9 +18,9 @@ pnpm demo:spy
 - **Phòng công khai** liệt kê tên chủ phòng, số ghế đã ngồi và trạng thái. Chọn **Còn chỗ** để vào chơi hoặc **Đang chơi** để xem. Khán giả không chiếm ghế. Sảnh làm mới mỗi 6 giây khi trang đang hiện, khi trở lại trang hoặc khi bấm nút làm mới.
 - **Tạo phòng** mở hộp thoại đặt biệt danh và chọn quyền vào phòng. Mặc định là **Công khai**. Bạn có thể gửi mã bốn chữ số hoặc liên kết từ **Mời bạn**. Người nhận cũng có thể chọn **Vào bằng mã** rồi đánh dấu **Vào làm khán giả**.
 - **Riêng tư** ẩn phòng khỏi sảnh. Chủ phòng chọn **Mời bạn** rồi chọn **Mời người chơi** hoặc **Mời khán giả**. Gửi riêng một liên kết cho mỗi người. Vé dùng một lần trong 15 phút, mất hiệu lực khi đổi chủ phòng. Chỉ có mã phòng thì khách mới không vào được. Sau khi mở liên kết, nhập biệt danh và bấm **Tham gia** ngay trên thẻ đó. Nếu tải lại trước khi xác nhận, cần mở lại liên kết vì ứng dụng đã xóa khóa khỏi thanh địa chỉ.
-- **Sẵn sàng** là bước xác nhận trước khi bắt đầu. Chủ phòng cần ít nhất bốn người ngồi ghế và tất cả sẵn sàng. Khi thử cục bộ, có thể thêm máy nếu thiếu người. Mở thẻ mới để dùng phiên thử riêng và đặt biệt danh khác nhau cho dễ phân biệt.
+- **Sẵn sàng** là bước xác nhận trước khi bắt đầu. Chủ phòng cần ít nhất ba người ngồi ghế và tất cả sẵn sàng. Khi thử cục bộ, có thể thêm máy nếu thiếu người. Mở thẻ mới để dùng phiên thử riêng và đặt biệt danh khác nhau cho dễ phân biệt.
 - **Trò chuyện ở sảnh** để tìm nhóm. Mọi người ở sảnh đều xem được tin nhắn. Mỗi khách xuất hiện dưới một số rút gọn. Khi vào phòng, **Thảo luận phòng** hiển thị biệt danh và đánh dấu chủ phòng. Trên điện thoại, chạm **Chat sảnh** hoặc **Thảo luận** ở cuối màn hình. Trong ván, nút chat nằm cạnh đồng hồ. Tin nhắn không hoàn thành lượt mô tả. Khán giả chỉ đọc. Ứng dụng khóa ô nhập của người đã bị loại cho đến khi kết thúc ván. Máy chủ kiểm vai trò thành viên và lệnh cấm chat, chưa kiểm tình trạng bị loại đối với chat chữ.
-- **Chỉ nghe** để vào thoại với mic tắt hoặc **Bật mic** để vào và yêu cầu quyền micro. Khi máy chủ chưa cấp kênh thoại, **Thử mic** kiểm tra riêng thiết bị rồi tắt ngay. Có thể bật mic, tắt loa, bấm trạng thái mic của người khác để tắt tiếng riêng hoặc chọn **Rời thoại**. Vẫn cần gửi gợi ý bằng chữ để chốt lượt. Khi bị loại, người chơi sẽ rời kênh thoại. Xem [quyền và vòng đời cuộc gọi](VOICE.md).
+- **Bật thoại** ở góc dưới bên phải để vào cuộc gọi và yêu cầu quyền mic. Chỉ những người đã tham gia mới nghe nhau. Dùng nút mic để ngừng hoặc mở lại nguồn thu, nút loa để tắt hoặc bật riêng tiếng nghe. Bấm nút điện thoại đỏ để rời cuộc gọi. Nếu bị từ chối quyền mic vẫn nghe được. Người bị loại và khán giả không có quyền thoại.
 - **Vào làm khán giả** để xem diễn biến. Khán giả không nhận từ, không bỏ phiếu, không xem lịch sử riêng của người trong ván. Người bị loại còn được theo dõi và nhận điểm theo phe.
 - **Xin dừng ván** và **Xin chơi lại** chỉ có hiệu lực khi toàn bộ người tham gia đồng ý. Máy đồng ý với đề nghị này trong bản thử. Phiếu quản lý phòng tách biệt với phiếu tìm gián điệp. Chủ phòng có thể mời ra trước trận hoặc hẹn mời ra khi trận kết thúc.
 - **Tải lại trang** trong cùng thẻ để vào lại ván. Nếu đã thoát vì không hoạt động, xem thông báo rồi vào lại theo quyền của phòng. Đọc màn hình không tính là thao tác. Khi còn dưới một phút trước hạn tự rời phòng, bấm **Tôi vẫn ở đây** để xác nhận.
@@ -43,7 +43,7 @@ Mở mục **Game** trong Hub, chọn **Gián Điệp** và bấm **Vào sảnh*
 
 | Thành phần | Trách nhiệm |
 | --- | --- |
-| [SpyModule](../server/games/spy/src/main/java/bzn/games/spy/SpyModule.java) | Đăng ký gói luật `spy` phiên bản 1 qua `ServiceLoader`. Chọn trong 18 cặp từ. Bản thử cấp bộ sinh số ngẫu nhiên tại máy chủ |
+| [SpyModule](../server/games/spy/src/main/java/bzn/games/spy/SpyModule.java) | Đăng ký gói luật `spy` phiên bản 3 qua `ServiceLoader`. Chọn trong 18 cặp từ. Bản thử cấp bộ sinh số ngẫu nhiên tại máy chủ |
 | [SpyRules](../server/games/spy/src/main/java/bzn/games/spy/SpyRules.java) | Nhận danh sách ghế từ engine. Chia từ, chọn lượt, kiểm quyền, tự bỏ lượt, bầu phụ, tính điểm và công bố kết quả |
 | [Dữ liệu công khai và riêng](../server/games/spy/src/main/proto/bzn/spy/v1/spy.proto) | `Board` truyền theo `public_state`. `Hand` chỉ có trong `personal_state` của người chơi đã xác thực. Mã người chơi dùng số nguyên 64 bit |
 | [Dữ liệu lưu bền](../server/games/spy/src/main/proto/bzn/spy/v1/saved.proto) | `SavedMatch` lưu nguyên cặp từ đã chia, vai, phiếu, người đang tả và lượt. Chỉ sinh mã cho Java. Khôi phục không bốc lại từ |
@@ -51,6 +51,8 @@ Mở mục **Game** trong Hub, chọn **Gián Điệp** và bấm **Vào sảnh*
 | [Máy chơi thử](../client/packages/spy/dev/bots.ts) | Mỗi máy nhận vé mời một lần, kết nối riêng và dùng đúng lệnh của người thật. Chọn gợi ý từ danh mục, bỏ phiếu dựa vào gợi ý công khai và yếu tố ngẫu nhiên. Danh mục không được đóng gói vào trang web |
 
 Các lệnh dùng [đồng hồ chung](MATCH-CLOCK.md) và `HostedRoom.playTurn`. Lệnh 1 gửi mô tả bằng UTF-8, lệnh 2 gửi mã người bị nghi dưới dạng chuỗi chữ số, lệnh 3 bỏ lượt và lệnh 4 xác nhận sẵn sàng bỏ phiếu đều dùng nội dung rỗng. Mỗi thao tác có mã UUIDv7, mã trận, lượt và phiên bản. Khi nhiều người bỏ phiếu sát nhau, giữ nguyên biểu mẫu cho đến khi chính người đó gửi hoặc máy chủ đổi lượt. Không chuyển phiếu cũ sang vòng mới.
+
+Luật phiên bản 3 cho phép 3–12 người. Nhóm 3–6 người có một gián điệp, 7–9 có hai và 10–12 có ba. Máy chủ đọc được bản lưu của luật 1 và 2. Đối với nhóm trên 8 người, mô tả sau chuẩn hóa phải vừa 180 byte để giữ tối đa 66 mô tả cùng các phiếu phụ trong bảng công khai 16 KiB. Ô nhập vẫn cho 60 ký tự theo giới hạn của trình duyệt.
 
 Luật phiên bản 2 bổ sung `PHASE_DISCUSSION` và `Board.ready_to_vote`. Mỗi lần xác nhận giữ nguyên số lượt và hạn chót. Vào lượt bỏ phiếu sẽ tăng số lượt, xóa danh sách xác nhận và mở danh sách ứng viên. Dữ liệu của luật 1 vẫn đọc được. Khi triển khai cần [nâng gói cho phòng trống](ENGINE-MODULES.md#nâng-luật-trong-bảo-trì) và cập nhật trang web cùng đợt.
 
@@ -85,6 +87,6 @@ pnpm --filter @bzn/spy build
 
 - Phục vụ nội dung `client/packages/spy/dist` qua HTTPS. Chuyển tiếp cùng tên miền `/identity/` đến dịch vụ định danh và `/ws` đến gateway có hỗ trợ WebSocket. Cho phép đúng nguồn web trong các cấu hình liên quan. Ứng dụng lấy phiên hiện có qua `WebIdentity`, xin phiên khách khi dịch vụ báo 401. Khách không có cookie làm mới nên không được hứa giữ ghế sau khi tải lại toàn bộ trang. Dùng tài khoản đăng nhập để thử luồng này lâu dài.
 - Chỉ bản nội bộ `pnpm demo:spy` dùng `dev/dist`, tài khoản thử, `/session` và `/bot`. Không triển khai máy chủ bên trong `dev`. Tắt cache dài cho trang HTML. Tệp tài nguyên có mã băm có thể lưu lâu.
-- Gắn `server/games/spy/build/libs/spy.jar` cùng thư viện bản cài của dịch vụ phòng. Nạp qua `ServiceLoader`, giữ nguyên tệp của phiên bản đang chạy. Dùng [quy trình đăng ký phòng](ENGINE-MODULES.md), đặt `BZN_ROOM_BINDINGS` cho dải phòng, mỗi mục có dạng `6100:spy:0`. Cấp tám ghế và bật phòng có chủ theo [hướng dẫn sảnh](LOBBY.md). Chỉ cấp trên phòng trống. Cấu hình [TURN](VOICE.md) ở dịch vụ phòng để mở thoại.
+- Gắn `server/games/spy/build/libs/spy.jar` cùng thư viện bản cài của dịch vụ phòng. Nạp qua `ServiceLoader`, giữ nguyên tệp của phiên bản đang chạy. Dùng [quy trình đăng ký phòng](ENGINE-MODULES.md), đặt `BZN_ROOM_BINDINGS` cho dải phòng, mỗi mục có dạng `6100:spy:0`. Cấp 12 ghế và bật phòng có chủ theo [hướng dẫn sảnh](LOBBY.md). Chỉ cấp trên phòng trống. Chọn [chế độ thoại](VOICE.md) phù hợp cho dịch vụ phòng.
 - Mặc định bản web dùng 16 phòng liên tiếp từ 6100 đến 6115. Đặt `VITE_SPY_FIRST_ROOM` và `VITE_SPY_ROOMS` khi biên dịch nếu cấp dải khác. Ví dụ `VITE_SPY_FIRST_ROOM=6100 VITE_SPY_ROOMS=1 pnpm --filter @bzn/spy build` tương ứng một phòng. Mã phòng phải có bốn chữ số.
 - Trước khi chuyển lưu lượng thật, kiểm tra phiên đăng nhập và phiên khách, quyền truy cập từ mạng ngoài, chống spam, báo cáo vi phạm, sức tải thoại, khả năng nối lại, ghi nhận sự cố và quy trình quay lui. Bản địa phương không chứng minh các điều kiện vận hành này.

@@ -122,7 +122,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
         who.append(host);
       }
       text.append(who, msg.text);
-      line.append(avatar(member?.seated ? member.seat : Number(id % 8n)), text);
+      line.append(avatar(member?.seated ? member.seat : Number(id % 12n)), text);
       content.append(line);
     }
     log.replaceChildren(content);

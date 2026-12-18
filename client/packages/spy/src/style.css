@@ -63,7 +63,11 @@ body::before {
 }
 @media (prefers-reduced-motion: no-preference) {
   body::before {
-    animation: drift 13s linear infinite;
+    animation: drift 13s steps(192, end) infinite;
+  }
+  /* Giữ nền đêm tĩnh trong phòng để dành thời gian xử lý cho tiếng và đồng hồ lượt. */
+  body:has(#table:not([hidden]))::before {
+    animation-play-state: paused;
   }
 }
 @keyframes drift {

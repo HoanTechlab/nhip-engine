@@ -97,3 +97,27 @@ Kết quả kiểm tra ngày 18/12/2026
 - Bản dựng Java, kiểm tra mã, kiểu dữ liệu và giao thức đạt. Có 160 bài kiểm thử ứng dụng và ba bài kết nối engine đạt. Bài kiểm tra phân quyền đọc trực tiếp trang danh mục từ máy chủ với một khách khác.
 - Bộ kiểm tra trình duyệt có 17 lượt đạt. Hai tình huống đồng hồ thật và thiết bị thoại mô phỏng chỉ chạy trên Chromium nên có bốn lượt bỏ qua trên Firefox và WebKit. Sau chỉnh sửa cuối, chạy lại chín lượt về danh sách, phòng riêng và chat trên cả ba trình duyệt, đều đạt. Kích thước màn hình được mô phỏng trên máy kiểm thử.
 - Hai tình huống qua tên miền công khai đã đạt trên Chromium. Một tình huống kiểm tra phòng công khai với khán giả và thảo luận. Tình huống còn lại xác nhận phòng riêng ẩn khỏi sảnh, từ chối nhập mã và cho phép vào bằng liên kết. Khi đóng phiên thử, cả 16 phòng đã sẵn sàng, không còn người thử hay trận đang chơi.
+
+## GD-7 · Phòng 12 người và cuộc gọi chủ động ngày 18/12/2026
+
+[Gián Điệp của Đấu Trí](https://dautri.com/gian-diep) công bố 3–12 người. Mật Hội cũng nhận 3–12 người chơi và tách khán giả khỏi số ghế. Tỷ lệ chia vai là lựa chọn cân bằng của Mật Hội. Luật 3 có một gián điệp khi có 3–6 người, hai khi có 7–9, ba khi có 10–12. Giữ nguyên lượt thảo luận và cách tính thắng, thua, hòa.
+
+| Việc cần kiểm tra | Điều kiện đạt |
+| --- | --- |
+| Vào phòng | Tạo công khai hoặc riêng tư. Không cho bắt đầu với hai người. Cho nhóm ba người đã sẵn sàng mở ván. Khi đủ 12 ghế vẫn có thể xem theo quyền của phòng. |
+| Màn hình nhỏ | Thấy ngay ô nhập khi đến lượt ở bàn đông. Sau khi chọn người, nút chốt phiếu luôn trong tầm thao tác. Nút chat và thoại không chồng nhau. |
+| Bắt đầu gọi | Không thu âm khi vào phòng. Chỉ sau khi bấm **Bật thoại** và được máy chủ chấp thuận mới xin quyền mic. Từ chối quyền vẫn nghe được. |
+| Đang gọi | Mic và loa độc lập, tắt riêng được một người. Phân biệt người mở mic và người đang nói. Nút đỏ rời kênh, vẫn ở trong phòng. |
+| Mất quyền | Dừng nguồn thu nếu rời cuộc gọi, rời phòng, bị mời ra, bị loại hoặc mất kết nối. Không bật lại mic khi nối lại. Xử lý cả phản hồi xin quyền đến muộn. |
+| Đường truyền | Kênh WSS một nút theo [ADR-0070](../architecture/decisions/0070-room-voice-socket.md). Kiểm tra 12 máy với 132 chiều tiếng, thử riêng qua tên miền thật với ba phiên và kiểm quyền khi chưa vào kênh. |
+
+### Vận hành
+
+Thử nâng phòng trên bản sao trước khi cập nhật cụm trống. Việc dừng nút có thể ghi thêm sự kiện. Sau khi nút dừng hẳn, phải đọc lại phiên bản và số thứ tự cuối của từng phòng, loại các phòng đã nâng thành công khỏi danh sách còn lại. Giữ điều kiện kiểm tra số thứ tự của `room-upgrade`. Chỉ mở lại khi đủ 16 phòng ở cùng luật và đúng số ghế. Kiểm tra chủ phòng, lịch sử, mã gói và trạng thái lỗi sau khi mở.
+
+### Kiểm tra ngày 18/12/2026
+
+- Bản dựng Java, kiểm mã, kiểu dữ liệu, giao thức, 161 bài phía ứng dụng và 5 bài kết nối engine đều đạt. Kiểm tra biên 2, 3, 12 và 13 người, 400 ván mô phỏng và bảng 66 mô tả với 12 lượt kiểm phiếu.
+- Cuộc gọi WSS hai chiều chạy được trên Chromium, Firefox và WebKit. Chromium dùng mic mô phỏng. Firefox và WebKit dùng âm chuẩn. Bài Chromium 12 người nhận đủ 11 nguồn ở từng máy khi mở trận. Thử thêm đóng mic sau phản hồi quyền muộn, mất kết nối rồi vào lại thủ công và tắt tiếng riêng một người.
+- Bài WebKit có bốn người chơi và một khán giả vượt thời hạn khi chạy đồng thời với nhiều phiên khác. Chạy riêng với thời hạn 200 giây đã hoàn thành trong khoảng 90 giây. Bộ thử âm thanh WebKit cần giữ đối tượng thiết bị mô phỏng suốt lần nạp trang.
+- Phòng riêng qua tên miền công khai nhận đúng ba phiên, phiên chưa tham gia không nghe tiếng, các phiên đã tham gia nhận đủ hai nguồn còn lại. Kiểm tra lại 16 phòng có chủ xử lý, mỗi phòng 12 ghế, không có phòng lỗi. Còn cần thử trên điện thoại thật qua Wi-Fi và mạng di động độc lập để đánh giá độ trễ và tiếng vọng.

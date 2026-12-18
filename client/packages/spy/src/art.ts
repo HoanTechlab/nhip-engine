@@ -8,6 +8,10 @@ const palettes = [
   ["#fff5ce", "#fbd069", "#995d2c"],
   ["#ffe7de", "#f49879", "#8e4242"],
   ["#dcf5ff", "#61bbc9", "#23416b"],
+  ["#e6f9d6", "#91ce67", "#327443"],
+  ["#ffd9e0", "#fc737a", "#972f52"],
+  ["#e4eafa", "#94b1ce", "#3b4e75"],
+  ["#f9e0ff", "#ce82eb", "#73298e"],
 ] as const;
 
 export function avatar(index: number) {
