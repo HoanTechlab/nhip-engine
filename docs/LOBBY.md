@@ -153,6 +153,7 @@ Liên kết dùng một lần trong 15 phút. Khóa nằm sau dấu `#` và cơ 
 | Nhu cầu | Cách xử lý |
 | --- | --- |
 | Theo dõi phòng | Lấy `view()` sau khi vào và khi kết nối lại. Dùng `onChange` để biết lúc cần đọc lại. Một thông báo có thể gom nhiều thay đổi. |
+| Bắt đầu ván có hạn | Với [luật bật `HostStart`](agile/architecture/decisions/0072-host-start-clock.md), bỏ bước `ready()` của chủ phòng. Chỉ hiện nút bắt đầu cho chủ và bật khi `startDeadlineMs` lớn hơn giờ máy chủ. Đọc lại `host` và thời hạn khi nhận thay đổi. Nếu hết hạn, vé chưa dùng mất hiệu lực và chủ cũ giữ ghế. |
 | Còn đang theo dõi | Đọc `idleDeadlineMs` của chính mình. Sau khi người dùng bấm xác nhận mới gọi `stay()`. Không gọi định kỳ. |
 | Hết hạn hoặc được mời ra | Bắt `connection.on("roomRemoved", callback)` và quay lại sảnh. Lý do có thể là `IDLE`, `KICK`, `SCHEDULED` hoặc `EXIT` trên thiết bị khác. Đọc lại chủ từ `(await room.view()).host` sau khi thành viên thay đổi. |
 | Mời ra | Trước trận gọi `kick(userId, lastMatch)`. Trong trận dùng `schedule(userId, lastMatch)`. Truyền đối số thứ ba là `false` để hủy lịch. Máy chủ từ chối số trận cũ. |

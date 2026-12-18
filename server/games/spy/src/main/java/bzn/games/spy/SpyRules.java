@@ -34,7 +34,8 @@ import java.util.function.IntUnaryOperator;
 
 /** Không giữ trạng thái của trận ở đối tượng luật. Mỗi lệnh chỉ sửa bản sao dữ liệu đã lưu. */
 final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRules.Scored, StateRules.Voice,
-        StateRules.Notices {
+        StateRules.Notices, StateRules.HostStart {
+    private static final int MIN_PLAYERS = 3;
     private static final int DESCRIBE = 1, VOTE = 2, PASS = 3, READY_TO_VOTE = 4, CANCEL_VOTE = 5, GUESS = 6;
     private final List<List<String>> pairs;
     private final IntUnaryOperator random;
@@ -44,7 +45,8 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         this.random = random;
     }
 
-    @Override public int version() { return 4; }
+    @Override public int version() { return 5; }
+    @Override public int minimumPlayers() { return MIN_PLAYERS; }
     // Vẫn đọc được bản lưu cũ, kể cả lượt bỏ phiếu đã mở theo luật 1.
     @Override public boolean readsVersion(int previous) { return previous >= 1 && previous <= version(); }
     @Override public byte[] initialState() { return new byte[0]; }
@@ -52,7 +54,7 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
     @Override
     public byte[] begin(List<Long> players) {
         int n = players.size();
-        require(n >= 3 && n <= 12 && players.stream().allMatch(id -> id > 0)
+        require(n >= MIN_PLAYERS && n <= 12 && players.stream().allMatch(id -> id > 0)
                 && players.stream().distinct().count() == n);
         var pair = pairs.get(random.applyAsInt(pairs.size()));
         int side = random.applyAsInt(2);

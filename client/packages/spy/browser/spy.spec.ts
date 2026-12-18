@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { serve } from "../dev/server.js";
 import { audioState, observeAudio, observeTone, type Probe } from "./audio-probe.js";
+import { startAfterHandover } from "./host-start.js";
 import { playWhiteRound } from "./white-round.js";
 
 let trial: Awaited<ReturnType<typeof serve>> | undefined;
@@ -307,7 +308,8 @@ test("phòng có mã, nhắc riêng người đến lượt, khán giả, quản
         await click(p, "Đóng nhắc lượt");
       }),
     );
-    await click(page, "Sẵn sàng");
+    await expect(page.getByRole("button", { name: "Sẵn sàng", exact: true })).toHaveCount(0);
+    await expect(page.locator("#start-match")).toBeEnabled();
     await click(page, "Bắt đầu");
     await expect(spectator.getByRole("heading", { name: "Đang quan sát" })).toBeVisible();
     await expect(spectator.locator("#secret")).toHaveCount(0);
@@ -431,6 +433,53 @@ test("phòng có mã, nhắc riêng người đến lượt, khán giả, quản
     for (const p of [...others, page]) {
       if (await p.locator("#secret").isVisible()) await p.keyboard.press("Escape");
       if (await p.locator("#chat-close").isVisible()) await click(p, "Đóng trò chuyện");
+      if (await p.locator(".number").isVisible()) await click(p, "Rời phòng");
+      if (p !== page) await p.close();
+    }
+  }
+});
+
+test("chuyển chủ sau 45 giây, chủ mới bắt đầu ngay và sẵn sàng lại sau ván", async ({ page, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Dùng đồng hồ máy chủ thật một lần");
+  test.setTimeout(125_000);
+  const b = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const c = await browser.newPage({ viewport: { width: 360, height: 740 } });
+  const group = [page, b, c];
+  try {
+    await page.goto(url);
+    await page.locator("#nickname").fill("An");
+    await click(page, "Tạo phòng");
+    await page.locator("#private").check();
+    await page.locator("#confirm-create").click();
+    await expect(page.locator(".privacy")).toHaveText("Riêng tư");
+    for (const p of [b, c]) {
+      await page.locator("#share").click();
+      await page.locator("#invite-player").click();
+      await expect(page.locator("#invite-url")).toBeVisible();
+      const link = await page.locator("#invite-url").inputValue();
+      await click(page, "Đóng lời mời");
+      await p.goto(link);
+      await expect(p.locator("#private-notice")).toBeVisible();
+      await p.locator("#nickname").fill(p === b ? "Bình" : "Chi");
+      await p.locator("#join-form button").click();
+      await expect(p.locator(".number")).toBeVisible();
+    }
+    const next = await startAfterHandover(page, b, c);
+    for (const p of group) await click(p, "Xem sau");
+    await click(next, "Xin dừng ván");
+    for (const p of group) if (p !== next) await click(p, "Đồng ý");
+    await expect(next.locator("#start-match")).toBeDisabled();
+    await expect(next.locator("#start-left")).toHaveCount(0);
+    for (const p of group) if (p !== next) await click(p, "Sẵn sàng");
+    await expect(next.locator("#start-match")).toBeEnabled();
+    await expect(next.locator("#start-left")).toBeVisible();
+    await click(page, "Rời phòng");
+    await expect(next.locator("#start-match")).toBeDisabled();
+    await expect(next.locator("#start-left")).toHaveCount(0);
+  } finally {
+    for (const p of group) {
+      if (await p.locator("dialog[open]").isVisible()) await p.keyboard.press("Escape");
+      if (await p.locator("#chat-close").isVisible()) await p.locator("#chat-close").click();
       if (await p.locator(".number").isVisible()) await click(p, "Rời phòng");
       if (p !== page) await p.close();
     }
@@ -623,7 +672,6 @@ if (process.env.BZN_TEST_VOICE_FULL === "1") {
         if (i === 0) await p.locator("#confirm-create").click();
         const code = ((await p.locator(".number").textContent()) ?? "").split(" ").at(-1);
         link = `${url}#room=${code}`;
-        await click(p, "Sẵn sàng");
       }
       await Promise.all(peers.map((p) => click(p, "Bật thoại")));
       await Promise.all(
@@ -669,6 +717,7 @@ if (process.env.BZN_TEST_VOICE_FULL === "1") {
       await expect
         .poll(async () => (await total()).reduce((sum, p) => sum + p.voices, 0), { timeout: 30000 })
         .toBe(132);
+      await Promise.all(peers.slice(1).map((p) => click(p, "Sẵn sàng")));
       await click(page, "Bắt đầu");
       await Promise.all(peers.map((p) => click(p, "Xem sau")));
       for (const p of peers) {
@@ -772,7 +821,9 @@ test("phòng riêng, mã không đủ, vé dùng một lần đúng vai trò và
     await click(player, "Tham gia");
     await expect(player.locator(".privacy")).toHaveText("Riêng tư");
     await click(player, "Sẵn sàng");
-    await expect(page.locator(".welcome")).toContainText("1/2 sẵn sàng");
+    await expect(page.locator(".welcome")).toContainText("Cần thêm 1 người");
+    await expect(page.locator("#start-match")).toBeDisabled();
+    await expect(page.locator("#start-left")).toHaveCount(0);
     await viewer.reload();
     await expect(viewer.locator(".welcome")).toContainText("Bạn là khán giả");
   } finally {

@@ -33,6 +33,11 @@ public non-sealed interface StateRules extends GameRules {
         String openingNotice(byte[] publicState);
     }
 
+    /** Phòng chơi vui có chủ tự sẵn sàng và hạn chuyển quyền khi đủ ghế. */
+    interface HostStart extends Match {
+        int minimumPlayers();
+    }
+
     /** Lượt bắt đầu từ 1. player=0 cho phép mỗi người gửi một lệnh trong cùng lượt. */
     record Turn(long number, long player, int millis) {
         public Turn {

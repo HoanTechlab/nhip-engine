@@ -160,7 +160,7 @@ async function start() {
     urls: init.urls,
     wallet: false,
     environment: trial ? "spy-trial" : "spy",
-    clientVersion: "spy-4",
+    clientVersion: "spy-5",
     platform: "web",
     getToken: init.getToken,
   });
@@ -254,6 +254,7 @@ async function start() {
         result = recent?.stage === "FINISHED" ? recent : undefined;
       }
       if (!view || !equals(RoomViewSchema, view, next)) {
+        if (view && view.host !== next.host) closeInvitation();
         view = next;
         for (const m of next.members) names.set(m.userId, m.nickname);
         redraw();
@@ -279,6 +280,10 @@ async function start() {
     try {
       await action();
     } catch (e) {
+      if (e instanceof GatewayError && view?.startDeadlineMs && view.host === me) {
+        if (e.code === ErrorCode.PERMISSION_DENIED) return message("Quyền chủ phòng vừa chuyển cho người khác.");
+        if (e.code === ErrorCode.STALE_STATE) return message("Danh sách sẵn sàng vừa thay đổi. Hãy kiểm tra lại.");
+      }
       message(explain(e));
     } finally {
       busy = false;
@@ -304,8 +309,7 @@ async function start() {
   async function replay() {
     const current = room;
     if (!current) return;
-    const next = await current.ready();
-    if (solo && next.host === me) {
+    if (solo && view?.host === me) {
       for (let i = 0; i < 15; i++) {
         const fresh = await current.view();
         const roster = seats(fresh);
@@ -383,7 +387,6 @@ async function start() {
     }
     if (trial && mode === "solo") {
       for (let i = 0; i < 3; i++) await bot();
-      await room.ready();
       await room.start(joined.lastMatch);
     }
   }

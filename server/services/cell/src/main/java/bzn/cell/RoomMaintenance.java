@@ -56,6 +56,7 @@ final class RoomMaintenance implements AutoCloseable {
                        SELECT room_id,idle_until AS due FROM hosted_member
                        WHERE role IN ('PLAYER','OBSERVER') AND idle_until<=statement_timestamp()
                        UNION ALL SELECT room_id,abandon_at FROM hosted_room WHERE abandon_at<=statement_timestamp()
+                       UNION ALL SELECT room_id,start_deadline FROM hosted_room WHERE start_deadline<=statement_timestamp()
                        UNION ALL SELECT room_id,deadline FROM hosted_vote
                        WHERE status='OPEN' AND deadline<=statement_timestamp()
                     ) pending GROUP BY room_id ORDER BY min(due) LIMIT 128

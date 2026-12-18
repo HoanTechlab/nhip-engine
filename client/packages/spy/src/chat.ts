@@ -156,7 +156,9 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
   back.onclick = () => {
     if (narrow.matches) close();
     else layout(true);
-    const target = document.querySelector<HTMLElement>("#ready-to-vote:enabled, #clue, #guess, button.pick:enabled");
+    const target = document.querySelector<HTMLElement>(
+      "#start-match:enabled, #ready-to-vote:enabled, #clue, #guess, button.pick:enabled",
+    );
     if (target) target.focus();
     else document.querySelector(".phase")?.scrollIntoView({ block: "nearest" });
   };
@@ -351,6 +353,15 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     if (header) {
       if (toggle.parentElement !== header) header.append(toggle);
     } else if (toggle.nextElementSibling !== panel) panel.before(toggle);
+    if (!next?.current) {
+      const stage = get("chat-stage");
+      stage.hidden = !next?.startDeadlineMs;
+      if (!stage.hidden) {
+        stage.dataset.phase = "START";
+        get("chat-phase").textContent = next?.host === user ? "Đến lượt bạn bắt đầu" : "Chờ chủ phòng";
+        back.textContent = "Về phòng";
+      }
+    }
     // Dùng cùng nút của lượt hiện tại để giữ nguyên kiểm tra quyền và hạn chót.
     const confirm = document.querySelector<HTMLButtonElement>("#ready-to-vote");
     ready.hidden = !confirm || confirm.disabled;

@@ -161,6 +161,24 @@ button.voice-badge {
   color: var(--primary);
   font-weight: 600;
 }
+.start-window {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px auto 10px;
+  padding: 12px 16px;
+  max-width: 375px;
+  border-radius: 16px;
+  text-align: left;
+  background: var(--green);
+  color: var(--success);
+}
+.welcome .start-hint {
+  font-size: 14px;
+  color: var(--muted);
+  text-wrap: balance;
+}
 .welcome .buttons {
   justify-content: center;
   margin-top: 18px;
@@ -226,6 +244,9 @@ details {
 .clock {
   font-weight: 750;
   font-size: 23px;
+}
+.start-window .clock {
+  flex-shrink: 0;
 }
 .clock.urgent {
   color: var(--danger);
