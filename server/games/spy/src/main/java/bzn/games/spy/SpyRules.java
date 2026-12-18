@@ -41,22 +41,23 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         this.random = random;
     }
 
-    @Override public int version() { return 2; }
+    @Override public int version() { return 3; }
     // Vẫn đọc được bản lưu cũ, kể cả lượt bỏ phiếu đã mở theo luật 1.
-    @Override public boolean readsVersion(int previous) { return previous == 1 || previous == version(); }
+    @Override public boolean readsVersion(int previous) { return previous == 1 || previous == 2 || previous == version(); }
     @Override public byte[] initialState() { return new byte[0]; }
 
     @Override
     public byte[] begin(List<Long> players) {
         int n = players.size();
-        require(n >= 4 && n <= 8 && players.stream().allMatch(id -> id > 0)
+        require(n >= 3 && n <= 12 && players.stream().allMatch(id -> id > 0)
                 && players.stream().distinct().count() == n);
         var pair = pairs.get(random.applyAsInt(pairs.size()));
         int side = random.applyAsInt(2);
         var pool = new ArrayList<>(players);
         var game = SavedMatch.newBuilder().addAllPlayers(players).setTurn(1)
                 .setCommonWord(pair.get(side)).setSpyWord(pair.get(1 - side));
-        for (int i = 0; i < (n >= 7 ? 2 : 1); i++) {
+        int spyCount = n >= 10 ? 3 : n >= 7 ? 2 : 1;
+        for (int i = 0; i < spyCount; i++) {
             game.addSpies(pool.remove(random.applyAsInt(pool.size())));
         }
         var order = new ArrayList<>(players);
@@ -119,7 +120,10 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
             if (command == PASS && payload.length == 0) describe(game, "");
             else {
                 require(command == DESCRIBE);
-                describe(game, clue(payload, word(saved, user), board));
+                var text = clue(payload, word(saved, user), board);
+                // Giữ đủ sáu vòng mô tả và phiếu phụ trong giới hạn 16 KiB của bảng công khai.
+                require(saved.getPlayersCount() <= 8 || text.getBytes(UTF_8).length <= 180);
+                describe(game, text);
             }
         } else if (board.getPhase() == PHASE_DISCUSSION) {
             require(command == READY_TO_VOTE && payload.length == 0 && !board.getReadyToVoteList().contains(user));

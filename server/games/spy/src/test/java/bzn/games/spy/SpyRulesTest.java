@@ -45,9 +45,9 @@ class SpyRulesTest {
     @Test
     void serviceAndRoster() {
         assertThat(ServiceLoader.load(GameModule.class)).extracting(GameModule::id).contains("spy");
-        assertThatIllegalArgumentException().isThrownBy(() -> rules.begin(List.of(1L, 2L, 3L)));
+        assertThatIllegalArgumentException().isThrownBy(() -> rules.begin(List.of(1L, 2L)));
         assertThatIllegalArgumentException().isThrownBy(() -> rules.begin(List.of(1L, 2L, 3L, 1L)));
-        assertThatIllegalArgumentException().isThrownBy(() -> rules.begin(LongStream.range(1, 10).boxed().toList()));
+        assertThatIllegalArgumentException().isThrownBy(() -> rules.begin(LongStream.range(1, 14).boxed().toList()));
         assertThatIllegalArgumentException().isThrownBy(() -> rules.scores(state, PLAYERS));
     }
 
@@ -126,9 +126,11 @@ class SpyRulesTest {
         assertThat(board().getPhase()).isEqualTo(PHASE_VOTE);
         assertThat(board().getReadyToVoteCount()).isZero();
         assertThatIllegalArgumentException().isThrownBy(() -> ready(22));
-        assertThat(rules.version()).isEqualTo(2);
+        assertThat(rules.version()).isEqualTo(3);
         assertThat(rules.readsVersion(1)).isTrue();
-        assertThat(rules.readsVersion(3)).isFalse();
+        assertThat(rules.readsVersion(2)).isTrue();
+        assertThat(rules.readsVersion(3)).isTrue();
+        assertThat(rules.readsVersion(4)).isFalse();
     }
 
     @Test
@@ -201,9 +203,35 @@ class SpyRulesTest {
     }
 
     @Test
+    void fullTableFitsSixRoundsOfLongCluesAndUnanimousTies() throws Exception {
+        var roster = LongStream.range(0, 12).map(i -> Long.MAX_VALUE - i).boxed().toList();
+        state = rules.begin(roster);
+        assertThatIllegalArgumentException().isThrownBy(() -> act(roster.getFirst(), 1, "𠀀".repeat(60)));
+        int serial = 0;
+        for (int round = 1; round <= 6; round++) {
+            var active = board().getActiveList();
+            for (long id : active) act(id, 1, "ế".repeat(59) + (char) (0x4e00 + serial++));
+            for (long id : active) ready(id);
+            for (int i = 0; i < active.size(); i++) vote(active.get(i), active.get((i + 1) % active.size()));
+            assertThat(board().getPhase()).isEqualTo(PHASE_RUNOFF);
+            if (round % 2 == 1) {
+                for (int i = 0; i < active.size(); i++) vote(active.get(i), active.get((i + 1) % active.size()));
+            } else {
+                long target = roster.get(12 - round / 2);
+                for (long id : active) vote(id, id == target ? roster.getFirst() : target);
+            }
+            assertThat(state.length).isLessThan(32768);
+            assertThat(rules.view(state).length).isLessThan(16384);
+        }
+        assertThat(board().getCluesCount()).isEqualTo(66);
+        assertThat(board().getTalliesCount()).isEqualTo(12);
+        assertThat(board().getReveal().getOutcome()).isEqualTo(OUTCOME_DRAW);
+    }
+
+    @Test
     void restartsFromBytesWithoutRedrawingAndStaysWithinEngineLimits() throws Exception {
         var random = new Random(19);
-        for (int size = 4; size <= 8; size++) {
+        for (int size = 3; size <= 12; size++) {
             var roster = LongStream.range(1, size + 1).map(x -> Long.MAX_VALUE - x).boxed().toList();
             for (int trial = 0; trial < 40; trial++) {
                 state = new SpyModule().create(new GameModule.Context(1, random::nextInt, 0)).begin(roster);
@@ -227,7 +255,7 @@ class SpyRulesTest {
                     assertThat(state.length).isLessThan(32768);
                     assertThat(rules.view(state).length).isLessThan(16384);
                 }
-                assertThat(board().getReveal().getSpiesCount()).isEqualTo(size >= 7 ? 2 : 1);
+                assertThat(board().getReveal().getSpiesCount()).isEqualTo(size >= 10 ? 3 : size >= 7 ? 2 : 1);
                 assertThat(rules.scores(state, roster)).hasSize(size);
             }
         }

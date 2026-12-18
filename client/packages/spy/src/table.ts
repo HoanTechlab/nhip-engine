@@ -36,7 +36,7 @@ const label = (text: string) => node("div", text, "eyebrow");
 const note = (text: string) => node("p", text, "note");
 const title = (text: string) => node("h3", text);
 function portrait(s: Screen, id: bigint) {
-  return avatar(s.view.members.find((m) => m.userId === id && m.seated)?.seat ?? Number(id % 8n));
+  return avatar(s.view.members.find((m) => m.userId === id && m.seated)?.seat ?? Number(id % 12n));
 }
 function micBadge(s: Screen, id: bigint) {
   const badge = id === s.me ? node("span", "", "voice-badge") : node("button", "", "voice-badge");
@@ -154,7 +154,7 @@ function lobby(s: Screen) {
       node(
         "p",
         me === view.host
-          ? "Gửi liên kết phòng cho bạn bè. Khi có đủ 4 người, tất cả hãy chọn sẵn sàng."
+          ? "Gửi liên kết phòng cho bạn bè. Khi có đủ 3 người, tất cả hãy chọn sẵn sàng."
           : "Mỗi người ngồi ghế cần xác nhận sẵn sàng trước khi chủ phòng mở ván.",
       ),
     );
@@ -180,13 +180,13 @@ function lobby(s: Screen) {
       buttons.append(action(s, "+ Thêm máy", s.bot));
     if (!s.solo || group.length !== 4 || mine?.ready) {
       const begin = action(s, "Bắt đầu", () => room.start(view.lastMatch), "primary");
-      begin.disabled = ready < 4 || ready !== group.length;
+      begin.disabled = ready < 3 || ready !== group.length;
       buttons.append(begin);
     }
   }
   if (!s.solo || !result)
     waiting.append(
-      note(`${ready}/${group.length} sẵn sàng${group.length < 4 ? ` · Cần thêm ${4 - group.length} người` : ""}`),
+      note(`${ready}/${group.length} sẵn sàng${group.length < 3 ? ` · Cần thêm ${3 - group.length} người` : ""}`),
     );
   waiting.append(buttons);
   return wrap("grid waiting", roster(s), waiting);
@@ -538,7 +538,9 @@ export function display(s: Screen) {
     const tools = node("details", "", "room-tools");
     tools.open = !!rosterOpen;
     tools.append(node("summary", view.host === me ? "Quản lý phòng" : "Thành viên"), roster(s, board));
-    table.append(header, progress, deck, controls);
+    table.append(header, progress);
+    if (match.players.length > 8 && !controls.querySelector(".poll")) table.append(controls, deck);
+    else table.append(deck, controls);
     if (board.phase === Phase.DISCUSSION) updateReady(table, board, me);
     if (board.tallies.length) {
       const tally = board.tallies.at(-1);

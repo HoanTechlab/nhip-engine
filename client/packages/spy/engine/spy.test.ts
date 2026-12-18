@@ -50,7 +50,7 @@ it("máy chủ ẩn phòng riêng khỏi danh mục, mã phòng không thay lờ
       occupied: true,
       hostNickname: "Mai",
       seatedPlayers: 1,
-      seatCapacity: 8,
+      seatCapacity: 12,
       inMatch: false,
     });
     await guest.leave();
@@ -83,7 +83,7 @@ it("hai cổng, bốn ghế, khán giả, phiếu đồng thời, kết quả v�
       if (id !== 21n) await room.enter(`Bạn ${id}`);
       await room.takeSeat(Number(id - 21n));
       await room.ready();
-      if (id === 23n)
+      if (id === 22n)
         await expect(host.start(opening.lastMatch)).rejects.toMatchObject({ code: ErrorCode.INVALID_ARGUMENT });
     }
     await viewer.room.enter("Xem", RoomRole.OBSERVER);
@@ -267,6 +267,69 @@ it("mất quyền thoại từ lúc bị loại và không gia hạn ghế chỉ
     ).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
   } finally {
     for (const p of team) {
+      p.conn.stop();
+    }
+  }
+});
+
+it.each([3, 12])("bàn %i người, khán giả, đủ phiếu và kết quả hai phe", async (size) => {
+  const group = Array.from({ length: size + 1 }, (_, i) => {
+    const id = BigInt(51 + i);
+    const { conn } = makeClient(h, Number(id), [h.url(i % 2 ? "A" : "B")], { wallet: false });
+    conn.start();
+    return { id, conn, room: new HostedRoom(conn, 6100n) };
+  });
+  const host = group[0],
+    viewer = group[size];
+  if (!host || !viewer) throw new Error("Thiếu chủ phòng hoặc khán giả");
+  const players = group.slice(0, size);
+  try {
+    await Promise.all(group.map((p) => p.conn.whenReady()));
+    const opening = await host.room.create("Trưởng nhóm");
+    expect(opening.capacity).toBe(12);
+    for (const [seat, p] of players.entries()) {
+      if (p !== host) await p.room.enter(`Bạn ${p.id}`);
+      await p.room.takeSeat(seat);
+      await p.room.ready();
+    }
+    await viewer.room.enter("Quan sát", RoomRole.OBSERVER);
+    await expect(viewer.room.takeSeat(12)).rejects.toThrow();
+    let state = await host.room.start(opening.lastMatch);
+    expect(state.current?.players).toHaveLength(size);
+    expect(state.voicePlayers).toHaveLength(size);
+    expect(handOf(await viewer.room.view())).toBeUndefined();
+    const words = await Promise.all(players.map(async (p) => handOf(await p.room.view())?.word));
+    const spyCount = size === 3 ? 1 : 3;
+    const spies = players.filter((_, i) => words.filter((w) => w === words[i]).length === spyCount);
+    expect(spies).toHaveLength(spyCount);
+    let active = players;
+    for (const spy of spies) {
+      for (let i = 0; i < active.length; i++) {
+        const match = state.current;
+        const p = active.find((p) => p.id === match?.turnPlayer);
+        if (!p || !match) throw new Error("Thiếu lượt mô tả");
+        state = await move(p.room, p.conn, match, { pass: true });
+      }
+      const discussion = state.current;
+      if (!discussion) throw new Error("Thiếu thảo luận");
+      expect(boardOf(discussion).phase).toBe(Phase.DISCUSSION);
+      await Promise.all(active.map((p) => move(p.room, p.conn, discussion, { readyToVote: true })));
+      const ballot = (await viewer.room.view()).current;
+      if (!ballot) throw new Error("Thiếu lượt bầu");
+      expect(boardOf(ballot).candidates).toHaveLength(active.length);
+      const other = active.find((p) => p !== spy);
+      if (!other) throw new Error("Thiếu ứng viên khác");
+      await Promise.all(active.map((p) => move(p.room, p.conn, ballot, { vote: p === spy ? other.id : spy.id })));
+      active = active.filter((p) => p !== spy);
+      state = await host.room.view();
+    }
+    const result = (await host.room.history()).history[0];
+    if (!result) throw new Error("Thiếu kết quả");
+    expect(boardOf(result).reveal?.outcome).toBe(Outcome.CITIZENS);
+    expect(result.scores.filter((s) => s.points === 1n)).toHaveLength(size - spyCount);
+  } finally {
+    for (const p of group.reverse()) {
+      await p.room.leave().catch(() => {});
       p.conn.stop();
     }
   }

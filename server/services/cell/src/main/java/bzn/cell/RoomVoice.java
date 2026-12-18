@@ -31,7 +31,8 @@ import javax.sql.DataSource;
  * Báo hiệu không ghi dữ liệu nên không giữ khóa phòng, tránh tranh khóa với nước đi và biểu quyết (ADR-0066).
  */
 final class RoomVoice implements AutoCloseable {
-    /** Số tín hiệu một người được gửi liên tiếp và tốc độ hồi lại mỗi giây. Đủ cho một lần vào phòng tám ghế. */
+    static final int MAX_PLAYERS = 12;
+    /** Số tín hiệu một người được gửi liên tiếp và tốc độ hồi lại mỗi giây. Đủ cho một lần vào phòng mười hai ghế. */
     static final int BURST = 24;
     static final double REFILL_PER_SECOND = 4;
     private static final int CACHE_LIMIT = 8192;
@@ -43,19 +44,22 @@ final class RoomVoice implements AutoCloseable {
                AND s.released_ms IS NULL AND s.confirmed AND p.suspended IS NOT TRUE
                AND NOT EXISTS (SELECT FROM chat_mute t WHERE t.room_id=m.room_id
                        AND t.user_id=m.user_id AND t.until_at>clock_timestamp())
-             ORDER BY m.user_id LIMIT 9
+             ORDER BY m.user_id LIMIT ?
             """;
 
     private final Map<Long, HostedRooms.Binding> matches;
     private final Clock clock;
     private final boolean local;
     private final TurnCredentials relay;
+    private final boolean socketAudio;
+    private final Map<Long, SocketAudio> calls = new ConcurrentHashMap<>();
+    private final Map<Long, Bucket> audioBuckets = new ConcurrentHashMap<>();
     private final Map<Long, Speakers> speakers = new ConcurrentHashMap<>();
     private final Map<Long, Bucket> buckets = new ConcurrentHashMap<>();
 
     private record Speakers(long match, long version, List<Long> ids) {}
 
-    private record Member(long id, String membership, String audience) {}
+    record Member(long id, String membership, String audience) {}
 
     private static final class Bucket {
         double tokens = BURST;
@@ -67,6 +71,7 @@ final class RoomVoice implements AutoCloseable {
         this.clock = clock;
         this.local = local;
         relay = local ? null : VoiceRelay.configured();
+        socketAudio = !local && relay == null && "1".equals(System.getenv("BZN_VOICE_SOCKET"));
     }
 
     boolean remoteCredentials() {
@@ -78,11 +83,14 @@ final class RoomVoice implements AutoCloseable {
     }
 
     boolean enabled() {
-        return local || relay != null;
+        return local || relay != null || socketAudio;
     }
 
     static boolean directed(VoiceSignal in, long user, boolean local) {
         if (HostedRooms.uuid(in.getCallId()) == null) throw new IllegalArgumentException();
+        boolean audio = in.getKind() == VoiceKind.VOICE_KIND_AUDIO;
+        if (audio ? in.getAudio().size() != SocketAudio.FRAME_BYTES || (in.getAudio().byteAt(2) & 255) > 88
+                || in.getMuted() : !in.getAudio().isEmpty()) throw new IllegalArgumentException();
         return switch (in.getKind()) {
             case VOICE_KIND_OFFER, VOICE_KIND_ANSWER -> {
                 String sdp = in.getSdp();
@@ -95,7 +103,7 @@ final class RoomVoice implements AutoCloseable {
                                 && !line.contains(" typ relay "))) throw new IllegalArgumentException();
                 yield true;
             }
-            case VOICE_KIND_JOIN, VOICE_KIND_PRESENCE, VOICE_KIND_LEAVE -> {
+            case VOICE_KIND_JOIN, VOICE_KIND_PRESENCE, VOICE_KIND_LEAVE, VOICE_KIND_AUDIO -> {
                 if (in.getPeer() != 0 || !in.getPeerCallId().isEmpty() || !in.getExchangeId().isEmpty()
                         || !in.getSdp().isEmpty() || in.getRestart()) throw new IllegalArgumentException();
                 yield false;
@@ -104,16 +112,21 @@ final class RoomVoice implements AutoCloseable {
         };
     }
 
-    /** Giới hạn theo người trên nút này. Một lần báo hiện diện tạo bảy tin nhắn nên không để một máy gửi dồn. */
+    /** Ngân sách riêng để âm thanh không lấy lượt của tín hiệu rời thoại và tắt mic. */
     boolean admit(long user, long now) {
+        return admit(buckets, user, now, BURST, REFILL_PER_SECOND);
+    }
+
+    private static boolean admit(Map<Long, Bucket> buckets, long user, long now, int burst, double refill) {
         if (buckets.size() > 65_536) buckets.values().removeIf(b -> now - b.at > 60_000);
         var bucket = buckets.computeIfAbsent(user, ignored -> {
             var b = new Bucket();
+            b.tokens = burst;
             b.at = now;
             return b;
         });
         synchronized (bucket) {
-            bucket.tokens = Math.min(BURST, bucket.tokens + Math.max(0, now - bucket.at) * REFILL_PER_SECOND / 1000);
+            bucket.tokens = Math.min(burst, bucket.tokens + Math.max(0, now - bucket.at) * refill / 1000);
             bucket.at = now;
             if (bucket.tokens < 1) return false;
             bucket.tokens -= 1;
@@ -131,11 +144,16 @@ final class RoomVoice implements AutoCloseable {
         if (binding == null || !(binding.rules() instanceof StateRules.Voice) || !enabled()) {
             return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
         }
-        if (!admit(user, clock.millis())) return error(ErrorCode.ERROR_CODE_RATE_LIMITED);
+        boolean audio = input.getKind() == VoiceKind.VOICE_KIND_AUDIO;
+        if (audio && !socketAudio || direct && socketAudio) return error(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
+        if (!(audio ? admit(audioBuckets, user, clock.millis(), 5, 15) : admit(user, clock.millis()))) {
+            return error(ErrorCode.ERROR_CODE_RATE_LIMITED);
+        }
         var membership = HostedRooms.membership(message);
         if (membership == null) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
         var access = VoiceAccess.newBuilder();
         var recipients = new StringJoiner(",");
+        var eligible = new ArrayList<Member>();
         // Tự động commit từng câu lệnh, không khóa dòng. Ba truy vấn đọc theo khóa chính và chỉ mục của phòng.
         try (var c = db.getConnection()) {
             if (!playerAllowed(c, user, RequestUser.issued(message))) {
@@ -149,14 +167,20 @@ final class RoomVoice implements AutoCloseable {
                     // Mã tham gia cũ sau khi rời và vào lại không còn quyền gửi tín hiệu.
                     if (!membership.toString().equals(m.membership())) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
                     self = true;
-                } else if (!direct || input.getPeer() == m.id()) recipients.add(m.audience());
+                } else if (!socketAudio && (!direct || input.getPeer() == m.id())) recipients.add(m.audience());
+                if (socketAudio) eligible.add(m);
                 access.addPlayers(m.id());
             }
-            if (access.getPlayersCount() > 8 || !self || direct && recipients.length() == 0) {
+            if (access.getPlayersCount() > MAX_PLAYERS || !self || direct && recipients.length() == 0) {
                 return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
             }
         }
-        if (input.getKind() == VoiceKind.VOICE_KIND_JOIN) {
+        if (socketAudio) {
+            if (!calls.computeIfAbsent(room, ignored -> new SocketAudio())
+                    .route(user, input, eligible, clock.millis(), access, recipients)) {
+                return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+            }
+        } else if (input.getKind() == VoiceKind.VOICE_KIND_JOIN) {
             if (local) access.setLocalOnly(true);
             else if (!relay.grant(access, clock.millis(), user)) return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
         }
@@ -165,11 +189,12 @@ final class RoomVoice implements AutoCloseable {
             headers.add(NatsHeaders.AUDIENCE, recipients.toString());
             var event = VoiceSignal.newBuilder().setKind(input.getKind()).setPeer(user).setCallId(input.getCallId())
                     .setMuted(input.getMuted()).setPeerCallId(input.getPeerCallId())
-                    .setExchangeId(input.getExchangeId()).setSdp(input.getSdp()).setRestart(input.getRestart()).build();
+                    .setExchangeId(input.getExchangeId()).setSdp(input.getSdp()).setRestart(input.getRestart())
+                    .setAudio(input.getAudio()).build();
             bus.publish(Subjects.roomOut(room), headers, Envelope.newBuilder().setRoom(room)
                     .setOp(SystemOp.SYSTEM_OP_VOICE_EVENT_VALUE).setBody(event.toByteString()).build().toByteArray());
         }
-        return Envelope.newBuilder().setBody(access.build().toByteString()).build();
+        return audio ? Envelope.getDefaultInstance() : Envelope.newBuilder().setBody(access.build().toByteString()).build();
     }
 
     /**
@@ -184,7 +209,7 @@ final class RoomVoice implements AutoCloseable {
 
     private static List<Member> roster(Connection c, long room) throws SQLException {
         var members = new ArrayList<Member>();
-        try (var q = query(c, ROSTER, room); var r = q.executeQuery()) {
+        try (var q = query(c, ROSTER, room, MAX_PLAYERS + 1); var r = q.executeQuery()) {
             while (r.next()) {
                 String id = r.getString(2);
                 Object revoked = r.getObject(3);
@@ -209,8 +234,8 @@ final class RoomVoice implements AutoCloseable {
                        CASE WHEN a.match_no IS DISTINCT FROM ? OR a.version IS DISTINCT FROM ? THEN a.private_state END
                   FROM hosted_room h JOIN room_seating s USING(room_id)
                   LEFT JOIN hosted_match a ON h.active AND a.room_id=h.room_id
-                   AND a.group_id=h.group_id AND a.match_no=h.last_match WHERE h.room_id=? AND s.capacity<=8
-                """, cached == null ? -1L : cached.match(), cached == null ? -1L : cached.version(), room);
+                   AND a.group_id=h.group_id AND a.match_no=h.last_match WHERE h.room_id=? AND s.capacity<=?
+                """, cached == null ? -1L : cached.match(), cached == null ? -1L : cached.version(), room, MAX_PLAYERS);
              var r = q.executeQuery()) {
             if (!r.next()) return List.of();
             if (!r.getBoolean(1)) {

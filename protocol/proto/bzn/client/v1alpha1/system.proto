@@ -505,6 +505,7 @@ enum VoiceKind {
   VOICE_KIND_OFFER = 3;
   VOICE_KIND_ANSWER = 4;
   VOICE_KIND_LEAVE = 5;
+  VOICE_KIND_AUDIO = 6;
 }
 
 message VoiceSignal {
@@ -517,6 +518,8 @@ message VoiceSignal {
   bool muted = 7;
   // Đề nghị dò lại đường ICE trên kết nối đang có, giữ nguyên luồng tiếng.
   bool restart = 8;
+  // Một khung IMA ADPCM mono 16 kHz, 80 ms. Chỉ dùng khi máy chủ cấp socket_audio.
+  bytes audio = 9;
 }
 
 message VoiceAccess {
@@ -527,4 +530,7 @@ message VoiceAccess {
   bool local_only = 5;
   // Thời hạn của tài khoản TURN. Máy khách xin lại khi đã dùng ba phần tư thời hạn.
   uint32 ttl_seconds = 6;
+  bool socket_audio = 7;
+  // Chỉ gồm tín hiệu hiện diện của người đang trong cùng cuộc gọi.
+  repeated VoiceSignal participants = 8;
 }

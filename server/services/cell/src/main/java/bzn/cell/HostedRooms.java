@@ -567,7 +567,7 @@ public final class HostedRooms implements AutoCloseable {
                 }
             }
         }
-        if (withVoice && view.getCapacity() <= 8) {
+        if (withVoice && view.getCapacity() <= RoomVoice.MAX_PLAYERS) {
             // Cùng điều kiện với báo hiệu: ghế đã xác nhận, còn hạn ngồi, không bị đình chỉ hoặc cấm chat trong phòng.
             var voice = RoomVoice.eligible(c, room, playing ? speakers : null);
             if (voice.contains(user)) view.addAllVoicePlayers(voice);

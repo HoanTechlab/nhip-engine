@@ -39,7 +39,7 @@ function row(room: LobbyRoom, join: (code: string, watch: boolean) => void) {
   };
   add(true);
   if (canPlay(room)) add(false);
-  item.append(avatar(Number(room.roomId) % 8), title, meta, controls);
+  item.append(avatar(Number(room.roomId) % 12), title, meta, controls);
   return item;
 }
 

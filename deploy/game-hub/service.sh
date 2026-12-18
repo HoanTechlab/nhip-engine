@@ -17,6 +17,8 @@ case "${1:?}" in
     export BZN_ROOM_DB_PASSWORD_FILE="$state/rooms" BZN_ROOM_BINDINGS="$(seq 6100 6115 | sed 's/$/:spy:0/' | paste -sd,)"
     export BZN_ROOM_NODE=games BZN_ROOM_CELL=games BZN_ROOM_REGION=games
     export BZN_ROOM_NATS_URLS="nats://$(cat "$state/token")@127.0.0.1:3091"
+    # Cụm một nút. Ưu tiên TURN khi đã có cấu hình, dùng tiếng qua WSS khi chưa có TURN.
+    export BZN_VOICE_SOCKET=1
     if [[ -f "$state/cloudflare-turn" ]]; then
        export BZN_VOICE_CLOUDFLARE_FILE="$state/cloudflare-turn"
     fi

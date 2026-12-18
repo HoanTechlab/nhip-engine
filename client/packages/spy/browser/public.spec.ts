@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { audioState, observeAudio } from "./audio-probe.js";
 
 // Cần chỉ định đích rõ ràng. Không tạo tài khoản khách bên ngoài khi chạy bộ kiểm tra mặc định.
 const origin = process.env.BZN_GAMES_QA_ORIGIN;
@@ -22,7 +23,7 @@ if (origin) {
       await mobile.goto(page.url());
       const row = mobile.locator(`[data-room="${code}"]`);
       await expect(row).toContainText("QC chủ phòng");
-      await expect(row.locator(".seat-count")).toHaveText("1/8");
+      await expect(row.locator(".seat-count")).toHaveText("1/12");
       await mobile.goto(`${page.url()}#room=${code}`);
       await expect(mobile.locator("#code")).toHaveValue(code ?? "");
       await mobile.locator("#nickname").fill("QC người xem");
@@ -30,7 +31,8 @@ if (origin) {
       await mobile.getByRole("button", { name: "Tham gia", exact: true }).click();
       await expect(mobile.locator("#chat-toggle")).toHaveText("Thảo luận");
       await expect(mobile.locator("#voice")).toBeHidden();
-      await expect(mobile.locator("#mic-test")).toBeHidden();
+      await expect(mobile.locator("#mic-test")).toHaveCount(0);
+      await expect(page.locator("#call")).toBeVisible();
       await page.locator("#chat-input").fill("Kiểm tra kênh thảo luận");
       await page.locator("#chat-input").press("Enter");
       await expect(mobile.locator("#chat-toggle b")).toHaveText("1");
@@ -84,4 +86,72 @@ if (origin) {
       await guest.close();
     }
   });
+  if (process.env.BZN_GAMES_QA_VOICE === "1") {
+    test("phòng riêng, ba máy chỉ nghe nhau sau khi bật thoại", async ({ browserName, browser, page }) => {
+      test.skip(browserName !== "chromium", "Chỉ dùng mic mô phỏng");
+      const guest = await browser.newPage({ viewport: { width: 360, height: 780 } });
+      const third = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      const peers = [page, guest, third];
+      try {
+        await Promise.all(peers.map(observeAudio));
+        await page.goto(new URL("/gian-diep/", base).href);
+        await page.locator("#nickname").fill("An");
+        await page.locator("#create").click();
+        await page.locator("#private").check();
+        await page.locator("#confirm-create").click();
+        await expect(page.locator(".privacy")).toHaveText("Riêng tư");
+        for (const peer of [guest, third]) {
+          await page.locator("#share").click();
+          await page.locator("#invite-player").click();
+          await expect(page.locator("#invite-url")).toBeVisible();
+          const ticket = await page.locator("#invite-url").inputValue();
+          await page.getByRole("button", { name: "Đóng lời mời" }).click();
+          await peer.goto(ticket);
+          await expect(peer.locator("#private-notice")).toBeVisible();
+          await peer.locator("#nickname").fill(peer === guest ? "Bình" : "Chi");
+          await peer.locator("#join-form button").click();
+          await expect(peer.locator("#call")).toBeVisible();
+          expect((await audioState(peer)).live).toBe(0);
+        }
+        await Promise.all([page, guest].map((p) => p.locator("#call").click()));
+        for (const p of [page, guest]) {
+          await expect(p.locator("#voice")).toHaveAttribute("data-connected", "1");
+          await expect.poll(async () => (await audioState(p)).packets).toBeGreaterThan(4);
+        }
+        expect(await audioState(third)).toMatchObject({ live: 0, packets: 0 });
+        if (process.env.BZN_GAMES_QA_SHOTS === "1")
+          await third.screenshot({ path: test.info().outputPath("truoc-khi-goi.png"), animations: "disabled" });
+        await third.locator("#call").click();
+        for (const p of peers) {
+          await expect(p.locator("#voice")).toHaveAttribute("data-connected", "2");
+          await expect.poll(async () => (await audioState(p)).audible).toBe(2);
+          expect((await audioState(p)).live).toBe(1);
+        }
+        if (process.env.BZN_GAMES_QA_SHOTS === "1") {
+          await page.screenshot({ path: test.info().outputPath("goi-tren-may-tinh.png"), animations: "disabled" });
+          await third.screenshot({ path: test.info().outputPath("goi-tren-dien-thoai.png"), animations: "disabled" });
+        }
+        await guest.locator("#sound").click();
+        await expect(guest.locator("#sound")).toHaveAttribute("aria-label", "Bật loa");
+        expect((await audioState(guest)).live).toBe(1);
+        await page.locator("#mic").click();
+        await expect.poll(async () => (await audioState(page)).live).toBe(0);
+        const packets = (await audioState(page)).packets;
+        await expect.poll(async () => (await audioState(page)).packets).toBeGreaterThan(packets + 2);
+        if (process.env.BZN_GAMES_QA_SHOTS === "1") {
+          await guest.screenshot({ path: test.info().outputPath("tat-loa.png"), animations: "disabled" });
+          await page.screenshot({ path: test.info().outputPath("tat-mic.png"), animations: "disabled" });
+        }
+        await Promise.all(peers.map((p) => p.locator("#hangup").click()));
+        for (const p of peers) await expect.poll(async () => (await audioState(p)).live).toBe(0);
+      } finally {
+        if (await page.locator("#invite").isVisible()) await page.keyboard.press("Escape");
+        for (const p of [third, guest, page]) {
+          if (await p.locator(".number").isVisible())
+            await p.getByRole("button", { name: "Rời phòng", exact: true }).click();
+          if (p !== page) await p.close();
+        }
+      }
+    });
+  }
 }
