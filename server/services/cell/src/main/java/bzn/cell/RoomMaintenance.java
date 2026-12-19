@@ -7,9 +7,11 @@ import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.RoomMembership;
 import bzn.protocol.client.v1alpha1.SystemOp;
 import io.nats.client.Connection;
+import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
@@ -100,18 +102,26 @@ final class RoomMaintenance implements AutoCloseable {
                     changed = true;
                 }
             }
+            var directories = new HashSet<String>();
             try (var q = query(c, """
-                    UPDATE hosted_room SET published=revision WHERE room_id IN (
-                      SELECT room_id FROM hosted_room WHERE published<>revision ORDER BY room_id
-                      LIMIT 512 FOR UPDATE SKIP LOCKED)
-                    RETURNING room_id
+                    WITH pending AS MATERIALIZED (
+                      SELECT h.room_id,h.directory_dirty,m.module_id
+                      FROM hosted_room h JOIN room_module m USING(room_id)
+                      WHERE h.published<>h.revision ORDER BY h.room_id LIMIT 512 FOR UPDATE OF h SKIP LOCKED
+                    )
+                    UPDATE hosted_room h SET published=h.revision,directory_dirty=false FROM pending p
+                    WHERE h.room_id=p.room_id RETURNING h.room_id,p.module_id,p.directory_dirty
                     """); var r = q.executeQuery()) {
                 while (r.next()) {
                     long room = r.getLong(1);
+                    if (r.getBoolean(3)) directories.add(r.getString(2));
                     bus.publish(Subjects.roomOut(room), Envelope.newBuilder().setRoom(room)
                             .setOp(SystemOp.SYSTEM_OP_ROOM_CHANGED_VALUE).build().toByteArray());
                     changed = true;
                 }
+            }
+            for (String module : directories) {
+                bus.publish(Subjects.DIRECTORY, module.getBytes(StandardCharsets.US_ASCII));
             }
             if (changed) bus.flush(Duration.ofMillis(500));
             c.commit();

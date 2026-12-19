@@ -11,6 +11,7 @@ import bzn.gateway.session.Session;
 import bzn.gateway.wire.Frames;
 import bzn.protocol.client.v1alpha1.AuthRequest;
 import bzn.protocol.client.v1alpha1.AuthResponse;
+import bzn.protocol.client.v1alpha1.DirectoryWatch;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.HelloRequest;
 import bzn.protocol.client.v1alpha1.HelloResponse;
@@ -250,6 +251,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
         return switch (op) {
             case SystemOp.SYSTEM_OP_PING_VALUE, SystemOp.SYSTEM_OP_PONG_VALUE, SystemOp.SYSTEM_OP_AUTH_VALUE,
                  SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE, SystemOp.SYSTEM_OP_LOBBY_CHAT_VALUE,
+                 SystemOp.SYSTEM_OP_DIRECTORY_WATCH_VALUE,
                  SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE, SystemOp.SYSTEM_OP_ROOM_JOIN_VALUE,
                  SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE, SystemOp.SYSTEM_OP_ROOM_SNAPSHOT_VALUE,
                  SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, SystemOp.SYSTEM_OP_CHAT_HISTORY_VALUE,
@@ -289,6 +291,7 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
                     forward(env, Subjects.LOBBY, env.getOp() == SystemOp.SYSTEM_OP_TEAM_HISTORY_VALUE, t0, null);
                 }
             }
+            case SystemOp.SYSTEM_OP_DIRECTORY_WATCH_VALUE -> onDirectoryWatch(env);
             case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE ->
                     forward(env, Subjects.LOBBY, true, t0, ok -> {
                         if (ok != null) session.watchLobby();
@@ -322,6 +325,24 @@ final class ConnectionHandler extends SimpleChannelInboundHandler<WebSocketFrame
             default -> send(Frames.error(env.getOp(), rid, env.getRoom(), ErrorCode.ERROR_CODE_INVALID_ARGUMENT,
                     "op not accepted from client", 0));
         }
+    }
+
+    private void onDirectoryWatch(Envelope env) {
+        if (env.getRoom() == 0 && env.getBody().size() <= 65) {
+            try {
+                var request = DirectoryWatch.parseFrom(env.getBody());
+                String module = request.getModuleId();
+                if (request.getUnknownFields().asMap().isEmpty()
+                        && (module.isEmpty() || Gateway.DIRECTORY_ID.matcher(module).matches())
+                        && session.watchDirectory(conn, gw.registry(), module)) {
+                    send(Frames.response(env.getOp(), env.getRid(), 0, request));
+                    return;
+                }
+            } catch (InvalidProtocolBufferException ignored) {
+                // Trả cùng một lỗi cho các yêu cầu không hợp lệ.
+            }
+        }
+        send(Frames.error(env.getOp(), env.getRid(), 0, ErrorCode.ERROR_CODE_INVALID_ARGUMENT, "invalid directory", 0));
     }
 
     private void onHello(Envelope env) {

@@ -125,3 +125,7 @@ Chỉ hiển thị lựa chọn của mình. Chờ `CLOSED` và thông báo số
 `requestExit(id, reservationId)` báo muốn rời bàn. Khi đang trong ván, bàn vẫn xử lý
 kết quả và hoàn số dư sau quyết toán. `leave()` chỉ đóng màn hình, không tự huỷ ván.
 Bản mẫu chơi một ván mỗi lần vào. Khi chơi lại phải nhận ghế mới và xác nhận mức mới.
+
+## Theo dõi phòng công khai
+
+Dùng `watchPublicRooms(conn, "spy", refresh)` của `@bzn/net` trên kết nối đã sẵn sàng. Chờ `watch.ready`, sau đó đọc danh sách bằng `publicRooms(conn, "spy")`. Khi nhận tín hiệu, đọc lại qua cùng hàm và bỏ kết quả cũ nếu đã thay danh mục hoặc tài khoản. Nếu `ready` trả về `false`, dùng cách đọc theo chu kỳ. Sau khi kết nối lại, tạo đăng ký và tải danh sách mới. Gọi `watch.stop()` khi rời sảnh. Mỗi kết nối có một đăng ký danh mục. Thông báo chỉ có mã trò và có thể mất khi gián đoạn. Không dùng thông báo để xác nhận phòng còn ghế hay cấp quyền tham gia.

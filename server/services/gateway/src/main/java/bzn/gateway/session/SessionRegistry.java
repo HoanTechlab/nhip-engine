@@ -3,6 +3,7 @@ package bzn.gateway.session;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -12,6 +13,28 @@ public final class SessionRegistry {
     private final ConcurrentMap<String, Session> sessions = new ConcurrentHashMap<>();
     /** Danh sách theo thứ tự tạo. Chỉ đọc hoặc sửa bên trong compute để giữ khóa của từng tài khoản. */
     private final ConcurrentMap<Long, List<Session>> byUser = new ConcurrentHashMap<>();
+
+    private final ConcurrentMap<String, Set<Session>> byDirectory = new ConcurrentHashMap<>();
+
+    void watch(String module, Session session) {
+        byDirectory.compute(module, (key, group) -> {
+            Set<Session> users = group == null ? ConcurrentHashMap.newKeySet() : group;
+            users.add(session);
+            return users;
+        });
+    }
+
+    void unwatch(String module, Session session) {
+        byDirectory.computeIfPresent(module, (key, group) -> {
+            group.remove(session);
+            return group.isEmpty() ? null : group;
+        });
+    }
+
+    public void directoryChanged(String module, byte[] frame) {
+        var group = byDirectory.get(module);
+        if (group != null) for (var session : group) session.sendDirectory(module, frame);
+    }
 
     public void add(Session s) {
         sessions.put(s.id, s);

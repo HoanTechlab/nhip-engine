@@ -577,3 +577,9 @@ message VoiceAccess {
   // Chỉ gồm tín hiệu hiện diện của người đang trong cùng cuộc gọi.
   repeated VoiceSignal participants = 8;
 }
+
+// Một nhóm phòng công khai cho mỗi kết nối. Mã rỗng để hủy đăng ký.
+// Thông báo chỉ yêu cầu tải lại, không mang dữ liệu phòng hay người chơi.
+message DirectoryWatch {
+  string module_id = 1;
+}

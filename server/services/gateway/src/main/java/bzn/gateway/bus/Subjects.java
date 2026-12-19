@@ -4,6 +4,7 @@ package bzn.gateway.bus;
 public final class Subjects {
 
     public static final String LOBBY_CHAT = "lobby.chat.v1";
+    public static final String DIRECTORY = "lobby.directory.v1";
     public static final String LOBBY = "lobby.commands.v1";
     public static final String PRESENCE = "lobby.presence.v1";
     public static final String WALLET_BALANCES = "wallet.balances";
