@@ -198,3 +198,17 @@ và `evenOddsPayout(winner)`. Tổng trả phải gồm phần dư. Không dùng
 Yêu cầu huỷ nội bộ qua `RoomHost.requestRoundCancellation(round)` phải chạy trên hộp thư của chủ.
 Trả về true nghĩa là đã nhận yêu cầu. Kiểm `resultRound` và `resultCancelled` sau khi ghi bền.
 Đã chốt thì phải hoàn thành phần còn lại. Mỗi lần trả tiền có biên nhận riêng.
+
+## Cố định gói luật trước khi nhận người chơi
+
+Với bản chạy cần kiểm đúng tệp đã duyệt, đặt `BZN_ROOM_RULE_PINS` ở mỗi tiến trình phòng. Dùng một mục `mã-trò:phiên-bản-luật:sha256` cho mỗi trò có trong `BZN_ROOM_BINDINGS`, cách nhau bằng dấu phẩy. Bỏ qua phòng `manual`. Ví dụ nếu bản đã duyệt của trò có mã `word-chain` là luật 1, điền giá trị SHA-256 gồm 64 chữ số thập lục phân viết thường từ bản kê phát hành vào biến `WORD_CHAIN_SHA256` rồi đặt biến sau.
+
+```bash
+export BZN_ROOM_RULE_PINS="word-chain:1:${WORD_CHAIN_SHA256}"
+```
+
+Khi bật kiểm tra, máy chủ từ chối danh mục thừa, thiếu, trùng, sai phiên bản hoặc sai mã băm. Bỏ hẳn biến để dùng lại cách khởi động cũ. Việc kiểm tra với bản đã ghi trong cơ sở dữ liệu vẫn bắt buộc trong cả hai trường hợp. Cần dùng nguồn gói đáng tin cậy. Kiểm mã băm không cách ly mã đang thực thi.
+
+Đóng gói từ điển và hàm nghiệp vụ cùng tệp JAR của trò để mọi thay đổi đều ảnh hưởng đến mã băm. Các thư viện đặt cạnh JAR không nằm trong phạm vi kiểm này. Đổi nội dung phải tăng phiên bản, kiểm khả năng đọc dữ liệu cũ và chỉ chuyển phòng trống. Khi cần quay lui, dùng quy trình chuyển gói tương thích, không thay trực tiếp tệp của ván đang mở.
+
+Máy khách mới đọc `RoomView.profile` cùng `mode` và `capacity`. Trong phòng có đồng hồ chuyển chủ, máy chủ cấp số người tối thiểu, thời hạn bắt đầu và thời điểm hết hạn thực tế. Trường `profile` có thể vắng ở máy chủ cũ. Không dùng phần hiển thị để quyết định quyền nhận vai, quyền ghi ví hay quyền vào phòng.

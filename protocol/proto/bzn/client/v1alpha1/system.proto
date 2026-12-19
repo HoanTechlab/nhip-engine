@@ -365,6 +365,15 @@ message RoomMatch {
   // Chỉ cấp cho chính người chơi khi lấy lại trạng thái.
   uint64 input_sequence = 20;
 }
+// Cấu hình đã được máy chủ chọn. Sức chứa và chế độ lấy từ RoomView.
+message RoomProfile {
+  string module_id = 1;
+  uint32 rules_version = 2;
+  // Bằng 0 nếu nhóm không bật cơ chế chủ tự sẵn sàng và chuyển quyền theo hạn.
+  uint32 minimum_players = 3;
+  uint32 host_start_seconds = 4;
+}
+
 message RoomView {
   uint64 room_id = 1;
   uint64 host = 2;
@@ -392,6 +401,7 @@ message RoomView {
   uint64 last_notice_id = 22;
   // Mốc máy chủ chuyển quyền bắt đầu. Bằng 0 khi chưa đủ điều kiện hoặc đang chơi.
   uint64 start_deadline_ms = 23;
+  RoomProfile profile = 24;
 }
 message RoomMembership {
   string membership_id = 1;

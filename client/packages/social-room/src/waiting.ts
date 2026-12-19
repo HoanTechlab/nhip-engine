@@ -135,7 +135,9 @@ export function waitingRoom(s: RoomScreen, options: WaitingOptions) {
   const canStart = view.startDeadlineMs > 0n;
   const waiting = wrap("panel welcome");
   const result = s.result;
-  const { minimumPlayers, startSeconds, autoPlayers } = options;
+  const { autoPlayers } = options;
+  const minimumPlayers = view.profile?.minimumPlayers || options.minimumPlayers;
+  const startSeconds = view.profile?.hostStartSeconds || options.startSeconds;
   if (result) options.result(s, waiting, result);
   else {
     waiting.append(

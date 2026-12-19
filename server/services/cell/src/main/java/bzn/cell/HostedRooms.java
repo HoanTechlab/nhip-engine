@@ -21,6 +21,7 @@ import bzn.protocol.client.v1alpha1.RoomMatch;
 import bzn.protocol.client.v1alpha1.RoomMember;
 import bzn.protocol.client.v1alpha1.RoomOperation;
 import bzn.protocol.client.v1alpha1.RoomRole;
+import bzn.protocol.client.v1alpha1.RoomProfile;
 import bzn.protocol.client.v1alpha1.RoomView;
 import bzn.protocol.client.v1alpha1.StateReceipt;
 import bzn.protocol.client.v1alpha1.SystemOp;
@@ -178,8 +179,9 @@ public final class HostedRooms implements AutoCloseable {
                                 host_start_min=CASE WHEN h.season='' AND NOT EXISTS(
                                     SELECT FROM duel_table t WHERE t.room_id=h.room_id) THEN nullif(?,0) END
                             WHERE room_id=? AND bzn_hosted_lock(room_id)
-                            """, notices, minimum, room)) {
-                        q.executeUpdate();
+                              AND (?=0 OR ? BETWEEN 2 AND (SELECT capacity FROM room_seating WHERE room_id=h.room_id))
+                            """, notices, minimum, room, minimum, minimum)) {
+                        if (q.executeUpdate() != 1 && minimum > 0) return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
                     }
                 }
                 try (var q = query(c, "SELECT bzn_hosted_act(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -487,12 +489,19 @@ public final class HostedRooms implements AutoCloseable {
                 SELECT h.host_id,h.idle_seconds,h.invite_only,s.capacity,h.last_match,
                        EXISTS(SELECT FROM duel_table WHERE room_id=h.room_id),h.season,
                        h.team_count,h.replay_days,h.active,h.last_notice_id,
-                       floor(extract(epoch FROM h.start_deadline)*1000)::bigint
+                       floor(extract(epoch FROM h.start_deadline)*1000)::bigint,h.host_start_min
                 FROM hosted_room h JOIN room_seating s USING(room_id) WHERE h.room_id=?
                 """, room); var r = q.executeQuery()) {
             r.next();
             playing = r.getBoolean(10);
             if (!history) view.setLastNoticeId(r.getLong(11)).setStartDeadlineMs(r.getLong(12));
+            if (!history && game != null) {
+                int minimum = r.getInt(13);
+                // Cùng chính sách với đồng hồ tại V29. Không gửi dữ liệu riêng hay danh mục từ.
+                view.setProfile(RoomProfile.newBuilder().setModuleId(game.module())
+                        .setRulesVersion(game.rules().version()).setMinimumPlayers(minimum)
+                        .setHostStartSeconds(minimum > 0 ? 45 : 0));
+            }
             view.setHost(r.getLong(1)).setIdleSeconds(r.getInt(2)).setInviteOnly(r.getBoolean(3))
                     .setCapacity(r.getInt(4)).setLastMatch(r.getLong(5)).setWallet(r.getBoolean(6))
                     .setSeason(r.getString(7)).setMode(mode(r.getBoolean(6), r.getString(7)))

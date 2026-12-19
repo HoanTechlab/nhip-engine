@@ -97,6 +97,7 @@ final class RoomCatalog {
             throw new IllegalArgumentException("Cấu hình đồng thời BZN_ROOM_IDS và BZN_ROOM_BINDINGS");
         }
         String entries = explicit == null ? legacyBindings(env) : explicit;
+        var expected = RulePins.parse(env.get(PREFIX + "RULE_PINS"));
         var random = new SecureRandom();
         for (String item : entries.split(",", -1)) {
             String[] fields = item.strip().split(":", -1);
@@ -117,9 +118,15 @@ final class RoomCatalog {
                     throw new IllegalArgumentException("Thiếu module cho phòng " + room + ": " + id);
                 }
                 sha = hashes.computeIfAbsent(module.getClass(), RulePackage::inspect);
+                expected.checkPackage(id, sha);
                 String setting = PREFIX + id.toUpperCase(Locale.ROOT).replace('-', '_') + "_BET_MS";
                 long duration = Long.parseLong(env.getOrDefault(setting, "12000"));
                 rules = Objects.requireNonNull(module.create(new GameModule.Context(room, random::nextInt, duration)));
+                expected.checkVersion(id, rules.version());
+                if (rules instanceof StateRules.HostStart policy
+                        && (policy.minimumPlayers() < 2 || policy.minimumPlayers() > 256)) {
+                    throw new IllegalArgumentException("Số người tối thiểu không hợp lệ cho phòng " + room);
+                }
             }
             if (rules != null && !Objects.equals(rules.getClass().getProtectionDomain().getCodeSource(),
                     registry.get(id).getClass().getProtectionDomain().getCodeSource())) {
@@ -132,6 +139,7 @@ final class RoomCatalog {
             }
             bindings.put(room, binding);
         }
+        expected.checkUsed();
     }
 
     /** Đọc cấu hình lab đời đầu, kể cả khi module được yêu cầu bị thiếu trong classpath. */
