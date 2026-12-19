@@ -202,7 +202,7 @@ async function start() {
     urls: init.urls,
     autoSyncBalances: false,
     environment: trial ? "spy-trial" : "spy",
-    clientVersion: "spy-5",
+    clientVersion: `spy-${SPY_RULES_VERSION}`,
     platform: "web",
     getToken: init.getToken,
   });

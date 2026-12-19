@@ -40,4 +40,4 @@ export function move(
   return room.playTurn(match, createActionId(connection.serverNow()), code, new TextEncoder().encode(data));
 }
 
-export const SPY_RULES_VERSION = 5;
+export const SPY_RULES_VERSION = 6;

@@ -136,14 +136,15 @@ class SpyRulesTest {
         assertThat(board().getPhase()).isEqualTo(PHASE_VOTE);
         assertThat(board().getReadyToVoteCount()).isZero();
         assertThatIllegalArgumentException().isThrownBy(() -> ready(22));
-        assertThat(rules.version()).isEqualTo(5);
+        assertThat(rules.version()).isEqualTo(6);
         assertThat(rules.minimumPlayers()).isEqualTo(3);
         assertThat(rules.readsVersion(1)).isTrue();
         assertThat(rules.readsVersion(2)).isTrue();
         assertThat(rules.readsVersion(3)).isTrue();
         assertThat(rules.readsVersion(4)).isTrue();
         assertThat(rules.readsVersion(5)).isTrue();
-        assertThat(rules.readsVersion(6)).isFalse();
+        assertThat(rules.readsVersion(6)).isTrue();
+        assertThat(rules.readsVersion(7)).isFalse();
     }
 
     @Test
