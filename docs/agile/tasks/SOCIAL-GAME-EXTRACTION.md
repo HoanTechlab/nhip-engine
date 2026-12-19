@@ -1,6 +1,8 @@
 # Kế hoạch tách khung game nhóm
 
-**Đề xuất ngày 19/12/2026.** Đầu vào là Gián Điệp luật 5. [Phân tích kiến trúc](../architecture/SOCIAL-GAME-ENGINE.md) · [Quyết định 0073](../architecture/decisions/0073-social-game-engine.md). Tất cả công việc trong bảng dưới đây là kế hoạch. Chưa đổi giao thức, dữ liệu hay phiên bản đang chạy.
+**Đề xuất ngày 19/12/2026.** Đầu vào là Gián Điệp luật 5. [Phân tích kiến trúc](../architecture/SOCIAL-GAME-ENGINE.md) · [Quyết định 0073](../architecture/decisions/0073-social-game-engine.md).
+
+**SG-01 đã làm một phần.** [Mẫu Nối Từ](../../ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ) đã chạy từ gói luật ngoài, dùng lại phòng, mời, ghế, trò chuyện và đồng hồ. [Biên bản đợt 1](../sprints/NHIP-ENGINE-2026-12-19.md) ghi rõ các ca đã kiểm. Còn bộ đối chứng Gián Điệp luật 5, tình huống đêm kín và số đo từ tạo nhóm tới vào ván. SG-02 đến SG-09 vẫn ở bước kế hoạch.
 
 ## Mục tiêu giao hàng
 

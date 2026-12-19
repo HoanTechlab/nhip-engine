@@ -8,6 +8,8 @@ Mỗi chu kỳ dài hai tuần theo [quy trình hiện tại](../README.md). Cá
 
 ## Đợt 1 · Thương hiệu, hai mã tiền và sảnh nhiều trò
 
+Đã kiểm [NH-01 đến NH-04 trên máy thử](../sprints/NHIP-ENGINE-2026-12-19.md). [Mẫu Nối Từ](../../ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ) cung cấp một phần bằng chứng cho SG-01. Phạm vi 1.0 vẫn theo các điều kiện phát hành bên dưới.
+
 | Việc và người phụ trách | Phụ thuộc và phạm vi | Nghiệm thu và bằng chứng cần thu |
 |---|---|---|
 | NH-01 · Quản lý sản phẩm và vận hành | [Tên đã chốt](../architecture/decisions/0077-nhip-engine.md). Kho riêng, hướng dẫn, bản thử và tên dự án | Git dùng danh tính riêng ngay cả khi bỏ cấu hình toàn máy. Dựng sạch, mở sảnh thử thấy Nhip Engine. Mật Hội và mã gói cũ còn hoạt động |
