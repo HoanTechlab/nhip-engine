@@ -1,5 +1,5 @@
 import { AppShell, type OpenRoom } from "@bzn/app-shell";
-import { createActionId, GatewayError, RoundKit, StateRoom, TableKit } from "@bzn/net";
+import { createActionId, currencyLabel, GatewayError, RoundKit, StateRoom, TableKit } from "@bzn/net";
 import { browserLifecycle } from "@bzn/platform";
 import { Currency, ErrorCode, RoomAvailability, type RoundView, type SeatSnapshot } from "@bzn/protocol";
 import { effect, signal } from "@bzn/state";
@@ -92,10 +92,15 @@ async function start() {
         : type === "state"
           ? tr("Bộ đếm", "Counter")
           : tr("Ván chung", "Shared round");
+  const unit = (code: Currency) => currencyLabel(shell.currencies.get(), code, locale.get()).symbol;
+  const label = (code: Currency) => {
+    const { name, symbol, icon } = currencyLabel(shell.currencies.get(), code, locale.get());
+    return (icon ? `${icon} ` : "") + name + (name === symbol ? "" : ` (${symbol})`);
+  };
   const actions = new Set<bigint>();
   function panel(handle: OpenRoom) {
     const { id, client } = handle;
-    if (client instanceof TableKit) return tablePanel(shell, handle, client, el("open"), tr, problem);
+    if (client instanceof TableKit) return tablePanel(shell, handle, client, el("open"), tr, unit, problem);
     const view = node("article");
     view.dataset.room = String(id);
     const top = node("div", "", "row");
@@ -126,7 +131,8 @@ async function start() {
           if (client instanceof RoundKit) {
             if (!displayed) throw new Error("Đang đọc ván");
             await client.submit(displayed, { selection: 0, amount: BigInt(10), currency: Currency.VIN });
-            message("Đã giữ 10 VIN cho ván này.", "10 VIN held for this round.");
+            const symbol = unit(Currency.VIN);
+            message(`Đã giữ 10 ${symbol} cho ván này.`, `10 ${symbol} held for this round.`);
           } else if (client instanceof StateRoom) {
             const snap = await client.state();
             await client.command(createActionId(shell.serverNow()), BigInt(snap.version), 1, Uint8Array.of(1));
@@ -136,7 +142,7 @@ async function start() {
               currency: Currency.VIN,
               parameters: Uint8Array.of(2),
             });
-            outcome.textContent = `+${units(BigInt(receipt.payout), locale.get())} VIN`;
+            outcome.textContent = `+${units(BigInt(receipt.payout), locale.get())} ${unit(Currency.VIN)}`;
           }
           await update();
         } finally {
@@ -240,7 +246,8 @@ async function start() {
     const labels = effect(() => {
       title.textContent = `${roomName(client instanceof StateRoom ? "state" : client instanceof RoundKit ? "round" : "instant")} · ${id}`;
       leave.textContent = tr("Rời phòng", "Leave");
-      submit.textContent = client instanceof StateRoom ? tr("Tăng 1", "Add 1") : tr("Chơi 10 VIN", "Play 10 VIN");
+      submit.textContent =
+        client instanceof StateRoom ? tr("Tăng 1", "Add 1") : tr("Chơi 10 ", "Play 10 ") + unit(Currency.VIN);
     });
     const chat = chatPanel(shell, handle.conversation, view, tr, problem);
     void update().catch(problem);
@@ -274,7 +281,7 @@ async function start() {
     const page = ++request;
     find.disabled = true;
     more.hidden = true;
-    const currency = selector.value === "XU" ? Currency.XU : Currency.VIN;
+    const currency = selector.value === "2" ? Currency.XU : Currency.VIN;
     try {
       const result = await shell.lobby.walletHistory(currency, reference.value.trim(), cursor);
       if (page !== request || !shell.session.online.get()) return;
@@ -283,7 +290,7 @@ async function start() {
         const amount = BigInt(item.amount);
         const line = node("li");
         line.append(
-          node("strong", `${(amount > BigInt(0) ? "+" : "") + units(amount, locale.get())} ${Currency[currency]}`),
+          node("strong", `${(amount > BigInt(0) ? "+" : "") + units(amount, locale.get())} ${unit(currency)}`),
           node("span", when),
           node("code", item.transactionId),
         );
@@ -319,6 +326,7 @@ async function start() {
   };
   const cleanup = [
     effect(() => {
+      for (const option of selector.options) option.textContent = label(Number(option.value));
       const header = history.querySelector("summary") as HTMLElement;
       header.textContent = tr("Lịch sử giao dịch đã ghi sổ", "Posted transactions");
       reference.placeholder = tr("Mã giao dịch hoặc mã lệnh", "Transaction or action ID");
@@ -340,7 +348,7 @@ async function start() {
           const stake = BigInt(pot.stake);
           const tier = stake ? ` · ${units(stake, locale.get())}` : "";
           const amount = units(BigInt(pot.amount), locale.get());
-          return node("span", `${tr("Hũ ", "Jackpot ") + name + tier} · ${amount} ${Currency[pot.currency]}`);
+          return node("span", `${tr("Hũ ", "Jackpot ") + name + tier} · ${amount} ${unit(pot.currency)}`);
         }),
       );
     }),
@@ -361,7 +369,7 @@ async function start() {
           const card = node("article");
           card.id = Currency[currency];
           card.append(
-            node("small", `${Currency[currency]} · ${tr("KHẢ DỤNG", "AVAILABLE")}`),
+            node("small", `${label(currency)} · ${tr("KHẢ DỤNG", "AVAILABLE")}`),
             node("strong", value.available),
             node(
               "p",
@@ -404,7 +412,7 @@ async function start() {
             tr("Tìm ghế · ", "Find seat · ") +
             room.gameName +
             (group.currency
-              ? ` · ${group.stake} ${Currency[group.currency]}${tr(" · Vào bàn ", " · Buy-in ")}${group.buyIn}${tr(" · Phí ", " · Fee ")}${group.fee}`
+              ? ` · ${group.stake} ${unit(group.currency)}${tr(" · Vào bàn ", " · Buy-in ")}${group.buyIn}${tr(" · Phí ", " · Fee ")}${group.fee}`
               : tr(" · Miễn phí", " · Free"));
           const find = button(
             label,

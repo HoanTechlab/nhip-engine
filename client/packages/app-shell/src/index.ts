@@ -3,6 +3,7 @@ import {
   type AppConfig,
   Connection,
   type ConnectionOptions,
+  type CurrencyInfo,
   defaultTimers,
   HostedRoom,
   InstantKit,
@@ -71,6 +72,9 @@ export class AppShell {
   readonly session = new SessionStore();
   private readonly listing = signal<LobbySnapshot | undefined>(undefined);
   readonly directory: ReadSignal<LobbySnapshot | undefined> = this.listing;
+  // Nhãn công khai còn hiệu lực khi mất kết nối. Chỉ thay toàn bộ sau khi tải đủ các trang.
+  private readonly currencyRows = signal<readonly CurrencyInfo[]>([]);
+  readonly currencies: ReadSignal<readonly CurrencyInfo[]> = this.currencyRows;
   private readonly pots = signal<readonly JackpotBalance[]>([]);
   readonly jackpots: ReadSignal<readonly JackpotBalance[]> = this.pots;
   private potsTimer: unknown;
@@ -195,6 +199,7 @@ export class AppShell {
       .list()
       .then((snapshot) => {
         if (!this.closed && this.session.online.get()) {
+          this.currencyRows.set(snapshot.currencies ?? []);
           this.listing.set(snapshot);
           this.showPots(this.pots.get());
         }
@@ -341,6 +346,7 @@ export class AppShell {
     this.timers.clearTimeout(this.timer);
     void this.games.close().catch(() => undefined);
     this.clearLobby();
+    this.currencyRows.set([]);
     this.connection.signOut();
     for (const off of this.cleanup) off();
   }

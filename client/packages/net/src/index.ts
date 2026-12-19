@@ -11,6 +11,7 @@ export {
   PROTOCOL_VERSION,
   type ResyncedEvent,
 } from "./connection.js";
+export { type CurrencyInfo, currencyLabel } from "./currency-display.js";
 export * from "./errors.js";
 export { InstantRoom, RoundRoom, StateRoom } from "./game-client.js";
 export { HostedRoom, invitationLink, parseInvitationLink, RankedQueue } from "./hosted-room.js";

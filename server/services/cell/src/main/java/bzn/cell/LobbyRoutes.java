@@ -2,6 +2,7 @@ package bzn.cell;
 
 import bzn.core.time.Clock;
 import bzn.gateway.bus.Subjects;
+import bzn.protocol.client.v1alpha1.CurrencyDisplay;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.LobbyListRequest;
 import bzn.protocol.client.v1alpha1.LobbyListResponse;
@@ -18,6 +19,7 @@ import io.nats.client.Dispatcher;
 import io.nats.client.Message;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
 import javax.sql.DataSource;
 
 /** Một người có thể có nhiều phiên. Chỉ gateway xác thực mới đặt các header nội bộ. */
@@ -61,6 +63,7 @@ public final class LobbyRoutes implements AutoCloseable {
     private final HostedRooms hosted;
     // Tối đa 7 kết nối đồng thời cho sảnh, còn 5 trong nhóm 12 của RoomMain.
     private final LobbyPages catalog;
+    private final List<CurrencyDisplay> currencies;
     private final LobbyJobs chat = new LobbyJobs("chat", 4, 320, 64);
     private final LobbyJobs seats = new LobbyJobs("seats", 2, 128, 64);
     // Báo hiệu thoại không chờ chat hay ghế. Khóa theo người nên tín hiệu của một máy vẫn giữ thứ tự.
@@ -83,6 +86,7 @@ public final class LobbyRoutes implements AutoCloseable {
 
     private LobbyRoutes(Connection nats, DataSource db, Clock clock, java.util.Map<Long, HostedRooms.Binding> matches,
                         boolean local) {
+        currencies = CurrencyCatalog.parse(System.getenv("BZN_CURRENCY_DISPLAY"));
         this.nats = nats;
         voice = new RoomVoice(matches, clock, local);
         // Tối đa tám luồng chờ cấp quyền từ xa, vẫn còn hai luồng xử lý báo hiệu.
@@ -182,6 +186,7 @@ public final class LobbyRoutes implements AutoCloseable {
     private Envelope list(long after) throws SQLException {
         var counts = presence.counts(clock.nanos());
         var result = LobbyListResponse.newBuilder().setOnlinePlayers(counts.online());
+        if (after == 0) result.addAllCurrencies(currencies);
         try (var c = db.getConnection(); var query = c.prepareStatement(LIST)) {
             query.setQueryTimeout(2);
             query.setLong(1, after);

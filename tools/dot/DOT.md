@@ -2,7 +2,7 @@
 
 **Dot hãy tự kiểm tra môi trường, chạy thử trọn một ván rồi mở sảnh riêng cho người dùng.** Làm lần lượt các bước dưới đây. Báo kết quả thực đo và đường dẫn thật có thể mở. Nếu chỉ kiểm thử được phần máy chủ, ghi rõ phần nào chưa chạy.
 
-Đây là bản thử độc lập cho hai người chơi và bốn phòng. Ví dùng VIN và XU giả lập. Mỗi lần chạy tạo mới cơ sở dữ liệu, khóa và phiên. Không nhập tài khoản, tiền hay dữ liệu thật. Không kết nối tới hệ thống đang vận hành.
+Đây là bản thử độc lập cho hai người chơi và bốn phòng. Ví dùng hai loại tiền thử, mặc định là VIN và XU. Khi chạy sảnh có thể đặt biến `BZN_CURRENCY_DISPLAY` thành `1|Vàng|Gold|G|🪙;2|Ngọc|Gems|N|💎` để đổi nhãn. Phần kiểm sổ vẫn dùng mã gốc. Mỗi lần chạy tạo mới cơ sở dữ liệu, khóa và phiên. Không nhập tài khoản, tiền hay dữ liệu thật. Không kết nối tới hệ thống đang vận hành.
 
 ## 1. Kiểm tra nơi chạy
 

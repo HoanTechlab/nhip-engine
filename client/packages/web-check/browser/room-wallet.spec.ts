@@ -127,3 +127,50 @@ test("hai người chơi một ván kín và nhận đúng số tiền trên hai
     await h.stop();
   }
 });
+
+test("hai mã đổi nhãn từ máy chủ, giữ đúng ví qua đổi trò và đăng nhập lại", async ({ page }) => {
+  test.setTimeout(240_000);
+  const previous = process.env.BZN_CURRENCY_DISPLAY;
+  let h: Harness;
+  try {
+    process.env.BZN_CURRENCY_DISPLAY = "2|Ngọc|Gems|N|💎;1|Vàng|Gold|G|🪙";
+    h = await Harness.start("round");
+  } finally {
+    if (previous === undefined) delete process.env.BZN_CURRENCY_DISPLAY;
+    else process.env.BZN_CURRENCY_DISPLAY = previous;
+  }
+  let web: Awaited<ReturnType<typeof serveDist>> | undefined;
+  try {
+    web = await serveDist(h);
+    await page.setViewportSize({ width: 375, height: 740 });
+    await page.goto(`${web.origin}/lobby.html`);
+    await expect(page.locator("#VIN small")).toContainText("🪙 Vàng (G)");
+    await expect(page.locator("#XU small")).toContainText("💎 Ngọc (N)");
+    await expect(page.locator("#quick")).toContainText("10 G");
+    await page.locator("#catalog button").first().click();
+    await page.getByRole("button", { name: "Chơi 10 G" }).click();
+    await expect(page.locator("#VIN strong")).toHaveText("990");
+    await expect(page.locator("#VIN p")).toContainText("10");
+    await page.reload();
+    await expect(page.locator("#VIN small")).toContainText("Vàng");
+    await expect(page.locator("#VIN p")).toContainText("10");
+    await page.locator("#lang").click();
+    await expect(page.locator("#VIN small")).toContainText("Gold (G)");
+    await expect(page.locator("#XU small")).toContainText("Gems (N)");
+    await page.locator("#catalog button").nth(2).click();
+    await page.getByRole("button", { name: "Play 10 G" }).last().click();
+    await expect(page.locator("#VIN strong")).toHaveText("982");
+    await expect(page.locator("#XU strong")).toHaveText("80");
+    await expect(page.locator("#jackpots")).toContainText("1 G");
+    await page.locator("#history summary").click();
+    await expect(page.locator("#history strong").first()).toContainText(" G");
+    await page.locator("#history select").selectOption("2");
+    await expect(page.locator("#history strong")).toHaveText("+80 N");
+    await expect(page.locator("#history option").last()).toContainText("Gems (N)");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await h.roundLedger()).toMatchObject({ holds: 1, held: 10, errors: 0 });
+  } finally {
+    web?.server.close();
+    await h.stop();
+  }
+});

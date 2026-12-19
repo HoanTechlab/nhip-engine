@@ -1,6 +1,6 @@
 import type { AppShell, OpenRoom } from "@bzn/app-shell";
 import { createActionId, type TableKit } from "@bzn/net";
-import { Currency, type SeatSnapshot, TablePhase, type TableView } from "@bzn/protocol";
+import { type Currency, type SeatSnapshot, TablePhase, type TableView } from "@bzn/protocol";
 import { effect, signal } from "@bzn/state";
 
 import { chatPanel } from "./chat.js";
@@ -13,6 +13,7 @@ export function tablePanel(
   client: TableKit,
   parent: HTMLElement,
   tr: Translate,
+  currencyUnit: (code: Currency) => string,
   problem: (e: unknown) => void,
 ) {
   const card = document.createElement("article");
@@ -93,7 +94,7 @@ export function tablePanel(
       return;
     }
     const { view, seats } = state;
-    const unit = ` ${Currency[view.currency]}`;
+    const unit = ` ${currencyUnit(view.currency)}`;
     terms.textContent =
       tr("Ký quỹ ", "Buy-in ") +
       view.buyIn +
