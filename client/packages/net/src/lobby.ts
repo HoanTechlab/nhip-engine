@@ -5,6 +5,7 @@ import {
   ChatHistorySchema,
   ChatModerationSchema,
   type Currency,
+  DirectoryWatchSchema,
   type JackpotSnapshot,
   JackpotSnapshotSchema,
   LobbyListRequestSchema,
@@ -83,6 +84,37 @@ export async function publicRooms(connection: Connection, moduleId: string): Pro
     moduleId,
   );
   return rooms;
+}
+
+/** Một kết nối chỉ theo dõi một nhóm. Đăng ký trước khi đọc trang đầu để khép khoảng trống. */
+const active = new WeakMap<Connection, () => void>();
+export function watchPublicRooms(connection: Connection, moduleId: string, changed: () => void) {
+  if (!/^[a-z][a-z0-9-]{0,62}$/.test(moduleId)) throw new Error("Mã trò không hợp lệ");
+  active.get(connection)?.();
+  const owner = connection.pendingOwner?.userId;
+  if (!owner) throw new Error("Chưa xác thực người chơi");
+  const set = (moduleId: string) =>
+    connection.requestMessage(SystemOp.DIRECTORY_WATCH, DirectoryWatchSchema, { moduleId }, DirectoryWatchSchema);
+  const listening = () => active.get(connection) === stop && connection.pendingOwner?.userId === owner;
+  const off = connection.subscribeMessage(SystemOp.DIRECTORY_CHANGED, DirectoryWatchSchema, (msg, envelope) => {
+    if (listening() && BigInt(envelope.room) === BigInt(0) && msg.moduleId === moduleId) changed();
+  });
+  const offline = connection.on("state", ({ state }) => {
+    if (state !== "ready") stop();
+  });
+  function stop() {
+    if (active.get(connection) !== stop) return;
+    active.delete(connection);
+    off();
+    offline();
+    if (connection.state === "ready") void set("").catch(() => {});
+  }
+  active.set(connection, stop);
+  const ready = set(moduleId).then(
+    (ack) => listening() && ack.moduleId === moduleId,
+    () => false,
+  );
+  return { ready, stop, listening };
 }
 
 /** Kênh chữ của một game độc lập hoặc của sảnh đã xác thực cấu hình. */

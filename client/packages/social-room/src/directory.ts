@@ -1,4 +1,4 @@
-import { type Connection, publicRooms } from "@bzn/net";
+import { type Connection, publicRooms, watchPublicRooms } from "@bzn/net";
 import { type LobbyRoom, RoomAvailability } from "@bzn/protocol";
 import { avatar } from "./art.js";
 
@@ -99,7 +99,24 @@ export function directory(
       emptyAction.onclick = () => byId("create").click();
     }
   }
+  let subscription: ReturnType<typeof watchPublicRooms> | undefined;
+  let streaming = false,
+    dirty = false,
+    destroyed = false;
+  let next: number | undefined;
+  const schedule = (delay: number) => {
+    window.clearTimeout(next);
+    if (!destroyed) next = window.setTimeout(refresh, delay);
+  };
+  const changed = () => {
+    if (loading) dirty = true;
+    else schedule(100);
+  };
   const reset = () => {
+    window.clearTimeout(next);
+    subscription?.stop();
+    subscription = undefined;
+    streaming = dirty = false;
     version++;
     rooms = undefined;
     status.hidden = true;
@@ -108,11 +125,21 @@ export function directory(
     select("all");
   };
   async function refresh() {
-    if (loading || byId("home").hidden || document.hidden || conn.state !== "ready") return;
+    if (destroyed || loading || byId("home").hidden || conn.state !== "ready") return;
+    if (document.hidden) return schedule(6000);
+    window.clearTimeout(next);
+    dirty = false;
     const id = version;
     loading = true;
     reload.setAttribute("aria-busy", "true");
     try {
+      if (!subscription?.listening()) {
+        const watch = watchPublicRooms(conn, moduleId, changed);
+        subscription = watch;
+        const enabled = await watch.ready;
+        if (version !== id) return;
+        streaming = enabled;
+      }
       const result = await publicRooms(conn, moduleId);
       if (version !== id) return;
       rooms = result
@@ -132,17 +159,19 @@ export function directory(
         loading = false;
         reload.removeAttribute("aria-busy");
         render();
+        // Ảnh định kỳ bù tin mất và những thay đổi hạ tầng không phát tín hiệu phòng.
+        schedule(dirty ? 100 : streaming && rooms ? 30000 : 6000);
       }
     }
   }
   for (const tab of tabs) tab.onclick = () => select(tab.dataset.filter ?? "all");
   reload.onclick = refresh;
-  const timer = window.setInterval(refresh, 6000);
+
   return {
     refresh,
     reset,
     destroy() {
-      window.clearInterval(timer);
+      destroyed = true;
       reset();
       reload.onclick = emptyAction.onclick = null;
       for (const tab of tabs) tab.onclick = null;

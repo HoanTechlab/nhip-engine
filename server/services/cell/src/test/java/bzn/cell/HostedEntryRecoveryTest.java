@@ -118,6 +118,21 @@ final class HostedEntryRecoveryTest {
                     assertThat(check.next()).isTrue();
                     assertThat(check.getString(1)).isEqualTo("Cũ");
                 }
+                // Hai lần đổi ngược nhau giữa hai lần phát vẫn phải gỡ ảnh mà khách đã đọc ở giữa.
+                q.executeUpdate("UPDATE hosted_room SET directory_dirty=false,published=revision WHERE room_id=1");
+                q.executeUpdate("UPDATE hosted_room SET invite_only=true,revision=revision+1 WHERE room_id=1");
+                q.executeUpdate("UPDATE hosted_room SET invite_only=false,revision=revision+1 WHERE room_id=1");
+                try (var check = q.executeQuery("SELECT directory_dirty FROM hosted_room WHERE room_id=1")) {
+                    check.next();
+                    assertThat(check.getBoolean(1)).isTrue();
+                }
+                q.executeUpdate("UPDATE hosted_room SET invite_only=true,revision=revision+1 WHERE room_id=1");
+                q.executeUpdate("UPDATE hosted_room SET directory_dirty=false,published=revision WHERE room_id=1");
+                q.executeUpdate("UPDATE hosted_room SET revision=revision+1 WHERE room_id=1");
+                try (var check = q.executeQuery("SELECT directory_dirty FROM hosted_room WHERE room_id=1")) {
+                    check.next();
+                    assertThat(check.getBoolean(1)).isFalse();
+                }
                 var games = Map.of(2L, new HostedRooms.Binding("counter", null, new Counter()));
                 var create = open("An");
                 var enter = open("Bình");

@@ -77,6 +77,32 @@ public final class Session {
     private long seq;
     private Outbound out;
     private boolean watchingLobby;
+    private SessionRegistry directoryIndex;
+    private String directory = "";
+
+    /** Chỉ socket hiện hành được thay đăng ký. Không phát lại tín hiệu của kết nối cũ. */
+    public synchronized boolean watchDirectory(Outbound source, SessionRegistry index, String module) {
+        if (closed || out == null || out != source) return false;
+        if (!directory.equals(module)) {
+            forgetDirectory();
+            if (!module.isEmpty()) {
+                directory = module;
+                directoryIndex = index;
+                index.watch(module, this);
+            }
+        }
+        return true;
+    }
+
+    private void forgetDirectory() {
+        if (directoryIndex != null) directoryIndex.unwatch(directory, this);
+        directoryIndex = null;
+        directory = "";
+    }
+
+    synchronized void sendDirectory(String module, byte[] frame) {
+        if (!closed && out != null && directory.equals(module)) out.send(frame);
+    }
 
     public synchronized void watchLobby() {
         watchingLobby = true;
@@ -188,6 +214,7 @@ public final class Session {
         if (lastSeq < seq) {
             ring.replayFrom(lastSeq + 1, newOut::send);
         }
+        forgetDirectory();
         Outbound old = out;
         out = newOut;
         detachedAtNanos = 0;
@@ -200,6 +227,7 @@ public final class Session {
     /** Kết nối rớt: giữ phiên để resume. Bỏ qua nếu kết nối đã bị thay (resume sang kết nối khác). */
     public synchronized void detach(Outbound o) {
         if (out == o) {
+            forgetDirectory();
             out = null;
             detachedAtNanos = clock.nanos();
         }
@@ -221,6 +249,7 @@ public final class Session {
     /** Đóng phiên (hết hạn lưu hoặc bị đá); sự kiện đến sau đó bị bỏ. */
     public synchronized Outbound close() {
         closed = true;
+        forgetDirectory();
         joining.clear();
         Outbound o = out;
         out = null;

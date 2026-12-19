@@ -123,6 +123,22 @@ Máy chủ loại phòng riêng đang có chủ hoặc đang chơi khỏi kết 
 
 Game độc lập dùng `publicRooms(connection, "spy")` của `@bzn/net` để lấy các phòng công khai đã có chủ qua mọi trang. Mỗi yêu cầu mang cùng `public_module_id` và mã phòng cuối của trang trước. Máy chủ lọc theo trò, chủ và quyền công khai trước khi lấy tối đa 50 phòng. Chỉ gộp các yêu cầu đang chờ có cùng mã trò và con trỏ. Bỏ trống mã để đọc sảnh chung bằng `Lobby.list()`. Thư viện vẫn kiểm lại từng phòng khi gặp máy chủ cũ không biết trường mới. Mỗi lần làm mới hoặc kết nối lại bắt đầu từ trang đầu. Ứng dụng lọc tiếp theo dải phòng và trạng thái phục vụ. Máy chủ kiểm tra lại quyền vào phòng và giành ghế cho từng yêu cầu kể cả khi danh sách vừa thay đổi.
 
+Trên phiên đã xác thực, dùng [đăng ký danh mục](ENGINE-SDK.md#theo-dõi-phòng-công-khai) để nhận thông báo theo trò và đọc lại danh sách công khai. Cổng chỉ giữ một nhóm đang xem cho mỗi kết nối. Hủy đăng ký khi vào phòng. Không dùng danh sách đang hiển thị để cấp ghế.
+
+Với phòng chơi vui có `StateRules.HostStart`, ứng dụng mới dùng [thao tác cấp phòng và ghế](agile/architecture/decisions/0079-social-entry.md). Ví dụ này chỉ áp dụng cho nhóm phòng Gián Điệp đã nâng lên luật 6. Mã phiên bản và phạm vi phòng lấy từ cấu hình của ứng dụng. Để vào phòng sẵn có, thêm `roomId` và vé `ticket` nếu cần. Khi mất phản hồi, dùng lại toàn bộ đối tượng yêu cầu kể cả `requestId`. Không tự tạo qua lệnh cũ.
+
+```ts
+import { createActionId, HostedRoom } from "@bzn/net";
+
+const open = {
+  requestId: createActionId(conn.serverNow()), moduleId: "spy", rulesVersion: 6,
+  nickname: "An", firstRoom: 6100n, roomCount: 16
+};
+const { room, snapshot } = await HostedRoom.open(conn, open);
+```
+
+### Dùng các lệnh riêng trên ứng dụng cũ
+
 Chọn một mục có `hosted` bật và `occupied` tắt từ `Lobby.list()`. Làm mới danh sách khi nhóm khác tạo trước. Ví dụ dùng hai kết nối đã xác thực của hai người khác nhau. Thay địa chỉ ứng dụng bằng địa chỉ được tin cậy.
 
 ```ts

@@ -11,6 +11,7 @@ import bzn.gateway.session.Outbound;
 import bzn.gateway.session.Session;
 import bzn.gateway.session.SessionRegistry;
 import bzn.gateway.wire.Frames;
+import bzn.protocol.client.v1alpha1.DirectoryWatch;
 import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.JackpotSnapshot;
 import bzn.protocol.client.v1alpha1.RoomChatEvent;
@@ -85,6 +86,15 @@ public final class Gateway implements AutoCloseable {
                 msg -> {
                     if (jackpots.equals(msg.getSubject())) {
                         publishJackpots(msg.getData());
+                    } else if (Subjects.DIRECTORY.equals(msg.getSubject())) {
+                        byte[] raw = msg.getData();
+                        if (raw.length == 0 || raw.length > 63) return;
+                        var module = new String(raw, java.nio.charset.StandardCharsets.US_ASCII);
+                        if (!DIRECTORY_ID.matcher(module).matches()) return;
+                        var body = DirectoryWatch.newBuilder().setModuleId(module).build();
+                        registry.directoryChanged(module, Envelope.newBuilder()
+                                .setOp(SystemOp.SYSTEM_OP_DIRECTORY_CHANGED_VALUE)
+                                .setBody(body.toByteString()).build().toByteArray());
                     } else if (Subjects.LOBBY_CHAT.equals(msg.getSubject())) {
                         // Tin sảnh có lịch sử riêng, không chiếm bộ đệm phát lại của giao dịch.
                         byte[] frame = msg.getData();
@@ -103,6 +113,7 @@ public final class Gateway implements AutoCloseable {
         try {
             bus.subscribe(0, jackpots);
             bus.subscribe(0, Subjects.LOBBY_CHAT);
+            bus.subscribe(0, Subjects.DIRECTORY);
             ServerBootstrap b = new ServerBootstrap()
                     .group(boss, workers)
                     .channel(transport.serverChannel())
@@ -129,6 +140,8 @@ public final class Gateway implements AutoCloseable {
 
     // Một dispatcher duy nhất. Mỗi ảnh thay thế ảnh trước, không chiếm bộ đệm phát lại.
     private long lastSampleMs;
+
+    static final java.util.regex.Pattern DIRECTORY_ID = java.util.regex.Pattern.compile("[a-z][a-z0-9-]{0,62}");
 
     private static boolean isLobbyChat(byte[] frame) {
         try {
