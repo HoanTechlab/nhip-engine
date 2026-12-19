@@ -32,6 +32,105 @@ import org.postgresql.ds.PGSimpleDataSource;
 
 class LobbyRoutesTest {
     @Test
+    void moduleFilterRunsBeforeLimitAndNeverRevealsPrivateOrEmptyRooms() throws Exception {
+        try (var pg = BznContainers.postgres(); var broker = BznContainers.nats()) {
+            pg.start();
+            broker.start();
+            var ds = new PGSimpleDataSource();
+            ds.setURL(pg.getJdbcUrl());
+            ds.setUser(pg.getUsername());
+            ds.setPassword(pg.getPassword());
+            JournalSchema.migrate(ds);
+            var bus = Nats.connect(BznContainers.natsUrl(broker));
+            try (var c = ds.getConnection(); var sql = c.createStatement();
+                 var lobby = new LobbyRoutes(bus, ds, Clock.system())) {
+                bus.flush(Duration.ofSeconds(3));
+                sql.execute("""
+                        INSERT INTO node_lease(node_id,cell,expires_at) VALUES ('live','a',now()+interval '1 hour');
+                        INSERT INTO room_head(room_id,owner_node,owner_epoch)
+                          SELECT id,'live',1 FROM generate_series(1,155) id;
+                        INSERT INTO room_module(room_id,module_id,rules_version,archetype,game_id,betting_ms)
+                          SELECT room_id,CASE WHEN room_id%2=0 THEN 'spy' ELSE 'counter' END,1,'state',0,0
+                          FROM room_head;
+                        INSERT INTO room_seating(room_id,capacity,hold_ms) SELECT room_id,8,15000 FROM room_head;
+                        INSERT INTO hosted_room(room_id,host_id,invite_only)
+                          SELECT room_id,CASE WHEN room_id<>4 THEN 15 END,room_id=2 FROM room_head;
+                        """);
+                var full = scan(bus, "");
+                assertThat(full.ids()).hasSize(154).doesNotContain(2L).contains(4L);
+                assertThat(lobby.pageRequests()).isEqualTo(4);
+                assertThat(lobby.pageQueries()).isEqualTo(4);
+                var filtered = scan(bus, "spy");
+                assertThat(filtered.ids()).containsExactlyElementsOf(
+                        java.util.stream.LongStream.rangeClosed(3, 77).map(i -> 2 * i).boxed().toList());
+                assertThat(lobby.pageRequests()).isEqualTo(6);
+                assertThat(lobby.pageQueries()).isEqualTo(6);
+                assertThat(filtered.bytes()).isLessThan(full.bytes());
+                // Không dùng thời gian máy thử làm điều kiện đạt. Đảo thứ tự để so cùng dữ liệu.
+                long[] allTimes = new long[5];
+                long[] scopedTimes = new long[5];
+                for (int i = 0; i < allTimes.length; ++i) {
+                    for (int j = 0; j < 2; ++j) {
+                        boolean scoped = (i + j) % 2 == 0;
+                        long start = System.nanoTime();
+                        var sample = scan(bus, scoped ? "spy" : "");
+                        (scoped ? scopedTimes : allTimes)[i] = System.nanoTime() - start;
+                        assertThat(sample).isEqualTo(scoped ? filtered : full);
+                    }
+                }
+                java.util.Arrays.sort(allTimes);
+                java.util.Arrays.sort(scopedTimes);
+                System.out.println("LOBBY_BYTES all=" + full.bytes() + " scoped=" + filtered.bytes()
+                        + " medianNanos=" + allTimes[2] + "/" + scopedTimes[2]);
+                assertThat(list(bus, 0, "counter").getRoomsList()).allMatch(room -> room.getModuleId().equals("counter"));
+                assertThat(list(bus, 0, "missing").getRoomsList()).isEmpty();
+                assertThat(list(bus, 154, "spy").getRoomsList()).isEmpty();
+                sql.execute("UPDATE hosted_room SET invite_only=true WHERE room_id=6");
+                assertThat(list(bus, 0, "spy").getRooms(0).getRoomId()).isEqualTo(8);
+                long before = lobby.pageQueries();
+                for (String module : java.util.List.of("s py", "A", "x".repeat(64))) {
+                    var query = LobbyListRequest.newBuilder().setPublicModuleId(module).build();
+                    var frame = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE)
+                            .setBody(query.toByteString()).build();
+                    var reply = request(bus, new Headers().add(NatsHeaders.USER, "15"), frame);
+                    assertThat(reply.getError().getCode()).isEqualTo(ErrorCode.ERROR_CODE_INVALID_ARGUMENT);
+                }
+                assertThat(lobby.pageQueries()).isEqualTo(before);
+            } finally {
+                bus.close();
+            }
+        }
+    }
+
+    private record Scan(java.util.List<Long> ids, int bytes) {}
+
+    private static Scan scan(Connection bus, String module) throws Exception {
+        var ids = new java.util.ArrayList<Long>();
+        int bytes = 0;
+        long after = 0;
+        do {
+            var page = list(bus, after, module);
+            bytes += page.getSerializedSize();
+            for (var room : page.getRoomsList()) {
+                assertThat(room.getRoomId()).isGreaterThan(after);
+                if (!module.isEmpty()) {
+                    assertThat(room.getModuleId()).isEqualTo(module);
+                    assertThat(room.getOccupied()).isTrue();
+                    assertThat(room.getHosted()).isTrue();
+                }
+                ids.add(room.getRoomId());
+            }
+            long next = page.getNextAfterRoomId();
+            if (next != 0) {
+                assertThat(page.getRoomsCount()).isEqualTo(50);
+                assertThat(next).isGreaterThan(after).isEqualTo(ids.getLast());
+            }
+            after = next;
+        } while (after != 0);
+        return new Scan(ids, bytes);
+    }
+
+    @Test
     @SuppressWarnings("try")
     void pagesWithoutDuplicatesDistinguishesOwnersAndGuardsChat() throws Exception {
         try (var pg = BznContainers.postgres(); var broker = BznContainers.nats()) {
@@ -321,7 +420,11 @@ class LobbyRoutesTest {
     }
 
     private static LobbyListResponse list(Connection nats, long after) throws Exception {
-        var body = LobbyListRequest.newBuilder().setAfterRoomId(after).build();
+        return list(nats, after, "");
+    }
+
+    private static LobbyListResponse list(Connection nats, long after, String module) throws Exception {
+        var body = LobbyListRequest.newBuilder().setAfterRoomId(after).setPublicModuleId(module).build();
         var frame = Envelope.newBuilder().setOp(SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE).setBody(body.toByteString()).build();
         var reply = request(nats, new Headers().add(NatsHeaders.USER, "15"), frame);
         assertThat(reply.hasError()).isFalse();
