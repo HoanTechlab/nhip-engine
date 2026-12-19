@@ -4,3 +4,4 @@
 |---|---|---|
 | `docs/nhip-engine-roadmap` | NH-01, NH-04. Phạm vi kiến trúc, kế hoạch và cách ghi nhận kết quả. Giữ nguyên mã chạy | Kiểm liên kết và cấu trúc kỹ năng, giữ nguyên quyết định cũ. Nếu lộ trình đổi, cập nhật trạng thái và thêm quyết định mới khi cần |
 | `chore/nh-01-brand` | NH-01. Cập nhật tên gốc, sảnh thử, gói Dot, mô tả vận hành và hướng dẫn. Giữ tên kỹ thuật ảnh hưởng tương thích theo 0077 | Kiểm tên bản dựng, trang thử, tệp gói và đường dẫn hiện có. Có thể dùng lại gói trước mà không đổi dữ liệu |
+| `feat/nh-02-currency-display` | NH-02. Danh mục từ trang đầu, thư viện, giao diện và Dot. Không đổi sổ | Thử cấu hình lỗi, ngôn ngữ, tải lại khi còn khoản giữ, tra cả hai mã. Bỏ biến và khởi động lại để quay lui |

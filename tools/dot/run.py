@@ -136,7 +136,10 @@ class Demo:
         inventory()
         log = self.stack.enter_context((self.work / (name + ".log")).open("wb"))
         engine = name == "engine"
-        proc = subprocess.Popen(list(map(str, cmd)), cwd=self.work, env=self.env,
+        env = self.env
+        if engine and "BZN_CURRENCY_DISPLAY" in os.environ:
+            env = {**env, "LC_ALL": "C.UTF-8", "BZN_CURRENCY_DISPLAY": os.environ["BZN_CURRENCY_DISPLAY"]}
+        proc = subprocess.Popen(list(map(str, cmd)), cwd=self.work, env=env,
                                 stdin=subprocess.PIPE if engine else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE if engine else log, stderr=log, start_new_session=True)
         self.children.append(proc)

@@ -255,3 +255,41 @@ it("chỉ hiện hũ của trò trong sảnh, xoá ảnh cũ và huỷ đăng k�
   shell.close();
   expect(unwatch).toHaveBeenCalledOnce();
 });
+
+it("thay danh mục và quay về nhãn cũ không thay số dư hoặc phiên bản", async () => {
+  vi.useFakeTimers();
+  const rig = makeRig();
+  const base = { rooms: [], onlinePlayers: 1 };
+  const list = vi.spyOn(Lobby.prototype, "list").mockResolvedValue(base);
+  rig.net.world.set(42n, Currency.VIN, 990, false);
+  rig.net.world.set(42n, Currency.XU, 80, false);
+  const shell = new AppShell(
+    { gatewayUrls: [GW_A, GW_B], games: [], version: 1, expiresAtMs: Date.now() + 60000 },
+    {
+      getToken: async () => "jwt:42",
+      environment: "labels",
+      clientVersion: "it",
+      platform: "vitest",
+      storage: rig.storage,
+      socketFactory: rig.net.socketFactory,
+    },
+  );
+  const opening = shell.start();
+  await tick();
+  await opening;
+  const snapshot = () => [shell.balances.current(Currency.VIN), shell.balances.current(Currency.XU)];
+  const before = snapshot();
+  expect(before.map((v) => v?.amount)).toEqual([990n, 80n]);
+  const currencies = [
+    { currency: Currency.VIN, nameVi: "Vàng", nameEn: "Gold", symbol: "G", icon: "🪙" },
+    { currency: Currency.XU, nameVi: "Ngọc", nameEn: "Gems", symbol: "N", icon: "💎" },
+  ];
+  list.mockResolvedValueOnce({ ...base, currencies });
+  await shell.refresh();
+  expect(shell.currencies.get()).toEqual(currencies);
+  expect(snapshot()).toEqual(before);
+  await shell.refresh();
+  expect(shell.currencies.get()).toEqual([]);
+  expect(snapshot()).toEqual(before);
+  shell.close();
+});

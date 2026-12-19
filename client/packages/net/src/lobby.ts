@@ -26,23 +26,26 @@ import {
   WalletOp,
 } from "@bzn/protocol";
 import type { Connection } from "./connection.js";
+import { type CurrencyInfo, readCurrencies } from "./currency-display.js";
 import type { AppConfig } from "./signed-config.js";
 
 export type ListedRoom = LobbyRoom & { readonly gameName: string };
 export interface LobbySnapshot {
   readonly rooms: readonly ListedRoom[];
   readonly onlinePlayers: number;
+  readonly currencies?: readonly CurrencyInfo[];
 }
 
 async function readRooms<T>(
   connection: Connection,
   select: (room: LobbyRoom) => T | undefined,
   ensureValid?: () => void,
-): Promise<{ rooms: T[]; onlinePlayers: number }> {
+): Promise<{ rooms: T[]; onlinePlayers: number; currencies: readonly CurrencyInfo[] }> {
   const owner = connection.pendingOwner;
   if (!owner) throw new Error("Chưa xác thực người chơi");
   const rooms: T[] = [];
   let afterRoomId = BigInt(0);
+  let currencies: readonly CurrencyInfo[] = [];
   for (;;) {
     ensureValid?.();
     const page = await connection.requestMessage(
@@ -53,6 +56,7 @@ async function readRooms<T>(
     );
     ensureValid?.();
     if (owner.userId !== connection.pendingOwner?.userId) throw new Error("Đã đổi tài khoản");
+    if (!afterRoomId) currencies = readCurrencies(page.currencies);
     let last = afterRoomId;
     for (const room of page.rooms) {
       const id = BigInt(room.roomId);
@@ -61,7 +65,7 @@ async function readRooms<T>(
       const selected = select(room);
       if (selected !== undefined) rooms.push(selected);
     }
-    if (!BigInt(page.nextAfterRoomId)) return { rooms, onlinePlayers: page.onlinePlayers };
+    if (!BigInt(page.nextAfterRoomId)) return { rooms, onlinePlayers: page.onlinePlayers, currencies };
     if (last <= afterRoomId || last !== BigInt(page.nextAfterRoomId)) throw new Error("Trang phòng không hợp lệ");
     afterRoomId = last;
   }

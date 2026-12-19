@@ -150,10 +150,21 @@ message QuickSeatResponse {
   RoomSeat seat = 2;
 }
 
+// Chỉ dùng khi trình bày. Mã sổ và đơn vị hạch toán vẫn do Currency quy định.
+message CurrencyDisplay {
+  bzn.common.v1alpha1.Currency currency = 1;
+  string name_vi = 2;
+  string name_en = 3;
+  string symbol = 4;
+  string icon = 5;
+}
+
 message LobbyListResponse {
   repeated LobbyRoom rooms = 1;
   uint32 online_players = 2;
   uint64 next_after_room_id = 3;
+  // Chỉ gửi ở trang đầu. Khi thiếu, dùng nhãn mặc định VIN và XU.
+  repeated CurrencyDisplay currencies = 4;
 }
 
 message RoomChatRequest {

@@ -1,6 +1,6 @@
 # Nhip Engine
 
-[Lộ trình phát triển](docs/agile/tasks/NHIP-ENGINE.md) · [Kiến trúc đích](docs/agile/architecture/overview.md) · [Công việc hiện tại](docs/agile/tasks/current.md)
+[Lộ trình phát triển](docs/agile/tasks/NHIP-ENGINE.md) · [Kiến trúc đích](docs/agile/architecture/overview.md) · [Công việc hiện tại](docs/agile/tasks/current.md) · [Đổi tên hai loại tiền](docs/CURRENCIES.md)
 
 Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm thư viện client. Luật của từng game
 được nạp bằng module. Bầu cua và MiniPoker chỉ dùng trong bộ kiểm thử.
