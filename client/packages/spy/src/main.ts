@@ -4,9 +4,7 @@ import { mountInbox } from "@bzn/notifications";
 import { ErrorCode, type RoomMatch, RoomRole, type RoomView, RoomViewSchema } from "@bzn/protocol";
 import { discussion } from "./chat.js";
 import "@bzn/notifications/style.css";
-import { directory } from "./directory.js";
-import { freeSeat, seats } from "./game.js";
-import { closeInvitation, readLink } from "./invitations.js";
+import { directory, invitations, RoomSession, seats, takeAvailableSeat } from "@bzn/social-room";
 import { endStage } from "./phase.js";
 import { useTurnReminder } from "./reminder.js";
 import { clearCard, hideCard } from "./secret.js";
@@ -24,6 +22,7 @@ const home = el("home"),
 const nameInput = el<HTMLInputElement>("nickname"),
   code = el<HTMLInputElement>("code");
 const trial = import.meta.env.MODE === "trial";
+const { closeInvitation, readLink, inviteTo } = invitations(trial);
 const key = () => sessionStorage.getItem("spy-key") ?? "";
 const demo = (url: string, headers: Record<string, string> = {}) =>
   fetch(url, { method: "POST", headers: { "x-trial-key": key(), ...headers } });
@@ -201,7 +200,15 @@ async function start() {
   });
   const voice = voiceControls(conn, message);
   let room: HostedRoom | undefined, view: RoomView | undefined, result: RoomMatch | undefined;
-  let off: (() => void) | undefined;
+  const feed = new RoomSession();
+  const adapter = {
+    refresh: () => void refresh(),
+    clear: () => {
+      voice.clear();
+      chat.clear();
+      clearCard();
+    },
+  };
   let busy = false,
     reading = false,
     waiting = false;
@@ -214,6 +221,8 @@ async function start() {
   function endSession() {
     if (switching) return;
     switching = true;
+    feed.clear();
+    rooms.destroy();
     mail?.destroy();
     clearCard();
     voice.clear();
@@ -264,7 +273,7 @@ async function start() {
       }, 10_000);
     }
   }
-  const rooms = directory(conn, init.firstRoom, init.rooms, (number, watch) => {
+  const rooms = directory(conn, "spy", init.firstRoom, init.rooms, (number, watch) => {
     if (busy || room || conn.state !== "ready") return;
     code.value = number;
     observerBox.checked = watch;
@@ -274,6 +283,7 @@ async function start() {
     if (!room || !view) return;
     display({
       table,
+      inviteTo,
       me,
       room,
       view,
@@ -297,9 +307,7 @@ async function start() {
     delete table.dataset.match;
     delete table.dataset.turn;
     delete table.dataset.phase;
-    voice.clear();
-    off?.();
-    off = undefined;
+    feed.clear();
     room = undefined;
     view = undefined;
     result = undefined;
@@ -333,8 +341,8 @@ async function start() {
     }
     reading = true;
     try {
-      const next = await current.view();
-      if (current !== room) return;
+      const next = await feed.read();
+      if (!next || current !== room) return;
       if (next.current) result = undefined;
       if (
         !next.current &&
@@ -456,7 +464,7 @@ async function start() {
     sessionStorage.setItem("spy-room", String(room.roomId));
     allowLobbyLink(false);
     sessionStorage.setItem("spy-mode", solo ? "solo" : observer ? "watch" : "group");
-    off = room.onChange(() => void refresh());
+    feed.bind(room, adapter);
     chat.clear();
     rooms.reset();
     entry.close();
@@ -465,20 +473,8 @@ async function start() {
     home.hidden = true;
     table.hidden = false;
     table.textContent = mode === "solo" ? "Đang mời ba người máy vào phòng…" : "Đang mở phòng…";
-    if (!observer && !joined.current && !joined.members.find((m) => m.userId === me)?.seated) {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const seat = freeSeat(joined);
-        if (seat === undefined) break;
-        try {
-          await room.takeSeat(seat);
-          break;
-        } catch (e) {
-          if (!(e instanceof GatewayError && e.code === ErrorCode.STALE_STATE)) throw e;
-          joined = await room.view();
-          if (joined.current) break;
-        }
-      }
-    }
+    if (!observer) joined = await takeAvailableSeat(room, joined, me);
+    if (!room) return;
     if (trial && mode === "solo") {
       for (let i = 0; i < 3; i++) await bot();
       await room.start(joined.lastMatch);

@@ -43,7 +43,13 @@ function row(room: LobbyRoom, join: (code: string, watch: boolean) => void) {
   return item;
 }
 
-export function directory(conn: Connection, first: number, size: number, join: (code: string, watch: boolean) => void) {
+export function directory(
+  conn: Connection,
+  moduleId: string,
+  first: number,
+  size: number,
+  join: (code: string, watch: boolean) => void,
+) {
   const list = byId("room-list"),
     empty = byId("room-empty"),
     count = byId("room-count");
@@ -107,7 +113,7 @@ export function directory(conn: Connection, first: number, size: number, join: (
     loading = true;
     reload.setAttribute("aria-busy", "true");
     try {
-      const result = await publicRooms(conn, "spy");
+      const result = await publicRooms(conn, moduleId);
       if (version !== id) return;
       rooms = result
         .filter(
@@ -131,6 +137,15 @@ export function directory(conn: Connection, first: number, size: number, join: (
   }
   for (const tab of tabs) tab.onclick = () => select(tab.dataset.filter ?? "all");
   reload.onclick = refresh;
-  window.setInterval(refresh, 6000);
-  return { refresh, reset };
+  const timer = window.setInterval(refresh, 6000);
+  return {
+    refresh,
+    reset,
+    destroy() {
+      window.clearInterval(timer);
+      reset();
+      reload.onclick = emptyAction.onclick = null;
+      for (const tab of tabs) tab.onclick = null;
+    },
+  };
 }

@@ -19,7 +19,8 @@
     "@bzn/notifications": "workspace:*",
     "@bzn/protocol": "workspace:*",
     "@bzn/voice": "workspace:*",
-    "@fontsource-variable/roboto": "5.3.1"
+    "@fontsource-variable/roboto": "5.3.1",
+    "@bzn/social-room": "workspace:*"
   },
   "devDependencies": {
     "@bufbuild/buf": "1.75.0",

@@ -1,6 +1,6 @@
 import { ChatClient, type Connection, GatewayError } from "@bzn/net";
 import { ErrorCode, type RoomChatEvent, RoomRole, type RoomView } from "@bzn/protocol";
-import { avatar } from "./art.js";
+import { avatar } from "@bzn/social-room";
 import { boardOf } from "./game.js";
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

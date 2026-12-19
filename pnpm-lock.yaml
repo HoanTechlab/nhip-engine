@@ -332,6 +332,31 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
 
+  client/packages/social-room:
+    dependencies:
+      '@bzn/net':
+        specifier: workspace:*
+        version: link:../net
+      '@bzn/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@bzn/voice':
+        specifier: workspace:*
+        version: link:../voice
+    devDependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.17.0
+        version: 2.17.0
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
+
   client/packages/spy:
     dependencies:
       '@bufbuild/protobuf':
@@ -346,6 +371,9 @@ importers:
       '@bzn/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@bzn/social-room':
+        specifier: workspace:*
+        version: link:../social-room
       '@bzn/voice':
         specifier: workspace:*
         version: link:../voice
