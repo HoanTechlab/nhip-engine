@@ -1,3 +1,5 @@
+import { fromBinary } from "@bufbuild/protobuf";
+import { EnvelopeSchema, LobbyListRequestSchema, SystemOp } from "@bzn/protocol";
 import { expect, type Page, test } from "@playwright/test";
 import { serve } from "../dev/server.js";
 import { audioState, observeAudio, observeTone, type Probe } from "./audio-probe.js";
@@ -772,6 +774,81 @@ test("sảnh công khai, chọn phòng, lọc, đếm ghế và vào xem", async
   } finally {
     await guest.close();
     await viewer.close();
+  }
+});
+
+test("sảnh tự đồng bộ sau hai chu kỳ mất thông báo khi vẫn trực tuyến", async ({ page, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Dùng hai chu kỳ 30 giây thật một lần");
+  test.setTimeout(120_000);
+  const reader = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const reads: number[] = [];
+  let dropped = 0,
+    delivered = 0,
+    connections = 0,
+    silent = true;
+  // Giữ nguyên yêu cầu, phản hồi và nhịp kết nối. Chỉ bỏ tín hiệu danh mục đến máy đang xem sảnh.
+  await reader.routeWebSocket("**/ws", (ws) => {
+    connections++;
+    const server = ws.connectToServer();
+    ws.onMessage((bytes) => {
+      if (typeof bytes !== "string") {
+        const frame = fromBinary(EnvelopeSchema, bytes);
+        if (
+          frame.op === SystemOp.LOBBY_LIST &&
+          fromBinary(LobbyListRequestSchema, frame.body).publicModuleId === "spy"
+        ) {
+          reads.push(performance.now());
+        }
+      }
+      server.send(bytes);
+    });
+    server.onMessage((bytes) => {
+      if (typeof bytes !== "string" && fromBinary(EnvelopeSchema, bytes).op === SystemOp.DIRECTORY_CHANGED) {
+        if (silent) {
+          dropped++;
+          return;
+        }
+        delivered++;
+      }
+      ws.send(bytes);
+    });
+  });
+  try {
+    await page.goto(url);
+    await expect(page.locator("#online")).toHaveClass("ok");
+    await reader.goto(url);
+    await expect(reader.locator("#room-count")).toBeVisible();
+    expect(reads).toHaveLength(1);
+    await page.locator("#create").click();
+    await page.locator("#confirm-create").click();
+    const code = ((await page.locator(".number").textContent()) ?? "").slice(-4);
+    const row = reader.locator(`[data-room="${code}"]`);
+    await expect.poll(() => dropped).toBeGreaterThan(0);
+    await expect(row).toHaveCount(0);
+    await expect(row.locator(".seat-count")).toHaveText("1/12", { timeout: 38_000 });
+    expect(reads).toHaveLength(2);
+    const prior = dropped;
+    await click(page, "Rời phòng");
+    await expect.poll(() => dropped).toBeGreaterThan(prior);
+    await expect(row).toHaveCount(1);
+    await expect(row).toHaveCount(0, { timeout: 38_000 });
+    expect(reads).toHaveLength(3);
+    const intervals = reads.slice(1).map((at, i) => Math.round(at - (reads[i] ?? 0)));
+    for (const ms of intervals) expect(ms).toBeGreaterThanOrEqual(29_500);
+    expect(delivered).toBe(0);
+    silent = false;
+    await page.locator("#create").click();
+    await page.locator("#confirm-create").click();
+    const next = ((await page.locator(".number").textContent()) ?? "").slice(-4);
+    await expect(reader.locator(`[data-room="${next}"] .seat-count`)).toHaveText("1/12");
+    expect(delivered).toBeGreaterThan(0);
+    expect(reads).toHaveLength(4);
+    expect(connections).toBe(1);
+    await expect(reader.locator("#online")).toHaveClass("ok");
+    console.log("NH05_SILENCE", { dropped, intervals, reads: reads.length, connections });
+    await click(page, "Rời phòng");
+  } finally {
+    await reader.close();
   }
 });
 
