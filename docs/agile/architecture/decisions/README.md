@@ -81,3 +81,5 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0074 | Tài khoản và ví chung của người chơi | Áp dụng | [0074-player-account.md](0074-player-account.md) |
 | 0075 | Ba cách đăng nhập, liên kết và khôi phục tài khoản | Áp dụng | [0075-player-access.md](0075-player-access.md) |
 | 0076 | Hộp thư theo người chơi và kênh báo theo thiết bị | Áp dụng | [0076-notifications.md](0076-notifications.md) |
+| 0077 | Tên Nhip Engine và kho riêng | Thay phần tên trong 0014 | [0077-nhip-engine.md](0077-nhip-engine.md) |
+| 0078 | Lộ trình và quy trình trong dự án | Áp dụng | [0078-project-agile-workflow.md](0078-project-agile-workflow.md) |

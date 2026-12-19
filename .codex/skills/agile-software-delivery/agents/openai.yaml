@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agile Software Delivery"
+  short_description: "Global Agile workflow for repos"
+  default_prompt: "Use $agile-software-delivery to plan and execute this software change with Agile discipline."

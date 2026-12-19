@@ -1,10 +1,10 @@
-# bitzero-next
+# Nhip Engine
 
 - Trả lời bằng tiếng Việt; lần đầu dùng thuật ngữ tiếng Anh thì kèm giải thích ngắn.
 - Thiết kế gốc: kế hoạch bản 2.1 (`docs/project/GAME_ENGINE_PLAN_V2_2026-11-29.md` trong repo `game-vin-full`) và các ADR
   trong `docs/agile/architecture/decisions/`. Đổi quyết định thì viết ADR mới, không sửa lặng lẽ.
 - Mỗi thay đổi làm trên một nhánh mới trong worktree riêng, không sửa trực tiếp checkout chính. Không tạo git tag.
-- Danh tính Git của repo: `lk0411 <luongkhoan0411@gmail.com>`.
+- Danh tính Git riêng của kho là `nguyenduchoan <9379746+nguyenduchoan@users.noreply.github.com>`. Chỉ đặt trong cấu hình cục bộ của kho.
 - Không commit `local/`, `.runtime/`, `.secrets/`, `.env`, dump DB, log, backup, `results/` của bộ đo.
 - Không mở port ra mọi giao diện mạng. Mặc định không mở port; khi cần thì chỉ bind `127.0.0.1` và kiểm port trống trước.
   Test dùng `BznContainers` (loopback, tự dừng container).

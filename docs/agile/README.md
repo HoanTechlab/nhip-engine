@@ -1,5 +1,7 @@
 # Cách làm việc
 
+[Lộ trình Nhip Engine](tasks/NHIP-ENGINE.md) · [Năm nhóm kiến trúc](architecture/overview.md) · [Quy trình nhánh](workflow/branch-policy.md)
+
 - **Sprint 2 tuần.** P0 gồm ba sprint P0.1–P0.3 (kế hoạch bản 2.1 mục 13.1). Mỗi sprint có một file trong
   [`sprints/`](sprints/) ghi mục tiêu, việc, kết quả và bằng chứng kiểm.
 - **Backlog** ở [`tasks/backlog.md`](tasks/backlog.md). Mỗi việc có mã (P0-xx, S1–S5), người làm, phụ thuộc, tiêu chí
