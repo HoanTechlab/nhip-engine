@@ -1,6 +1,6 @@
 # Gián điệp · Mật Hội
 
-Gián điệp là trò chơi suy luận bằng hai từ cùng chủ đề. Dân và Gián điệp mỗi người thấy một từ. Mr. White phải dựa vào gợi ý để đoán từ của Dân. Trò chơi dùng phòng có chủ, đồng hồ và lịch sử của BitZero Next. Mỗi ván có 3–12 người, không đặt cược, không dùng ví. Xem [phân tích, luật và kế hoạch cho giao diện và máy chủ](agile/tasks/SPY.md).
+Gián điệp là trò chơi suy luận bằng hai từ cùng chủ đề. Dân và Gián điệp mỗi người thấy một từ. Mr. White phải dựa vào gợi ý để đoán từ của Dân. Trò chơi dùng phòng có chủ, đồng hồ và lịch sử của Nhip Engine. Mỗi ván có 3–12 người, không đặt cược, không dùng ví. Xem [phân tích, luật và kế hoạch cho giao diện và máy chủ](agile/tasks/SPY.md).
 
 ## Chia vai khi bắt đầu ván
 
@@ -17,7 +17,7 @@ Chỉ đếm người thực sự chơi. Thẻ đầu ván, bàn và lịch sử
 
 ## Chơi trên máy phát triển
 
-Từ gốc BitZero Next, dùng Linux có lệnh `ss`, JDK 25, Docker đang chạy, Node.js từ 24.11 và pnpm theo phiên bản của dự án. Lần đầu cần tải phụ thuộc cùng hai ảnh chứa PostgreSQL và NATS. Kiểm tra các cổng rồi chạy lệnh sau.
+Từ gốc Nhip Engine, dùng Linux có lệnh `ss`, JDK 25, Docker đang chạy, Node.js từ 24.11 và pnpm theo phiên bản của dự án. Lần đầu cần tải phụ thuộc cùng hai ảnh chứa PostgreSQL và NATS. Kiểm tra các cổng rồi chạy lệnh sau.
 
 ```bash
 ss -ltnp

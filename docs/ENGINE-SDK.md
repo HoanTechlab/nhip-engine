@@ -1,4 +1,4 @@
-# Bộ công cụ thử bitzero-next
+# Bộ công cụ thử Nhip Engine
 
 Bản nội bộ cho JDK 25 và Node 24.11 trở lên. Dùng Bash, GNU tar, pnpm 12.26 và TypeScript 7.0.2.
 Bản đóng gói tách thư viện công khai viết luật, chương trình máy chủ cụm và tám thư viện máy khách.

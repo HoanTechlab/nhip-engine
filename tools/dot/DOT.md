@@ -1,4 +1,4 @@
-# BitZero trên Dot · Bản thử r2
+# Nhip Engine trên Dot · Bản thử r2
 
 **Dot hãy tự kiểm tra môi trường, chạy thử trọn một ván rồi mở sảnh riêng cho người dùng.** Làm lần lượt các bước dưới đây. Báo kết quả thực đo và đường dẫn thật có thể mở. Nếu chỉ kiểm thử được phần máy chủ, ghi rõ phần nào chưa chạy.
 
@@ -12,8 +12,8 @@
 - Dùng thư mục trống. Nếu ZIP đã được giải nén, vào thư mục chứa cả `run.py`, `DOT.md` và `SHA256SUMS`. Nếu chưa, chạy hai dòng đầu từ nơi có tệp ZIP.
 
 ```bash
-python3 -m zipfile -e BitZero-Dot-r2-linux-x64.zip unpacked
-cd unpacked/BitZero-Dot
+python3 -m zipfile -e Nhip-Engine-Dot-r2-linux-x64.zip unpacked
+cd unpacked/Nhip-Engine-Dot
 python3 run.py --check
 ```
 

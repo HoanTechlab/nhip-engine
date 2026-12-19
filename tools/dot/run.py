@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Khởi động và kiểm thử BitZero bằng dữ liệu tạm thời, chỉ trên máy cục bộ."""
+"""Khởi động và kiểm thử Nhip Engine bằng dữ liệu tạm thời, chỉ trên máy cục bộ."""
 import argparse
 import contextlib
 import hashlib
@@ -236,7 +236,7 @@ class Demo:
 
 
 class Site(http.server.BaseHTTPRequestHandler):
-    server_version = "BitZeroDemo"
+    server_version = "NhipEngineDemo"
     protocol_version = "HTTP/1.1"
     timeout = 15
 
@@ -362,7 +362,7 @@ def serve(demo, opts, work):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="BitZero · môi trường thử cục bộ")
+    parser = argparse.ArgumentParser(description="Nhip Engine · môi trường thử cục bộ")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="kiểm nền tảng, mã băm và phiên bản")
     mode.add_argument("--self-test", action="store_true", help="chơi bằng hai WebSocket rồi kiểm sổ và dừng")

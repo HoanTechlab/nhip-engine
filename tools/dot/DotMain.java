@@ -53,7 +53,7 @@ public final class DotMain {
         String nats = "nats://dot:" + input.readLine() + "@127.0.0.1:" + Integer.parseInt(args[0]);
         String jdbc = "jdbc:postgresql://127.0.0.1:" + Integer.parseInt(args[1]) + "/postgres";
         try (var nc = Nats.connect(nats); var environment = new RoundFixture()) {
-            environment.start(nc, jdbc, "dot", input.readLine());
+            environment.start(nc, jdbc, "dot", input.readLine(), false, 3, 0, 1, 1);
             try (var a = gateway("a", nats); var b = gateway("b", nats)) {
                 if ("test".equals(args[2])) {
                     checkDemo(environment, a.port(), b.port());

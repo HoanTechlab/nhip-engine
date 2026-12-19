@@ -1,5 +1,5 @@
 [Unit]
-Description=Theo dõi ghi đồng bộ của PostgreSQL ví BitZero Next
+Description=Theo dõi ghi đồng bộ của PostgreSQL ví Nhip Engine
 
 [Service]
 Type=exec

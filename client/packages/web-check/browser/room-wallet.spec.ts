@@ -9,6 +9,8 @@ test("sảnh mẫu dùng chung ví, giữ tiền, trò chuyện và chơi ba ph�
     web = await serveDist(h);
     const url = `${web.origin}/lobby.html`;
     await page.goto(url);
+    await expect(page).toHaveTitle("Sảnh thử · Nhip Engine");
+    await expect(page.locator(".brand")).toHaveText("Nhip Engine");
     await expect(page.locator("#VIN strong")).toHaveText("1.000");
     await expect(page.locator("#XU strong")).toHaveText("80");
     const other = await context.newPage();

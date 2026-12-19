@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HERE = ROOT / "tools/dot"
 LOCAL = ROOT / "local"
-NAME = "BitZero-Dot-r2"
+NAME = "Nhip-Engine-Dot-r2"
 LIB = ROOT / "server/services/cell/build/install/cell/lib"
 WEB = ROOT / "client/packages/web-check/dist/page"
 
@@ -73,7 +73,7 @@ def archive(app, path):
 def main():
     LOCAL.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=LOCAL) as d:
-        app = Path(d) / "BitZero-Dot"
+        app = Path(d) / "Nhip-Engine-Dot"
         path = Path(d) / (NAME + "-linux-x64.zip")
         assemble(app)
         archive(app, path)
