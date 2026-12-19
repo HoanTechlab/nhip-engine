@@ -12,11 +12,7 @@ export function roleSummary(board: Board) {
   if (!spyCount) return "";
   return `${citizenCount + spyCount + whiteCount} người chơi · ${citizenCount} Dân · ${spyCount} Gián điệp · ${whiteCount} Mr. White`;
 }
-export const seats = (view: RoomView) => view.members.filter((m) => m.seated).sort((a, b) => a.seat - b.seat);
-export function freeSeat(view: RoomView) {
-  const occupied = new Set(seats(view).map((m) => m.seat));
-  return Array.from({ length: view.capacity }, (_, i) => i).find((i) => !occupied.has(i));
-}
+export { freeSeat, seats } from "@bzn/social-room";
 export function choices(board: Board, me: bigint) {
   if (![Phase.VOTE, Phase.RUNOFF].includes(board.phase) || !board.active.includes(me)) return [];
   return board.candidates.filter((id) => id !== me);
