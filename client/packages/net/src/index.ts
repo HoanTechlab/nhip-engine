@@ -14,7 +14,7 @@ export {
 export { type CurrencyInfo, currencyLabel } from "./currency-display.js";
 export * from "./errors.js";
 export { InstantRoom, RoundRoom, StateRoom } from "./game-client.js";
-export { HostedRoom, invitationLink, parseInvitationLink, RankedQueue } from "./hosted-room.js";
+export { HostedRoom, invitationLink, type OpenRoomOptions, parseInvitationLink, RankedQueue } from "./hosted-room.js";
 export { ChatClient, type ListedRoom, Lobby, type LobbySnapshot, publicRooms, SeatClient } from "./lobby.js";
 export {
   LEGACY_PENDING_KEY,

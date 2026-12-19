@@ -80,7 +80,58 @@ async function pause(ms: number, signal?: AbortSignal) {
   });
 }
 
+export interface OpenRoomOptions {
+  requestId: string;
+  moduleId: string;
+  rulesVersion: number;
+  firstRoom: bigint;
+  roomCount: number;
+  nickname: string;
+  roomId?: bigint;
+  inviteOnly?: boolean;
+  role?: RoomRole;
+  ticket?: Ticket;
+}
+
 export class HostedRoom {
+  /** Một UUIDv7 cho cả lần cấp phòng, vào và nhận ghế. Thử lại chính yêu cầu này nếu mất phản hồi. */
+  static async open(connection: Connection, options: OpenRoomOptions) {
+    const { ticket, requestId, moduleId, rulesVersion, firstRoom, roomCount, nickname } = options;
+    const roomId = options.roomId ?? BigInt(0);
+    if (ticket && BigInt(ticket.roomId) !== roomId) throw new Error("Sai phòng");
+    if (ticket?.key) checkTicket(ticket);
+    const receipt = await connection.requestMessage(
+      SystemOp.ROOM_CONTROL,
+      RoomControlSchema,
+      {
+        operation: Op.OPEN,
+        entry: { requestId, moduleId, rulesVersion, firstRoom, roomCount },
+        nickname,
+        inviteOnly: options.inviteOnly ?? false,
+        role: options.role ?? RoomRole.PLAYER,
+        invitationId: ticket?.invitationId ?? "",
+        key: ticket?.key ?? "",
+      },
+      RoomViewSchema,
+      { room: roomId },
+    );
+    const id = BigInt(receipt.roomId);
+    if (
+      id < firstRoom ||
+      id >= firstRoom + BigInt(roomCount) ||
+      (roomId && id !== roomId) ||
+      !receipt.membershipId ||
+      receipt.profile?.moduleId !== moduleId ||
+      receipt.profile.rulesVersion !== rulesVersion
+    )
+      throw new Error("Biên nhận không khớp phòng");
+    await connection.joinRoom(id);
+    const room = new HostedRoom(connection, id);
+    const snapshot = await room.view();
+    if (snapshot.membershipId !== receipt.membershipId) throw new Error("Tư cách thành viên đã thay đổi");
+    return { room, snapshot };
+  }
+
   constructor(
     private readonly connection: Connection,
     readonly roomId: bigint,

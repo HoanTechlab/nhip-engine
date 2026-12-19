@@ -39,3 +39,5 @@ export function move(
           : (["pass" in action ? 3 : "readyToVote" in action ? 4 : 5, ""] as const);
   return room.playTurn(match, createActionId(connection.serverNow()), code, new TextEncoder().encode(data));
 }
+
+export const SPY_RULES_VERSION = 5;

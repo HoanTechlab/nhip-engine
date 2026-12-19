@@ -113,7 +113,7 @@ public final class HostedRooms implements AutoCloseable {
         }
     }
 
-    private static byte[] digest(byte[] value) {
+    static byte[] digest(byte[] value) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(value);
         } catch (NoSuchAlgorithmException e) {
@@ -131,7 +131,7 @@ public final class HostedRooms implements AutoCloseable {
 
     Envelope handle(Message message, Envelope frame, long user) throws SQLException, InvalidProtocolBufferException {
         long room = frame.getRoom();
-        if (room <= 0 || frame.getBody().size() > 20_000) throw new IllegalArgumentException();
+        if (room < 0 || frame.getBody().size() > 20_000) throw new IllegalArgumentException();
         var cmd = frame.getOp() == SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE
                 ? RoomControl.newBuilder().setOperation(RoomOperation.ROOM_OPERATION_EXIT).build()
                 : RoomControl.parseFrom(frame.getBody());
@@ -140,7 +140,9 @@ public final class HostedRooms implements AutoCloseable {
                 || cmd.getRole() == RoomRole.UNRECOGNIZED || cmd.getTarget() < 0 || cmd.getMatch() < 0) {
             throw new IllegalArgumentException();
         }
-        boolean entry = switch (op) {
+        boolean open = op == RoomOperation.ROOM_OPERATION_OPEN;
+        if (open != cmd.hasEntry() || !open && room == 0) throw new IllegalArgumentException();
+        boolean entry = open || switch (op) {
             case ROOM_OPERATION_CREATE, ROOM_OPERATION_ENTER, ROOM_OPERATION_ACCEPT -> true;
             default -> false;
         };
@@ -153,7 +155,7 @@ public final class HostedRooms implements AutoCloseable {
             byte[] bytes = new byte[32];
             RANDOM.nextBytes(bytes);
             key = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        } else if (op == RoomOperation.ROOM_OPERATION_ACCEPT) key = cmd.getKey();
+        } else if (op == RoomOperation.ROOM_OPERATION_ACCEPT || open) key = cmd.getKey();
         if (!key.isEmpty() && !key.matches("[A-Za-z0-9_-]{43}")) throw new IllegalArgumentException();
         byte[] hash = key.isEmpty() ? null : digest(key.getBytes(StandardCharsets.US_ASCII));
         RoomView.Builder view = RoomView.newBuilder().setRoomId(room);
@@ -161,6 +163,15 @@ public final class HostedRooms implements AutoCloseable {
             c.setAutoCommit(false);
             try {
                 if (!RequestUser.allowed(c, user, message)) return error(ErrorCode.ERROR_CODE_PERMISSION_DENIED);
+                HostedEntry admission = null;
+                if (open) {
+                    admission = HostedEntry.resolve(c, rules, room, user, cmd);
+                    if (admission.error() != null) return error(admission.error());
+                    op = room == 0 ? RoomOperation.ROOM_OPERATION_CREATE
+                            : invite == null ? RoomOperation.ROOM_OPERATION_ENTER : RoomOperation.ROOM_OPERATION_ACCEPT;
+                    room = admission.room();
+                    view.setRoomId(room);
+                }
                 boolean play = op == RoomOperation.ROOM_OPERATION_PLAY;
                 if ((op == RoomOperation.ROOM_OPERATION_STOP || op == RoomOperation.ROOM_OPERATION_RESTART
                         || op == RoomOperation.ROOM_OPERATION_YES) && rules.containsKey(room)
@@ -168,29 +179,13 @@ public final class HostedRooms implements AutoCloseable {
                         && MatchClock.overdue(c, room, user, membership(message))) {
                     return error(ErrorCode.ERROR_CODE_STALE_STATE);
                 }
-                String action = play ? "VIEW" : op.name().substring("ROOM_OPERATION_".length());
-                if (op == RoomOperation.ROOM_OPERATION_CREATE) {
-                    var binding = rules.get(room);
-                    boolean notices = binding != null && binding.rules() instanceof StateRules.Notices;
-                    int minimum = binding != null && binding.rules() instanceof StateRules.HostStart policy
-                            ? policy.minimumPlayers() : 0;
-                    try (var q = query(c, """
-                            UPDATE hosted_room h SET last_notice_id=CASE WHEN ? THEN 0 END, start_deadline=NULL,
-                                host_start_min=CASE WHEN h.season='' AND NOT EXISTS(
-                                    SELECT FROM duel_table t WHERE t.room_id=h.room_id) THEN nullif(?,0) END
-                            WHERE room_id=? AND bzn_hosted_lock(room_id)
-                              AND (?=0 OR ? BETWEEN 2 AND (SELECT capacity FROM room_seating WHERE room_id=h.room_id))
-                            """, notices, minimum, room, minimum, minimum)) {
-                        if (q.executeUpdate() != 1 && minimum > 0) return error(ErrorCode.ERROR_CODE_UNAVAILABLE);
+                if (admission == null || !admission.replay()) {
+                    ErrorCode failure = act(c, message, room, user, cmd, op, invite, hash);
+                    if (failure != null) return error(failure);
+                    if (admission != null) {
+                        failure = admission.complete(c, user);
+                        if (failure != null) return error(failure);
                     }
-                }
-                try (var q = query(c, "SELECT bzn_hosted_act(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        room, user, action, cmd.getTarget(), cmd.getRole().name().substring("ROOM_ROLE_".length()),
-                        invite, hash, cmd.getMatch(), uuid(cmd.getVoteId()), nickname(cmd.getNickname()),
-                        cmd.getInviteOnly(), cmd.getSeat(), membership(message)); var r = q.executeQuery()) {
-                    r.next();
-                    int code = r.getInt(1);
-                    if (code != 0) return error(ErrorCode.forNumber(code));
                 }
                 if (op == RoomOperation.ROOM_OPERATION_START || op == RoomOperation.ROOM_OPERATION_YES) {
                     initialize(c, room, rules.get(room));
@@ -220,6 +215,35 @@ public final class HostedRooms implements AutoCloseable {
                     .build().toByteArray());
         }
         return Envelope.newBuilder().setBody(view.build().toByteString()).build();
+    }
+
+    private ErrorCode act(Connection c, Message message, long room, long user, RoomControl cmd,
+            RoomOperation op, UUID invite, byte[] hash) throws SQLException {
+        String action = op == RoomOperation.ROOM_OPERATION_PLAY ? "VIEW" : op.name().substring("ROOM_OPERATION_".length());
+        if (op == RoomOperation.ROOM_OPERATION_CREATE) {
+            var binding = rules.get(room);
+            boolean notices = binding != null && binding.rules() instanceof StateRules.Notices;
+            int minimum = binding != null && binding.rules() instanceof StateRules.HostStart policy
+                    ? policy.minimumPlayers() : 0;
+            try (var q = query(c, """
+                    UPDATE hosted_room h SET last_notice_id=CASE WHEN ? THEN 0 END, start_deadline=NULL,
+                        host_start_min=CASE WHEN h.season='' AND NOT EXISTS(
+                            SELECT FROM duel_table t WHERE t.room_id=h.room_id) THEN nullif(?,0) END
+                    WHERE room_id=? AND bzn_hosted_lock(room_id)
+                      AND (?=0 OR ? BETWEEN 2 AND (SELECT capacity FROM room_seating WHERE room_id=h.room_id))
+                    """, notices, minimum, room, minimum, minimum)) {
+                if (q.executeUpdate() != 1 && minimum > 0) return ErrorCode.ERROR_CODE_UNAVAILABLE;
+            }
+        }
+        try (var q = query(c, "SELECT bzn_hosted_act(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                room, user, action, cmd.getTarget(), cmd.getRole().name().substring("ROOM_ROLE_".length()),
+                invite, hash, cmd.getMatch(), uuid(cmd.getVoteId()), nickname(cmd.getNickname()),
+                cmd.getInviteOnly(), cmd.getSeat(), membership(message)); var r = q.executeQuery()) {
+            r.next();
+            int code = r.getInt(1);
+            if (code != 0) return ErrorCode.forNumber(code);
+        }
+        return null;
     }
 
     Envelope matchmake(Message message, Envelope frame, long user)

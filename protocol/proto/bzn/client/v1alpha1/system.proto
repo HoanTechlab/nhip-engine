@@ -298,6 +298,7 @@ enum RoomOperation {
   ROOM_OPERATION_PLAY = 22;
   ROOM_OPERATION_STAY = 23;
   ROOM_OPERATION_STANDINGS = 24;
+  ROOM_OPERATION_OPEN = 25;
 }
 message RoomControl {
   RoomOperation operation = 1;
@@ -311,6 +312,15 @@ message RoomControl {
   bool invite_only = 9;
   uint32 seat = 10;
   StateCommand play = 11;
+  RoomEntry entry = 12;
+}
+// Mã phòng bằng 0 để cấp phòng mới. Mỗi ý định chỉ dùng một UUIDv7.
+message RoomEntry {
+  string request_id = 1;
+  string module_id = 2;
+  uint32 rules_version = 3;
+  uint64 first_room = 4;
+  uint32 room_count = 5;
 }
 message RoomInvitation {
   uint64 room_id = 1;

@@ -134,7 +134,8 @@ public final class LobbyRoutes implements AutoCloseable {
                     yield catalog.submit(new LobbyPages.Page(after, module), inbox);
                 }
                 case SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE, SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE ->
-                        submit(inbox, seats, frame.getRoom(), () -> hosted.handle(message, frame, user));
+                        submit(inbox, seats, frame.getRoom() == 0 ? -user : frame.getRoom(),
+                                () -> hosted.handle(message, frame, user));
                 case SystemOp.SYSTEM_OP_MATCHMAKING_VALUE ->
                         submit(inbox, seats, -user, () -> hosted.matchmake(message, frame, user));
                 case SystemOp.SYSTEM_OP_REPLAY_LIST_VALUE ->
