@@ -2,6 +2,7 @@ package bzn.games.spy;
 
 import bzn.cluster.room.GameModule;
 import bzn.cluster.room.StateRules;
+import bzn.social.SocialTurns;
 import java.util.List;
 
 public final class SpyModule implements GameModule {
@@ -18,6 +19,10 @@ public final class SpyModule implements GameModule {
 
     @Override
     public StateRules.Timed create(Context context) {
+        if (!java.util.Objects.equals(SpyModule.class.getProtectionDomain().getCodeSource(),
+                SocialTurns.class.getProtectionDomain().getCodeSource())) {
+            throw new IllegalStateException("Hàm xếp lượt phải nằm trong gói luật đã kiểm");
+        }
         return new SpyRules(PAIRS, context.random());
     }
 }

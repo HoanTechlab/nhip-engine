@@ -212,3 +212,9 @@ Khi bật kiểm tra, máy chủ từ chối danh mục thừa, thiếu, trùng,
 Đóng gói từ điển và hàm nghiệp vụ cùng tệp JAR của trò để mọi thay đổi đều ảnh hưởng đến mã băm. Các thư viện đặt cạnh JAR không nằm trong phạm vi kiểm này. Đổi nội dung phải tăng phiên bản, kiểm khả năng đọc dữ liệu cũ và chỉ chuyển phòng trống. Khi cần quay lui, dùng quy trình chuyển gói tương thích, không thay trực tiếp tệp của ván đang mở.
 
 Máy khách mới đọc `RoomView.profile` cùng `mode` và `capacity`. Trong phòng có đồng hồ chuyển chủ, máy chủ cấp số người tối thiểu, thời hạn bắt đầu và thời điểm hết hạn thực tế. Trường `profile` có thể vắng ở máy chủ cũ. Không dùng phần hiển thị để quyết định quyền nhận vai, quyền ghi ví hay quyền vào phòng.
+
+### Dùng lại hàm lượt
+
+Gián Điệp luật 6 dùng `SocialTurns` cho rút người không lặp, xếp vòng, so tập xác nhận và đếm phiếu theo thứ tự. Mã nguồn ở `server/engine/bzn-social/src/main/java`, đưa vào gói luật bằng `sourceSets.main` như `server/games/spy/build.gradle.kts`. Trò vẫn quyết định chuyển giai đoạn, loại người và thắng thua. Gói luật kiểm nguồn nạp lớp để tránh dùng nhầm lớp trùng tên từ tệp khác. Khi ghép nhiều gói có cùng tên lớp, cần tách không gian tên lúc dựng từng gói.
+
+Bản 6 giữ nguyên định dạng dữ liệu công khai và đọc bản lưu 1–5. Đã đối chiếu ván mở theo luật 5 còn một phiếu trước hạn. Chỉ chuyển phòng trống theo quy trình nâng luật. Đặt lại mã băm cho gói mới trước khi chuyển ứng dụng sang phiên bản 6.

@@ -21,11 +21,11 @@ import bzn.protocol.spy.v1.Outcome;
 import bzn.protocol.spy.v1.Reveal;
 import bzn.protocol.spy.v1.SavedMatch;
 import bzn.protocol.spy.v1.Tally;
+import bzn.social.SocialTurns;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import java.text.Normalizer;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -45,7 +45,7 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         this.random = random;
     }
 
-    @Override public int version() { return 5; }
+    @Override public int version() { return 6; }
     @Override public int minimumPlayers() { return MIN_PLAYERS; }
     // Vẫn đọc được bản lưu cũ, kể cả lượt bỏ phiếu đã mở theo luật 1.
     @Override public boolean readsVersion(int previous) { return previous >= 1 && previous <= version(); }
@@ -58,19 +58,16 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
                 && players.stream().distinct().count() == n);
         var pair = pairs.get(random.applyAsInt(pairs.size()));
         int side = random.applyAsInt(2);
-        var pool = new ArrayList<>(players);
         var game = SavedMatch.newBuilder().addAllPlayers(players).setTurn(1)
                 .setCommonWord(pair.get(side)).setSpyWord(pair.get(1 - side));
         int spyCount = n >= 10 ? 3 : n >= 7 ? 2 : 1;
-        for (int i = 0; i < spyCount; i++) {
-            game.addSpies(pool.remove(random.applyAsInt(pool.size())));
-        }
         int whiteCount = n >= 6 ? 1 : 0;
-        if (whiteCount == 1) game.setMrWhite(pool.remove(random.applyAsInt(pool.size())));
-        var order = new ArrayList<>(players);
-        Collections.rotate(order, -random.applyAsInt(n));
+        var chosen = SocialTurns.draw(players, spyCount + whiteCount, random);
+        game.addAllSpies(chosen.subList(0, spyCount));
+        if (whiteCount == 1) game.setMrWhite(chosen.getLast());
+        var order = SocialTurns.rotate(players, random.applyAsInt(n));
         game.getBoardBuilder().setRound(1).setPhase(PHASE_CLUE).addAllActive(order)
-                .setCitizenCount(pool.size()).setSpyCount(spyCount).setWhiteCount(whiteCount);
+                .setCitizenCount(n - chosen.size()).setSpyCount(spyCount).setWhiteCount(whiteCount);
         return game.build().toByteArray();
     }
 
@@ -164,7 +161,7 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         } else if (board.getPhase() == PHASE_DISCUSSION) {
             require(command == READY_TO_VOTE && payload.length == 0 && !board.getReadyToVoteList().contains(user));
             var discussion = game.getBoardBuilder().addReadyToVote(user);
-            if (discussion.getReadyToVoteCount() == discussion.getActiveCount()) openPoll(game);
+            if (SocialTurns.allConfirmed(discussion.getActiveList(), discussion.getReadyToVoteList())) openPoll(game);
         } else {
             require(board.getPhase() == PHASE_VOTE || board.getPhase() == PHASE_RUNOFF);
             if (command == CANCEL_VOTE) {
@@ -246,25 +243,17 @@ final class SpyRules implements StateRules.Timed, StateRules.PlayerView, StateRu
         var board = game.getBoardBuilder();
         boolean runoff = board.getPhase() == PHASE_RUNOFF;
         var tally = board.addTalliesBuilder().setRound(board.getRound()).setRunoff(runoff);
-        int best = 0;
-        var leaders = new ArrayList<Long>();
-        for (long candidate : board.getCandidatesList()) {
-            int votes = Collections.frequency(game.getBallotsMap().values(), candidate);
-            tally.addCounts(Count.newBuilder().setCandidate(candidate).setVotes(votes));
-            if (votes > best) {
-                leaders.clear();
-                best = votes;
-            }
-            if (votes > 0 && votes == best) leaders.add(candidate);
-        }
+        var result = SocialTurns.tally(board.getCandidatesList(), game.getBallotsMap().values());
+        result.counts().forEach((candidate, votes) ->
+                tally.addCounts(Count.newBuilder().setCandidate(candidate).setVotes(votes)));
+        var leaders = result.leaders();
         game.setTurn(game.getTurn() + 1).clearBallots();
         board.clearSubmitted().clearCandidates();
         if (!runoff && leaders.size() > 1) {
             board.setPhase(PHASE_RUNOFF).addAllCandidates(leaders);
             return;
         }
-        var survivors = new ArrayList<>(board.getActiveList());
-        Collections.rotate(survivors, -1);
+        var survivors = new ArrayList<>(SocialTurns.rotate(board.getActiveList(), 1));
         if (leaders.size() == 1) {
             tally.setEliminated(leaders.getFirst());
             survivors.remove(leaders.getFirst());
