@@ -1,6 +1,5 @@
 import { GatewayError, type HostedRoom } from "@bzn/net";
 import { ErrorCode, VoiceKind as Kind, type VoiceSignal } from "@bzn/protocol";
-import captureUrl from "./capture.js?url&no-inline";
 import { decode, encode } from "./codec.js";
 
 type Listener = { call: string; muted: boolean; gain: GainNode; next: number };
@@ -109,7 +108,7 @@ export class SocketAudio {
   }
   async attach(track: MediaStreamTrack) {
     this.mute();
-    this.module ??= this.context.audioWorklet.addModule(captureUrl);
+    this.module ??= this.context.audioWorklet.addModule(new URL("./capture.js?no-inline", import.meta.url).href);
     await this.module;
     if (track.readyState !== "live" || this.context.state === "closed") return;
     this.capture = new AudioWorkletNode(this.context, "bzn-capture", {
