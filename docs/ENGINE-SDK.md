@@ -10,6 +10,7 @@ Gói `@bzn/voice` cung cấp [thoại trong phòng](VOICE.md). Ứng dụng web 
 ## Thử với thư mục vừa giải nén
 
 Chạy trong thư mục có `SHA256SUMS`. Thử Java không cần kết nối mạng hoặc cơ sở dữ liệu.
+Gói ghi phiên bản pnpm của dự án trong `package.json`. Với Corepack, kiểm `pnpm --version` ngay trong thư mục giải nén. Nếu chạy ngoại tuyến, cần có sẵn pnpm đúng phiên bản và bộ nhớ đệm của các thư viện ngoài.
 
 ```bash
 sha256sum -c SHA256SUMS

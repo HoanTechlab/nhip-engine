@@ -83,26 +83,42 @@ def package_client(stage, output, version):
         packages[name] = {"file": filename, "dependencies": dependencies}
         archive(work, "package", output / filename)
 
-    # Trình cài chỉ thấy tarball và bộ đệm pnpm. Không liên kết mã nguồn repo vào dự án dùng thử.
+    # Tạo tệp khóa từ các gói vừa dựng. Thư mục giải nén phải tự chọn đúng pnpm.
     consumer = stage / "consumer"
     consumer.mkdir()
     files = {name: "file:" + item["file"] for name, item in packages.items()}
     for item in packages.values():
         shutil.copy(output / item["file"], consumer)
+    root_package = json.loads((ROOT / "package.json").read_text())
     write_json(consumer / "package.json", {
         "name": "bzn-consumer", "private": True, "type": "module", "dependencies": files,
+        "packageManager": root_package["packageManager"], "engines": root_package["engines"],
     })
     (consumer / "pnpm-workspace.yaml").write_text(
         'packages: ["."]\nminimumReleaseAge: 10080\noverrides: ' + json.dumps(files) + "\n")
-    shutil.copy(EXAMPLE / "client.mts", consumer)
-    run("pnpm", "install", "--offline", "--ignore-scripts", "--no-frozen-lockfile", cwd=consumer)
-    compile_ts(consumer, tsc, "client.mts")
-    run("node", "dist/client.mjs", cwd=consumer)
-    if (consumer / "node_modules/@bzn/voice/dist/capture.js").read_bytes() != (CLIENT / "voice/src/capture.js").read_bytes():
-        raise ValueError("Thiếu hoặc sai bộ thu âm trong gói cài")
+    run("pnpm", "install", "--offline", "--ignore-scripts", "--lockfile-only", "--no-frozen-lockfile", cwd=consumer)
     for filename in ("package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"):
         shutil.copy(consumer / filename, output)
     return packages
+
+
+def verify_bundle(path, directory, api):
+    # Kiểm chính tệp sẽ bàn giao, bên ngoài cây dự án và không cho cập nhật tệp khóa.
+    with tempfile.TemporaryDirectory(prefix="nhip-sdk-") as scratch:
+        run("tar", "-xzf", path, "-C", scratch)
+        project = Path(scratch) / directory
+        run("sha256sum", "-c", "SHA256SUMS", cwd=project)
+        run("bash", "example/build.sh", api, "local", cwd=project)
+        expected = json.loads((ROOT / "package.json").read_text())["packageManager"]
+        actual = subprocess.check_output(["pnpm", "--version"], cwd=project, text=True).strip()
+        if "pnpm@" + actual != expected:
+            raise ValueError(f"Gói giải nén cần {expected}, đang chạy pnpm@{actual}")
+        run("pnpm", "install", "--offline", "--frozen-lockfile", "--ignore-scripts", cwd=project)
+        compile_ts(project, CLIENT / "net/node_modules/.bin/tsc", "example/client.mts")
+        run("node", "dist/client.mjs", cwd=project)
+        capture = project / "node_modules/@bzn/voice/dist/capture.js"
+        if capture.read_bytes() != (CLIENT / "voice/src/capture.js").read_bytes():
+            raise ValueError("Thiếu hoặc sai bộ thu âm trong gói cài")
 
 
 def build(version):
@@ -121,7 +137,6 @@ def build(version):
         shutil.copy(ROOT / "docs/VOICE.md", output / "VOICE.md")
         api = output / f"bzn-archetypes-{version}.jar"
         shutil.copy(ROOT / "server/engine/bzn-archetypes/build/libs/bzn-archetypes.jar", api)
-        run("bash", output / "example/build.sh", api, stage / "test")
         runtime = ROOT / "server/services/cell/build/install/cell"
         archive(runtime.parent, runtime.name, output / f"cell-{version}.tgz")
         packages = package_client(stage, output, version)
@@ -133,16 +148,16 @@ def build(version):
         checks = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(output)}\n"
                   for p in sorted(output.rglob("*")) if p.is_file()]
         (output / "SHA256SUMS").write_text("".join(checks))
-        run("sha256sum", "-c", "SHA256SUMS", cwd=output)
         bundle = output.name + ".tar.gz"
         archive(stage, output.name, stage / bundle)
+        verify_bundle(stage / bundle, output.name, api.name)
         (stage / bundle).replace(LOCAL / bundle)
         print("Đã kiểm tra", (LOCAL / bundle).relative_to(ROOT))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", nargs="?", default="0.1.0-dev.4")
+    parser.add_argument("version", nargs="?", default="0.1.0-dev.7")
     args = parser.parse_args()
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-dev\.[1-9]\d*)?", args.version):
         parser.error("Cần phiên bản x.y.z hoặc x.y.z-dev.n")
