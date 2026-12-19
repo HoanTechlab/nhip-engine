@@ -25,7 +25,7 @@
 | SG-08 | Thiết kế từ 01, triển khai sau 07 | Chính sách quyền theo giai đoạn ở máy chủ, lựa chọn kín, phục hồi, lọc theo người và kiểm tra giao tiếp. Dùng đêm Ma Sói giả lập | **Đủ điều kiện phát triển Ma Sói** khi A–H đạt. Mặc định tắt mọi kênh bí mật chưa chứng minh được quyền. Không coi mở thoại phe riêng là điều kiện để dùng thao tác đêm |
 | SG-09 | Tùy nhu cầu sau 08 | Chat phe động, thoại do máy chủ kiểm soát, cấu hình chủ phòng có thể sửa hoặc chuyển cả nhóm sang game khác | Mỗi chức năng có trường hợp sử dụng riêng, chính sách thu hồi, phép thử lỗi và ngân sách tải trước khi bật |
 
-**Việc tiếp theo để đóng SG-07.** Thử dừng hẳn tiến trình đang ghi sát hạn, đo thoại trên thiết bị thật và chạy bền trên máy thử tách biệt. Hành vi v5 đã được đóng dấu trước khi tách. Không thay dấu đối chứng để làm cho luật mới vượt kiểm.
+**Bằng chứng ngày 20/12.** Đã [thử dừng hẳn tiến trình sát hạn](../sprints/NHIP-ENGINE-RECOVERY-2026-12-20.md) ở bốn trường hợp, chạy đủ 12 ghế thoại giả lập và đối chiếu 16 ván Nối Từ cùng 2.048 lệnh ví trong 256 giây. Trước khi đóng SG-07 cần đo thoại trên thiết bị thật và chạy bền nhiều giờ trên máy thử tách biệt. Hành vi v5 đã được đóng dấu trước khi tách. Không thay dấu đối chứng để làm cho luật mới vượt kiểm.
 
 ## Bộ kiểm tra nghiệm thu
 
