@@ -109,3 +109,119 @@ it("đối chứng 30 giây cùng hai thay đổi danh mục công khai qua hai 
     await h.stop();
   }
 });
+
+it("đối chứng 128 thay đổi ở 16 phòng, đọc định kỳ và theo dõi hai mức gom", async () => {
+  const count = 16,
+    total = 8 * count;
+  const h = await Harness.start("round", count * 2 + 3, 0, 1, 1, 0, count);
+  const poll = reader(h, 21),
+    live = reader(h, 22),
+    grouped = reader(h, 23);
+  const actors = Array.from({ length: count * 2 }, (_, i) => makeClient(h, 24 + i, [h.url("A")]).conn);
+  const all = [poll.conn, live.conn, grouped.conn, ...actors];
+  const errors: unknown[] = [];
+  const changes = new Map<bigint, { since: number; seats: number; index: number }>();
+  const stop: (() => void)[] = [];
+  const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, Math.max(ms, 0)));
+  async function read(client: ReturnType<typeof reader>) {
+    const rooms = await publicRooms(client.conn, "spy");
+    const now = performance.now();
+    expect(rooms).toHaveLength(count);
+    for (const room of rooms) {
+      const e = changes.get(BigInt(room.roomId));
+      if (e && e.seats === room.seatedPlayers && client.stats.observed[e.index] === undefined) {
+        client.stats.observed[e.index] = Number((now - e.since).toFixed(1));
+      }
+    }
+  }
+  // Gom tín hiệu từ lần đầu, các tin sau không đẩy lùi hạn đã đặt.
+  async function follow(client: ReturnType<typeof reader>, gap: number) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let last = -Infinity;
+    let queued = Promise.resolve();
+    const watch = watchPublicRooms(client.conn, "spy", () => {
+      if (timer !== undefined) return;
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          last = performance.now();
+          queued = queued
+            .then(() => read(client))
+            .catch((error) => {
+              errors.push(error);
+            });
+        },
+        Math.max(100, gap + last - performance.now()),
+      );
+    });
+    stop.push(() => {
+      clearTimeout(timer);
+      watch.stop();
+    });
+    expect(await watch.ready).toBe(true);
+    return () => queued;
+  }
+  try {
+    for (const conn of all) conn.start();
+    await Promise.all(all.map((c) => c.whenReady()));
+    const visitors: HostedRoom[] = [];
+    for (let i = 0; i < count; i++) {
+      const host = actors[i],
+        visitor = actors[i + count];
+      if (!host || !visitor) throw new Error("Thiếu người thử");
+      const roomId = BigInt(6100 + i);
+      const room = new HostedRoom(host, roomId);
+      await room.create(`Chủ ${i + 1}`);
+      await room.takeSeat(0);
+      visitors.push(new HostedRoom(visitor, roomId));
+    }
+    await wait(1100);
+    const before = await h.traffic();
+    const finished = await Promise.all([follow(live, 0), follow(grouped, 2000)]);
+    await Promise.all([poll, live, grouped].map(read));
+    const start = performance.now();
+    const until = (ms: number) => wait(start + ms - performance.now());
+    const polling = async () => {
+      for (let step = 1; step <= 12; step++) {
+        await until(step * 6000);
+        await read(poll);
+      }
+    };
+    const play = async () => {
+      for (let i = 0; i < total; i++) {
+        await until(250 + 520 * i);
+        const index = i % count;
+        const actor = visitors[index];
+        if (!actor) throw new Error("Thiếu người đổi ghế");
+        const entering = Math.floor(i / count) % 2 === 0;
+        changes.set(BigInt(6100 + index), { since: performance.now(), seats: entering ? 2 : 1, index: i });
+        if (entering) {
+          await actor.enter("Khách");
+          await actor.takeSeat(1);
+        } else await actor.leave();
+      }
+    };
+    await Promise.all([play(), polling()]);
+    for (const cancel of stop.splice(0)) cancel();
+    await Promise.all(finished.map((done) => done()));
+    await wait(200);
+    const after = await h.traffic();
+    const counters = {
+      pageRequests: after.pageRequests - before.pageRequests,
+      pageQueries: after.pageQueries - before.pageQueries,
+    };
+    console.log("NH05_LOAD", JSON.stringify({ poll: poll.stats, watch: live.stats, grouped: grouped.stats, counters }));
+    expect(errors).toEqual([]);
+    for (const { stats } of [poll, live, grouped]) {
+      // Đếm số lần đổi ghế thực sự được nhìn thấy, kể cả khi mảng có lỗ.
+      expect(stats.observed.filter(Number.isFinite)).toHaveLength(total);
+    }
+    expect(counters.pageRequests).toBe(poll.stats.pages + live.stats.pages + grouped.stats.pages);
+    expect(poll.stats.pages).toBe(13);
+    expect(grouped.stats.pages).toBeLessThan(live.stats.pages);
+  } finally {
+    for (const cancel of stop) cancel();
+    for (const conn of all) conn.stop();
+    await h.stop();
+  }
+}, 300_000);
