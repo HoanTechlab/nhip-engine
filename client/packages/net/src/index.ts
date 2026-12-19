@@ -17,6 +17,7 @@ export { InstantRoom, RoundRoom, StateRoom } from "./game-client.js";
 export { HostedRoom, invitationLink, type OpenRoomOptions, parseInvitationLink, RankedQueue } from "./hosted-room.js";
 export {
   ChatClient,
+  groupDirectoryChanges,
   type ListedRoom,
   Lobby,
   type LobbySnapshot,

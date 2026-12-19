@@ -1,4 +1,4 @@
-import { type Connection, publicRooms, watchPublicRooms } from "@bzn/net";
+import { type Connection, groupDirectoryChanges, publicRooms, watchPublicRooms } from "@bzn/net";
 import { type LobbyRoom, RoomAvailability } from "@bzn/protocol";
 import { avatar } from "./art.js";
 
@@ -108,12 +108,14 @@ export function directory(
     window.clearTimeout(next);
     if (!destroyed) next = window.setTimeout(refresh, delay);
   };
+  const updates = groupDirectoryChanges(() => void refresh());
   const changed = () => {
     if (loading) dirty = true;
-    else schedule(100);
+    else updates.changed();
   };
   const reset = () => {
     window.clearTimeout(next);
+    updates.reset();
     subscription?.stop();
     subscription = undefined;
     streaming = dirty = false;
@@ -126,6 +128,7 @@ export function directory(
   };
   async function refresh() {
     if (destroyed || loading || byId("home").hidden || conn.state !== "ready") return;
+    updates.cancel();
     if (document.hidden) return schedule(6000);
     window.clearTimeout(next);
     dirty = false;
@@ -160,7 +163,8 @@ export function directory(
         reload.removeAttribute("aria-busy");
         render();
         // Ảnh định kỳ bù tin mất và những thay đổi hạ tầng không phát tín hiệu phòng.
-        schedule(dirty ? 100 : streaming && rooms ? 30000 : 6000);
+        schedule(streaming && rooms ? 30000 : 6000);
+        if (dirty) updates.changed();
       }
     }
   }
