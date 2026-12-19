@@ -3,6 +3,13 @@ import { chromium, expect, firefox, webkit } from "@playwright/test";
 
 const root = process.env.DEMO;
 if (!root || !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(root)) throw new Error("Cần địa chỉ sảnh nội bộ");
+const display = process.env.BZN_CURRENCY_DISPLAY?.trim();
+const labels = new Map();
+for (const row of display ? display.split(";") : ["1|VIN|VIN|VIN|", "2|XU|XU|XU|"]) {
+  const [id, name, , symbol, icon] = row.split("|").map((field) => field.trim().normalize("NFC"));
+  labels.set(id, { symbol, text: (icon ? icon + " " : "") + name + (name === symbol ? "" : " (" + symbol + ")") });
+}
+const unit = labels.get("1").symbol;
 const browser = await ({ chromium, firefox, webkit })[process.env.ENGINE || "chromium"].launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 } });
@@ -20,6 +27,8 @@ try {
   const both = [page.frameLocator(".left iframe"), page.frameLocator(".right iframe")];
   for (const [i, f] of both.entries()) {
     await expect(f.locator("#player")).toContainText(String(21 + i), { timeout: 10000 });
+    await expect(f.locator("#VIN small")).toContainText(labels.get("1").text + " · ");
+    await expect(f.locator("#XU small")).toContainText(labels.get("2").text + " · ");
     await expect(f.locator("#VIN strong")).toHaveText("1.000");
     await expect(f.locator("#XU strong")).toHaveText("80");
     await expect(f.locator("#catalog .room")).toHaveCount(4);
@@ -51,7 +60,7 @@ try {
     await f.locator("#quick button").filter({ hasText: "Đấu trí" }).click();
     await expect(f.locator("#open .phase")).toContainText("Đang giữ ghế " + (i + 1));
     await expect(f.locator("#VIN strong")).toHaveText("1.000");
-    await f.getByRole("button", { name: "Xác nhận 20 VIN" }).click();
+    await f.getByRole("button", { name: "Xác nhận 20 " + unit }).click();
     await expect(f.locator("#VIN strong")).toHaveText("980");
   }
   await both[0].getByRole("button", { name: "Giấy", exact: true }).click();
@@ -63,7 +72,7 @@ try {
   await expect(both[1].locator("#open .messages")).toContainText("Chào bàn");
   await expect(player.locator(".messages")).toBeEmpty();
   await both[0].locator("#history summary").click();
-  await expect(both[0].locator("#history ol")).toContainText("+29 VIN");
+  await expect(both[0].locator("#history ol")).toContainText("+29 " + unit);
   await both[0].locator("#history summary").click();
   await page.setViewportSize({ width: 390, height: 820 });
   await page.locator('label[for="b"]').click();
