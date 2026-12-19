@@ -1,11 +1,20 @@
 import { ChatClient, type Connection, GatewayError } from "@bzn/net";
 import { ErrorCode, type RoomChatEvent, RoomRole, type RoomView } from "@bzn/protocol";
 import { avatar } from "@bzn/social-room";
-import { boardOf } from "./game.js";
+/** Trò chơi truyền quyền và thao tác của lượt. Không dò nút trên bàn. */
+export interface ChatControls {
+  header: HTMLElement | null;
+  active: boolean;
+  back: () => void;
+  stay: () => void;
+  primary?: { label: string; count: string; enabled: boolean; invoke: () => void } | undefined;
+}
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-export function discussion(conn: Connection, names: Map<bigint, string>) {
+export function discussion(conn: Connection, names: Map<bigint, string>, namespace: string) {
+  let controls: ChatControls | undefined;
+  const cooldownKey = `${namespace}-chat-until`;
   const client = new ChatClient(conn);
   const panel = get("chat"),
     log = get("chat-log"),
@@ -41,7 +50,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
 
   // Máy chủ giới hạn một tin mỗi giây cho cả sảnh và phòng, kể cả khi tải lại trang.
   function resumeCooldown() {
-    const remaining = Number(sessionStorage.getItem("spy-chat-until")) - Date.now();
+    const remaining = Number(sessionStorage.getItem(cooldownKey)) - Date.now();
     if (!(remaining > 0)) return;
     cooldown = true;
     window.setTimeout(
@@ -150,17 +159,11 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     if (narrow.matches && !panel.hidden && event.target === panel.parentElement) close();
   });
   get("chat-close").onclick = close;
-  get("chat-stay").onclick = () => {
-    document.querySelector<HTMLButtonElement>("#table:not([hidden], [inert]) #stay:not([hidden])")?.click();
-  };
+  get("chat-stay").onclick = () => controls?.stay();
   back.onclick = () => {
     if (narrow.matches) close();
     else layout(true);
-    const target = document.querySelector<HTMLElement>(
-      "#start-match:enabled, #ready-to-vote:enabled, #clue, #guess, button.pick:enabled",
-    );
-    if (target) target.focus();
-    else document.querySelector(".phase")?.scrollIntoView({ block: "nearest" });
+    controls?.back();
   };
   panel.onkeydown = (e) => {
     if (e.key === "Escape" && !e.isComposing) {
@@ -238,7 +241,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
         ? "Đang nối lại…"
         : view && member?.role !== RoomRole.PLAYER
           ? "Khán giả chỉ được đọc tin nhắn"
-          : view?.current && !boardOf(view.current).active.includes(me)
+          : view?.current && !controls?.active
             ? "Bạn chỉ có thể đọc đến hết ván"
             : "";
     input.disabled = !!blocked;
@@ -333,6 +336,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     }
   }
   function clear() {
+    controls = undefined;
     version++;
     subscription?.();
     subscription = undefined;
@@ -346,10 +350,10 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     bottom();
     layout(false);
   }
-  function sync(user: bigint, next?: RoomView) {
+  function sync(user: bigint, next?: RoomView, nextControls?: ChatControls) {
     const room = next ? BigInt(next.roomId) : 0n;
     // Trong ván, đặt nút chat cạnh đồng hồ để không đè lên nút xác nhận hoặc quản lý.
-    const header = next?.current && document.querySelector("#table .phase");
+    const header = next?.current && nextControls?.header;
     if (header) {
       if (toggle.parentElement !== header) header.append(toggle);
     } else if (toggle.nextElementSibling !== panel) panel.before(toggle);
@@ -362,19 +366,16 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
         back.textContent = "Về phòng";
       }
     }
-    // Dùng cùng nút của lượt hiện tại để giữ nguyên kiểm tra quyền và hạn chót.
-    const confirm = document.querySelector<HTMLButtonElement>("#ready-to-vote");
-    ready.hidden = !confirm || confirm.disabled;
+    const primary = nextControls?.primary;
+    ready.hidden = !primary?.enabled;
+    if (primary) ready.setAttribute("aria-label", primary.label);
     ready.onclick = () => {
-      if (confirm?.isConnected && !confirm.closest("[inert]")) confirm.click();
+      if (controls?.primary?.enabled && !ready.inert) controls.primary.invoke();
     };
     back.hidden = !ready.hidden;
     const count = get("chat-count");
-    count.hidden = !confirm;
-    if (confirm && next?.current) {
-      const board = boardOf(next.current);
-      count.textContent = `${board.readyToVote.length}/${board.active.length}`;
-    }
+    count.hidden = !primary;
+    count.textContent = primary?.count ?? "";
     if (me === user && channel === room && next?.membershipId === view?.membershipId) {
       const changed =
         next?.host !== view?.host ||
@@ -383,6 +384,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
           (m) =>
             !view?.members.some((old) => old.userId === m.userId && old.seat === m.seat && old.nickname === m.nickname),
         );
+      controls = nextControls;
       view = next;
       void syncNotices();
       if (changed && messages.size) render();
@@ -390,6 +392,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
       return;
     }
     clear();
+    controls = nextControls;
     me = user;
     channel = room;
     view = next;
@@ -422,7 +425,7 @@ export function discussion(conn: Connection, names: Map<bigint, string>) {
     update();
     try {
       await client.chat(channel, raw.normalize("NFKC").trim());
-      sessionStorage.setItem("spy-chat-until", String(Date.now() + 1000));
+      sessionStorage.setItem(cooldownKey, String(Date.now() + 1000));
       resumeCooldown();
       if (attempt !== version) return;
       if (input.value === raw) input.value = "";
