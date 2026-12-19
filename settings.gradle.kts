@@ -9,7 +9,7 @@ dependencyResolutionManagement {
     repositories { mavenCentral() }
 }
 
-rootProject.name = "bitzero-next"
+rootProject.name = "nhip-engine"
 
 include(
     ":server:engine:bzn-core",

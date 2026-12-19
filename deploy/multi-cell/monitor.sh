@@ -9,7 +9,7 @@ export BZN_MONITOR_STATE="$(realpath -m "$root/local/two-cells/monitoring")"
 export BZN_MONITOR_PROMETHEUS_PORT="${BZN_MONITOR_PROMETHEUS_PORT:-46444}"
 export BZN_MONITOR_GRAFANA_PORT="${BZN_MONITOR_GRAFANA_PORT:-46445}"
 unit=bzn-mc-monitoring-collector.service
-description='bitzero-next multi-cell metrics collector'
+description='Nhip Engine multi-cell metrics collector'
 
 function fail() { printf 'Giám sát lab: %s\n' "$*" >&2; exit 1; }
 

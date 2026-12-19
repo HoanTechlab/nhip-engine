@@ -1,4 +1,4 @@
-# Viết module cho bitzero-next
+# Viết module cho Nhip Engine
 
 Sản phẩm là engine máy chủ và bộ thư viện client. Một module cung cấp luật của phòng. Engine xử lý
 phiên, thứ tự lệnh, quyền ghi, lưu và khôi phục dữ liệu, chuyển chủ giữa các cụm và gọi ví khi cần.
