@@ -1,10 +1,13 @@
 packages:
   - client/packages/*
+  - server/services/push
 
 # Chỉ các gói này được chạy script cài đặt (tải binary theo nền tảng).
 allowBuilds:
   "@bufbuild/buf": true
   esbuild: true
+  "@firebase/util": false
+  protobufjs: false
 
 # Không cài bản phát hành mới hơn 7 ngày (chống tấn công chuỗi cung ứng). Không thêm ngoại lệ:
 # cần bản mới hơn thì chờ đủ hạn.

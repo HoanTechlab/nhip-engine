@@ -11,6 +11,11 @@ case "${1:?}" in
     export BZN_ID_DB_URL=jdbc:postgresql://127.0.0.1:3090/guests BZN_ID_DB_USER=guests
     export BZN_ID_DB_PASSWORD_FILE="$state/guests" BZN_ID_PORT=3088 BZN_ID_STANDALONE=true BZN_ID_ALLOW_GUESTS=true
     export BZN_ID_PASSWORD_LOGIN=true
+    export BZN_ID_NOTIFY_NATS_URLS="nats://$(cat "$state/token")@127.0.0.1:3091"
+    if [[ -r "$state/push.json" && -x push/node && -r push/send.mjs ]]; then
+       export BZN_ID_PUSH_FILE="$state/push.json" BZN_ID_PUSH_NODE="$PWD/push/node" BZN_ID_PUSH_SCRIPT="$PWD/push/send.mjs"
+       if [[ -r "$state/firebase.json" ]]; then export BZN_ID_FIREBASE_FILE="$state/firebase.json"; fi
+    fi
     if [[ -f "$state/oauth-google.json" ]]; then export BZN_ID_GOOGLE_OAUTH_FILE="$state/oauth-google.json"; fi
     if [[ -f "$state/oauth-facebook.json" ]]; then export BZN_ID_FACEBOOK_OAUTH_FILE="$state/oauth-facebook.json"; fi
     export BZN_ID_ACTIVE_KID=game-1 BZN_ID_OTP_KEY_FILE="$state/otp" BZN_ID_KEYS_FILE="$state/keys.json" BZN_ID_OTP_INBOX="$state/inbox"

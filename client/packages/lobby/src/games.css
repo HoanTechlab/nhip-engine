@@ -43,11 +43,13 @@ a {
 }
 .appbar {
   min-height: 72px;
+  white-space: nowrap;
   font-size: 24px;
   letter-spacing: -0.9px;
   font-weight: 800;
 }
 .mark {
+  flex: none;
   display: grid;
   place-items: center;
   width: 40px;
@@ -250,11 +252,53 @@ button:focus-visible {
   outline-offset: 2px;
 }
 .account {
+  display: flex;
+  gap: 8px;
+  align-items: center;
   margin-left: auto;
   position: relative;
   font-size: 16px;
   letter-spacing: 0;
   font-weight: 400;
+}
+#mail:empty {
+  display: none;
+}
+.catalog-heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+#presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #c9c4dd;
+  font-size: 14px;
+  white-space: nowrap;
+}
+#presence::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #b6b0c8;
+}
+#presence.connected::before {
+  background: #7ae0ae;
+  box-shadow: 0 0 0 4px #7ee3b418;
+}
+@media (max-width: 380px) {
+  #presence {
+    font-size: 12px;
+  }
+  .catalog-heading h1 {
+    font-size: 21px;
+  }
+  .account {
+    gap: 3px;
+  }
 }
 #actions,
 #profile {
@@ -442,6 +486,13 @@ input[aria-invalid="true"] {
   padding: 0 10px;
 }
 @media (max-width: 640px) {
+  #mail:not(:empty) ~ #profile #display {
+    max-width: clamp(50px, calc(92vw - 270px), 17ch);
+  }
+  #mail:not(:empty) ~ #profile {
+    gap: 5px;
+    padding-right: 5px;
+  }
   .section,
   .divider {
     display: none;
@@ -462,15 +513,15 @@ input[aria-invalid="true"] {
   }
 }
 @media (max-width: 360px) {
+  #mail:not(:empty) ~ #profile #display {
+    display: none;
+  }
   .appbar {
     font-size: 18px;
   }
   #login,
   .tonal {
     padding: 0 8px;
-  }
-  #display {
-    max-width: 26vw;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -79,6 +79,7 @@ public final class IdentityService {
 
     private final IdentityStore store;
     final PlayerAccess players;
+    final NotificationInbox notifications;
     private final Clock clock;
     private final OtpSink otpSink;
     private final SecretKeySpec otpKey;
@@ -106,6 +107,7 @@ public final class IdentityService {
         this.store = new IdentityStore(source);
         store.migrate();
         players = new PlayerAccess(this, store, clock, passwords);
+        notifications = new NotificationInbox(store, players, clock);
     }
 
     public JWKSet publicKeys() {
@@ -182,7 +184,9 @@ public final class IdentityService {
         Grant result = store.inTransaction(c -> {
             long now = clock.millis();
             if (!store.recordLogin(c, account.userId(), now, correct, account.passwordHash())) throw new Rejected(Error.LOGIN_THROTTLED);
-            return correct ? openSession(c, account.userId(), now, true) : null;
+            if (!correct) return null;
+            notifications.account(c, account.userId(), NotificationInbox.Kind.LOGIN);
+            return openSession(c, account.userId(), now, true);
         });
         if (result == null) throw new Rejected(Error.INVALID_CREDENTIALS);
         return result;

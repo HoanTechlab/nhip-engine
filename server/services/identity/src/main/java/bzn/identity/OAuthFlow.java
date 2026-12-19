@@ -182,7 +182,10 @@ final class OAuthFlow {
             if (t.link() != null) {
                 if (current == null || !current.session().equals(t.link())) throw new Rejected(Error.ACCOUNT_CHANGED);
                 if (user != 0 && user != current.user()) throw new Rejected(Error.LINK_CONFLICT);
-                if (user == 0) bind(c, t, current.user());
+                if (user == 0) {
+                    bind(c, t, current.user());
+                    identity.notifications.account(c, current.user(), NotificationInbox.Kind.LINK);
+                }
                 discard(c, browser);
                 return new Decision(t, current.user(), true);
             }
@@ -211,6 +214,7 @@ final class OAuthFlow {
                 }
             }
             long now = clock.millis();
+            identity.notifications.account(c, user, NotificationInbox.Kind.LOGIN);
             var grant = identity.openSession(c, user, now, true, now + TTL_SECONDS * 1000L);
             return new Result(t.provider(), grant, false);
         });

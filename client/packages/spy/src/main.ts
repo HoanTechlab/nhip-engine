@@ -1,11 +1,14 @@
 import { equals } from "@bufbuild/protobuf";
 import { Connection, GatewayError, HostedRoom, IdentityError, onAccountChange, WebIdentity } from "@bzn/net";
+import { mountInbox } from "@bzn/notifications";
 import { ErrorCode, type RoomMatch, RoomRole, type RoomView, RoomViewSchema } from "@bzn/protocol";
 import { discussion } from "./chat.js";
+import "@bzn/notifications/style.css";
 import { directory } from "./directory.js";
 import { freeSeat, seats } from "./game.js";
 import { closeInvitation, readLink } from "./invitations.js";
 import { endStage } from "./phase.js";
+import { useTurnReminder } from "./reminder.js";
 import { clearCard, hideCard } from "./secret.js";
 import { display, tick } from "./table.js";
 import { voiceControls } from "./voice.js";
@@ -206,9 +209,12 @@ async function start() {
   const names = new Map<bigint, string>();
   const chat = discussion(conn, names);
   let switching = false;
+  const mail = identity && account ? mountInbox(el("mail"), conn, identity, account.userId, endSession) : undefined;
+  if (mail) useTurnReminder(mail.turn);
   function endSession() {
     if (switching) return;
     switching = true;
+    mail?.destroy();
     clearCard();
     voice.clear();
     chat.clear();

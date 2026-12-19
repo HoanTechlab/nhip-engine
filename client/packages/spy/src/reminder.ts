@@ -5,6 +5,11 @@ const preview = document.getElementById("buzz-preview") as HTMLElement;
 const info = document.getElementById("buzz-info") as HTMLElement;
 const preference = "spy-turn-buzz";
 const previous = "spy-buzz-turn";
+let personalReminder: ((turn: string, cue: HTMLElement) => void) | undefined;
+export function useTurnReminder(reminder: (turn: string, cue: HTMLElement) => void) {
+  personalReminder = reminder;
+  updateSettings();
+}
 
 function updateSettings() {
   settings.classList.toggle("enabled", enabled.checked);
@@ -13,7 +18,7 @@ function updateSettings() {
     typeof navigator.vibrate === "function"
       ? "Thông báo sẽ sáng lên và rung hai nhịp nếu thiết bị cho phép."
       : "Trình duyệt này chỉ hỗ trợ nhắc trên màn hình."
-  } Lựa chọn được lưu trong thẻ này.`;
+  } Lựa chọn được lưu trong thẻ này.${personalReminder ? " Âm thanh, rung và chế độ không làm phiền theo cài đặt thông báo." : ""}`;
 }
 
 enabled.checked = sessionStorage.getItem(preference) === "on";
@@ -47,5 +52,7 @@ function buzz(target: HTMLElement) {
 export function remindMe(turn: string, cue: HTMLElement) {
   if (sessionStorage.getItem(previous) === turn) return;
   sessionStorage.setItem(previous, turn);
-  if (enabled.checked) buzz(cue);
+  if (!enabled.checked) return;
+  if (personalReminder) personalReminder(turn, cue);
+  else buzz(cue);
 }

@@ -238,6 +238,20 @@ main {
   font-weight: inherit;
   white-space: nowrap;
 }
+#mail:empty {
+  display: none;
+}
+@media (max-width: 585px) {
+  .appbar:has(#notification-bell) .brand b {
+    display: none;
+  }
+  .appbar:has(#notification-bell) {
+    gap: 4px;
+  }
+  .appbar:has(#notification-bell) #profile #player-name .portrait {
+    display: none;
+  }
+}
 #turn-settings {
   color: var(--muted);
   flex: none;
@@ -703,7 +717,7 @@ fieldset {
   margin-top: 18px;
 }
 legend,
-dialog label:not(.observe, .choice, #player-name) {
+dialog label:not(.observe, .choice, #player-name, .nt-line) {
   display: block;
   font-size: 14px;
   font-weight: 600;

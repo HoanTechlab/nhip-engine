@@ -6,6 +6,7 @@ import {
   type PlayerAccount,
   WebIdentity,
 } from "@bzn/net";
+import { presence } from "./presence.js";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const identity = new WebIdentity();
@@ -28,6 +29,7 @@ let signup = false,
   pending = false,
   revision = 0;
 let current: PlayerAccount | undefined;
+let disconnect: (() => void) | undefined;
 
 function menu(open: boolean) {
   panel.hidden = !open;
@@ -36,6 +38,13 @@ function menu(open: boolean) {
 }
 
 function paint(account?: PlayerAccount) {
+  if (location.protocol === "https:" && (!disconnect || current?.userId !== account?.userId)) {
+    disconnect?.();
+    disconnect = presence(account?.userId, () => {
+      disconnect = undefined;
+      void restore();
+    });
+  }
   current = account;
   notice.textContent = "";
   menu(false);

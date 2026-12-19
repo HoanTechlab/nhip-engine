@@ -131,6 +131,7 @@ final class PlayerAccess {
         store.inTransaction(c -> {
             var a = required(c, token);
             revoke(c, a.user(), a.session());
+            identity.notifications.account(c, a.user(), NotificationInbox.Kind.SIGN_OUT);
             return true;
         });
     }
@@ -159,7 +160,7 @@ final class PlayerAccess {
         return passwords.hash(password);
     }
 
-    private static void replacePassword(Connection c, long user, String hash) throws SQLException {
+    private void replacePassword(Connection c, long user, String hash) throws SQLException {
         try (var q = c.prepareStatement("""
                 UPDATE identity_account SET login_method='PASSWORD', password_hash=?, recovery_hash=NULL,
                     failed_logins=0, failure_window_ms=0 WHERE user_id=? AND login_method<>'OTP'
@@ -169,6 +170,7 @@ final class PlayerAccess {
             if (q.executeUpdate() != 1) throw new Rejected(Error.ACCOUNT_CHANGED);
         }
         revoke(c, user, null);
+        identity.notifications.account(c, user, NotificationInbox.Kind.PASSWORD);
     }
 
     IdentityService.Grant password(String token, String oldPassword, String password) {
@@ -191,6 +193,7 @@ final class PlayerAccess {
                 q.setLong(2, a.user());
                 q.executeUpdate();
             }
+            identity.notifications.account(c, a.user(), NotificationInbox.Kind.RECOVERY);
             return code.replaceAll("(.{4})(?!$)", "$1-");
         });
     }
@@ -223,6 +226,7 @@ final class PlayerAccess {
                 q.setString(2, provider);
                 if (q.executeUpdate() != 1) throw new Rejected(Error.ACCOUNT_CHANGED);
             }
+            identity.notifications.account(c, a.user(), NotificationInbox.Kind.UNLINK);
             revoke(c, a.user(), a.session());
             return true;
         });

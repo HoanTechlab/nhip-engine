@@ -16,6 +16,8 @@ Cấu hình một [ứng dụng HTTP của Cloudflare Tunnel](https://developers
 
 Dùng `ss -ltunp` trước khi khởi động hoặc thay đổi cổng. Cụm dùng các dịch vụ systemd của người dùng `bzn-games@identity`, `bzn-games@gateway`, `bzn-games@rooms`, `bzn-games@web` và [Compose](compose.yaml) riêng. Biến `BZN_STATE` trỏ tới vùng riêng `bzn-games` trong XDG_STATE_HOME. Mật khẩu, khóa ký, cấu hình NATS và TURN nằm ngoài mã nguồn.
 
+Thông báo dùng lại NATS nội bộ và kết nối sẵn có của mỗi người chơi. [Hướng dẫn triển khai hộp thư và thông báo nền](NOTIFICATIONS.md) bao gồm nâng cấp V5, V6, điều kiện bật Web Push và Firebase, kiểm thử và quay lui.
+
 ## Bản phát hành
 
 1. Chạy các kiểm tra chuẩn của kho mã. Tạo bản cài Java bằng Gradle với các tác vụ `:server:services:identity:installDist`, `:server:services:gateway:installDist`, `:server:services:cell:installDist`, `:server:games:spy:jar`. Mỗi bản phát hành giữ thư mục `identity`, `gateway`, `cell` cùng `cell/lib/spy.jar`. Không ghi đè gói luật khác đang chạy trên một phòng.
