@@ -9,6 +9,11 @@ option java_multiple_files = true;
 option java_outer_classname = "SystemProto";
 option java_package = "bzn.protocol.client.v1alpha1";
 
+// Chỉ gửi vào kênh riêng. 0 khi chỉ đổi trạng thái đọc hoặc tùy chọn.
+message InboxChanged {
+  uint64 alert_id = 1;
+}
+
 message HelloRequest {
   string client_version = 1;
   string platform = 2;

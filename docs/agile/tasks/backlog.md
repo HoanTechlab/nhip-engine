@@ -6,7 +6,7 @@
 | Hạng mục lõi | Bản tích hợp | Kết quả và việc còn lại |
 | --- | --- | --- |
 | HUB-2 · Tài khoản và khôi phục | [Quyết định 0075](../architecture/decisions/0075-player-access.md) | [Ba cách đăng ký, đăng nhập và liên kết](PLAYER-ACCESS.md). Kết nối thật Google hoặc Facebook cần cấu hình ứng dụng của chủ dự án. |
-| HUB-3 · Thông báo | [Kế hoạch Firebase](FIREBASE-NOTIFICATIONS.md) | Chưa triển khai. Ưu tiên mời phòng, nhắc đúng lượt và nhắc đúng chủ phòng. Cần dự án Firebase, cấu hình web, quyền gửi và thiết bị thử. |
+| HUB-3 · Thông báo | [Quyết định 0076](../architecture/decisions/0076-notifications.md) | [Hộp thư, mất mạng, thiết bị và kênh đẩy](FIREBASE-NOTIFICATIONS.md). P0 dùng WebSocket, P1 dùng Web Push theo lựa chọn. P2 đã có phía máy chủ, còn ứng dụng Android, iOS và kiểm tra giao tin thật. |
 | HUB-1 · Tài khoản sảnh chung | [Quyết định 0074](../architecture/decisions/0074-player-account.md) | [Đã phát hành đăng ký, đăng nhập và đăng xuất](GAME-HUB-LOBBY.md). Một mã người chơi cho sảnh, phòng và ví. Đã kiểm tra sổ trên cụm thử riêng. Chưa kết nối dịch vụ ví với trang công khai. |
 | GD-1–4 · Gián điệp | [Kế hoạch trò chơi](SPY.md) | [Chạy thử giao diện và máy chủ](../../SPY.md). Chơi với máy hoặc nhóm 4–8 người, khán giả, suy luận, phiếu kín và lật bài. Chưa mở dịch vụ công khai. |
 | K2–K7 · Đồng hồ, đầu vào thời gian thực và vận hành | [ADR-0064](../architecture/decisions/0064-match-clock.md) | [Kiểm lượt, đo nhịp và chuyển chủ](../sprints/ENGINE-CLOCK-2026-12-16.md). [Chấm bằng chứng L1–L4 và F1–F3](../../ENGINE-QUALIFICATION.md). K7 vẫn mở cho hạ tầng đích. |

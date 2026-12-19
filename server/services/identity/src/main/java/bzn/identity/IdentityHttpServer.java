@@ -104,7 +104,8 @@ public final class IdentityHttpServer implements AutoCloseable {
                     case ACCOUNT_EXISTS -> 409;
                     case OTP_THROTTLED, LOGIN_THROTTLED -> 429;
                 };
-                if (e.reason() == IdentityService.Error.INVALID_REFRESH) {
+                if (e.reason() == IdentityService.Error.INVALID_REFRESH
+                        && !exchange.getRequestURI().getPath().equals(PREFIX + "/account/notifications")) {
                     setCookie(exchange, "", 0);
                 }
                 if (e.reason() == IdentityService.Error.OTP_THROTTLED) {
@@ -154,7 +155,7 @@ public final class IdentityHttpServer implements AutoCloseable {
                  PREFIX + "/account/status", PREFIX + "/account/nickname", PREFIX + "/account/password",
                  PREFIX + "/account/recovery", PREFIX + "/account/reset", PREFIX + "/account/logout-others",
                  PREFIX + "/account/oauth/start", PREFIX + "/account/oauth/finish", PREFIX + "/account/oauth/cancel",
-                 PREFIX + "/account/providers", PREFIX + "/account/unlink" -> {
+                 PREFIX + "/account/providers", PREFIX + "/account/unlink", PREFIX + "/account/notifications" -> {
                 if (passwordLogin) authenticate(exchange, path);
                 else json(exchange, 404, Map.of("error", "NOT_FOUND"));
             }
@@ -212,6 +213,8 @@ public final class IdentityHttpServer implements AutoCloseable {
                         : Map.of("signedIn", true, "account", account(profile)));
             }
             case PREFIX + "/account/providers" -> json(exchange, 200, Map.of("providers", oauth.enabled()));
+            case PREFIX + "/account/notifications" -> json(exchange, 200,
+                    identity.notifications.command(refreshCookie(exchange), data));
             case PREFIX + "/account/status" -> {
                 var status = identity.players.status(refreshCookie(exchange));
                 json(exchange, 200, Map.of("hasPassword", status.hasPassword(), "canSetPassword", status.canSetPassword(),

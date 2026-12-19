@@ -403,6 +403,155 @@ class IdentityServiceTest {
     }
 
 
+    @Test
+    void privateInboxPersistsAndOnlyOneDeviceCanAlert() throws Exception {
+        var service = service();
+        var inbox = service.notifications;
+        var first = service.registerWithPassword("inbox_1", PASSWORD, "Anh");
+        var other = service.registerWithPassword("inbox_2", PASSWORD, "Bình");
+        String user = first.account().userId();
+        String token = first.refreshToken();
+        var list = Map.<String,Object>of("action", "list", "owner", user);
+        assertThat(inbox.command(token, list)).containsEntry("unread", 0L);
+        rejects(IdentityService.Error.ACCOUNT_CHANGED, () -> inbox.command(other.refreshToken(), list));
+        rejects(IdentityService.Error.INVALID_REFRESH, () -> inbox.command(null, list));
+        var second = service.loginWithPassword("inbox_1", PASSWORD);
+        var login = inbox.command(token, list);
+        assertThat(login).containsEntry("unread", 1L);
+        String id = ((Map<?,?>) ((List<?>) login.get("items")).getFirst()).get("id").toString();
+        var claim = Map.<String,Object>of("action", "claim", "id", id, "owner", user);
+        var turn = Map.<String,Object>of("action", "turn", "key", user + "-6100-13-3", "owner", user);
+        var peer = service().notifications;
+        for (var request : List.of(claim, turn)) {
+            var barrier = new CyclicBarrier(2);
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var a = pool.submit(() -> {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    return inbox.command(token, request).get("claimed");
+                });
+                var b = pool.submit(() -> {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    return peer.command(second.refreshToken(), request).get("claimed");
+                });
+                assertThat(List.of(a.get(), b.get())).containsExactlyInAnyOrder(true, false);
+            }
+        }
+        for (int i = 0; i < 2; i++)
+            inbox.room(Long.parseLong(user), NotificationInbox.Kind.INVITE, "same", 6100, time.get() + 10_000);
+        assertThat(inbox.command(token, list)).containsEntry("unread", 2L);
+        var read = Map.<String,Object>of("action", "readAll", "id", id, "owner", user);
+        assertThat(peer.command(second.refreshToken(), read)).containsEntry("unread", 1L);
+        assertThat(inbox.command(token, read)).containsEntry("unread", 1L);
+        inbox.command(token, Map.of("action", "set", "name", "quiet", "value", "true", "owner", user));
+        assertThat(peer.command(second.refreshToken(), Map.of("action", "turn", "key", user + "-6100-13-4",
+                "owner", user))).containsEntry("claimed", false);
+        assertThat(inbox.command(other.refreshToken(), Map.of("action", "list", "owner", other.account().userId())))
+                .containsEntry("unread", 0L);
+        time.addAndGet(31L * 86_400_000);
+        inbox.purge();
+        time.addAndGet(-31L * 86_400_000);
+        assertThat(inbox.command(token, list)).containsEntry("unread", 0L);
+        service.logout(token);
+        rejects(IdentityService.Error.INVALID_REFRESH, () -> inbox.command(token, list));
+    }
+
+    @Test
+    void pushWaitsForForegroundChoosesOneSessionAndUnbindsOnLogout() throws Exception {
+        var service = service();
+        var inbox = service.notifications;
+        var actor = service.registerWithPassword("push_owner", PASSWORD, "Mây");
+        String user = actor.account().userId();
+        long owner = Long.parseLong(user);
+        String token = actor.refreshToken();
+        String key = "A".repeat(87);
+        var config = com.nimbusds.jose.util.JSONObjectUtils.toJSONString(
+                Map.of("publicKey", key, "storageKey", "A".repeat(43)));
+        var push = new PushDevices(new IdentityStore(ds), time::get, config, true);
+        inbox.enablePush(push);
+        var subscribe = Map.<String,Object>of("owner", user, "action", "subscribe", "platform", "web",
+                "endpoint", "https://fcm.googleapis.com/fake/endpoint", "p256dh", key, "auth", "A".repeat(22));
+        assertThat(inbox.command(token, subscribe)).containsEntry("enabled", true);
+        var bad = new java.util.HashMap<>(subscribe);
+        bad.put("endpoint", "https://invalid.example/push");
+        assertThatThrownBy(() -> inbox.command(token, bad)).isInstanceOf(IllegalArgumentException.class);
+        var next = service.loginWithPassword("push_owner", PASSWORD);
+        var page = inbox.command(token, Map.of("owner", user, "action", "list"));
+        String first = ((Map<?,?>) ((List<?>)page.get("items")).getFirst()).get("id").toString();
+        assertThat(inbox.command(token, Map.of("owner", user, "action", "claim", "id", first)))
+                .containsEntry("claimed", true);
+        time.addAndGet(5_000);
+        assertThat(push.reserve()).isEmpty();
+        inbox.command(next.refreshToken(), Map.of("owner", user, "action", "subscribe",
+                "platform", "ios", "fid", "x".repeat(22)));
+        inbox.room(owner, NotificationInbox.Kind.INVITE, "1", 6100, time.get() + 30_000);
+        assertThat(push.reserve()).isEmpty();
+        time.addAndGet(5_000);
+        var pending = push.reserve();
+        assertThat(pending).hasSize(1);
+        assertThat(pending.getFirst()).containsEntry("platform", "ios");
+        assertThat(pending.toString()).doesNotContain("x".repeat(22));
+        assertThat(push.reserve()).isEmpty();
+        assertThat(inbox.command(token, Map.of("owner", user, "action", "claim", "id", pending.getFirst().get("id"))))
+                .containsEntry("claimed", false);
+        service.logout(next.refreshToken());
+        inbox.room(owner, NotificationInbox.Kind.INVITE, "2", 6100, time.get() + 30_000);
+        time.addAndGet(5_000);
+        assertThat(push.reserve().getFirst()).containsEntry("platform", "web");
+        inbox.room(owner, NotificationInbox.Kind.INVITE, "3", 6100, time.get() + 30_000);
+        service.logout(token);
+        time.addAndGet(5_000);
+        assertThat(push.reserve()).isEmpty();
+    }
+
+    @Test
+    void roomNoticesArePrivateIdempotentAndPagedWithoutStoringInviteKeys() throws Exception {
+        var service = service();
+        var actor = service.registerWithPassword("inbox_room", PASSWORD, "Mai");
+        var user = actor.account().userId();
+        var list = Map.<String,Object>of("action","list","owner",user);
+        var inbox = service.notifications;
+        String channel = "user." + user + ".out";
+        var invitation = bzn.protocol.client.v1alpha1.RoomInvitation.newBuilder()
+                .setRoomId(6102).setInvitationId(UUID.randomUUID().toString()).setKey("private-ticket")
+                .setExpiresMs(time.get() + 30_000).build();
+        var frame = bzn.protocol.client.v1alpha1.Envelope.newBuilder().setRoom(6102)
+                .setOp(bzn.protocol.client.v1alpha1.SystemOp.SYSTEM_OP_ROOM_INVITED_VALUE)
+                .setBody(invitation.toByteString()).build().toByteArray();
+        try (var container = BznContainers.nats()) {
+            container.start();
+            var nats = Nats.connect(BznContainers.natsUrl(container));
+            try (var relay = new NotificationRelay(new IdentityStore(ds), inbox, nats, time::get)) {
+                nats.publish(channel, frame);
+                nats.publish(channel, frame);
+                var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+                while (System.nanoTime() < deadline && inbox.command(actor.refreshToken(), list).get("unread").equals(0L))
+                    Thread.sleep(25);
+                var page = inbox.command(actor.refreshToken(), list);
+                assertThat(page).containsEntry("unread", 1L);
+                assertThat(page.toString()).contains("6102", "INVITE").doesNotContain("private-ticket");
+                var events = nats.subscribe(channel);
+                relay.publish();
+                var update = events.nextMessage(java.time.Duration.ofSeconds(3));
+                assertThat(update).isNotNull();
+                assertThat(bzn.protocol.client.v1alpha1.Envelope.parseFrom(update.getData()).getOp())
+                        .isEqualTo(bzn.protocol.client.v1alpha1.SystemOp.SYSTEM_OP_INBOX_CHANGED_VALUE);
+            } finally {
+                nats.close();
+            }
+        }
+        for (int n = 0; n < 23; n++)
+            inbox.room(Long.parseLong(user), NotificationInbox.Kind.IDLE, "key" + n, 6102, time.get()+1000);
+        var first = inbox.command(actor.refreshToken(), list);
+        assertThat(first).containsEntry("more", true).containsEntry("unread", 24L);
+        var rows = (List<?>) first.get("items");
+        assertThat(rows).hasSize(20);
+        var next = new java.util.HashMap<>(list);
+        next.put("before", ((Map<?,?>) rows.getLast()).get("id"));
+        var second = inbox.command(actor.refreshToken(), next);
+        assertThat(second).containsEntry("more", false);
+        assertThat((List<?>) second.get("items")).hasSize(4);
+    }
+
     private static void rejects(IdentityService.Error expected, Runnable body) {
         assertThatThrownBy(body::run).isInstanceOfSatisfying(IdentityService.Rejected.class,
                 rejected -> assertThat(rejected.reason()).isEqualTo(expected));

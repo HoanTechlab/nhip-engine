@@ -56,11 +56,13 @@ public final class IdentityMain {
         var shutdown = new CountDownLatch(1);
         boolean standalone = Boolean.parseBoolean(get("STANDALONE", "false"));
         boolean passwordLogin = Boolean.parseBoolean(get("PASSWORD_LOGIN", "false"));
-        var bus = standalone ? null : Nats.connect(new Options.Builder()
-                .servers(required("WALLET_NATS_URLS").split(",")).maxReconnects(-1)
-                .connectionName("identity-wallet").build());
+        String servers = get("NOTIFY_NATS_URLS", "");
+        var bus = standalone ? (servers.isBlank() ? null : Nats.connectReconnectOnConnect(new Options.Builder()
+                .servers(servers.split(",")).maxReconnects(-1).connectionName("identity-inbox").build()))
+                : Nats.connect(new Options.Builder().servers(required("WALLET_NATS_URLS").split(","))
+                        .maxReconnects(-1).connectionName("identity-wallet").build());
         try (var pool = new HikariDataSource(config);
-                var scheduler = Executors.newSingleThreadScheduledExecutor()) {
+                var scheduler = Executors.newScheduledThreadPool(2)) {
             var service = new IdentityService(pool, clock, (user, id, otp) -> deliver(inbox, user, id, otp),
                     otpKey, keys, required("ACTIVE_KID"), get("ISSUER", IdentityService.ISSUER),
                     get("AUDIENCE", IdentityService.AUDIENCE),
@@ -79,8 +81,27 @@ public final class IdentityMain {
                     }
                 }
             }
-            try (var http = new IdentityHttpServer(service, clock, port, required("ORIGIN"), secure,
+            if (passwordLogin && !get("PUSH_FILE", "").isBlank()) {
+                try {
+                    String node = required("PUSH_NODE");
+                    String script = required("PUSH_SCRIPT");
+                    if (!Files.isExecutable(Path.of(node)) || !Files.isReadable(Path.of(script)))
+                        throw new IllegalArgumentException();
+                    boolean mobile = !get("FIREBASE_FILE", "").isBlank();
+                    if (mobile) readSecret("FIREBASE_FILE");
+                    var devices = new PushDevices(new IdentityStore(pool), clock, readSecret("PUSH_FILE"), mobile);
+                    service.notifications.enablePush(devices);
+                    scheduler.scheduleWithFixedDelay(() -> devices.send(node, script), 1, 1, TimeUnit.SECONDS);
+                } catch (Exception invalid) {
+                    System.getLogger(IdentityMain.class.getName()).log(System.Logger.Level.WARNING,
+                            "Tắt thông báo nền do cấu hình chưa hợp lệ");
+                }
+            }
+            try (var relay = bus == null || !passwordLogin ? null
+                         : new NotificationRelay(new IdentityStore(pool), service.notifications, bus, clock);
+                    var http = new IdentityHttpServer(service, clock, port, required("ORIGIN"), secure,
                     Boolean.parseBoolean(get("ALLOW_GUESTS", "false")), passwordLogin, providers)) {
+                if (relay != null) scheduler.scheduleWithFixedDelay(relay::publish, 0, 300, TimeUnit.MILLISECONDS);
                 scheduler.scheduleWithFixedDelay(() -> purge(service), 1, 1, TimeUnit.MINUTES);
                 Runtime.getRuntime().addShutdownHook(new Thread(shutdown::countDown, "identity-stop"));
                 System.out.println("IDENTITY_READY port=" + http.port());
@@ -96,6 +117,7 @@ public final class IdentityMain {
     private static void purge(IdentityService service) {
         try {
             service.purgeExpired();
+            service.notifications.purge();
         } catch (IllegalStateException e) {
             System.getLogger(IdentityMain.class.getName()).log(System.Logger.Level.WARNING,
                     "Chưa thể dọn các phiên Identity hết hạn");

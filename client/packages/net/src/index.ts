@@ -38,9 +38,13 @@ export {
   type AccountStatus,
   type IdentityChallenge,
   IdentityError,
+  type InboxPage,
+  type InboxRequest,
   type LoginProvider,
+  type NotificationOptions,
   type OAuthResult,
   onAccountChange,
   type PlayerAccount,
+  type PlayerNotice,
   WebIdentity,
 } from "./web-identity.js";

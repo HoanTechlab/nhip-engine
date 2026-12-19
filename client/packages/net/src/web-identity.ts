@@ -20,6 +20,34 @@ export interface AccountStatus {
   linked: LoginProvider[];
   sessions: number;
 }
+export interface NotificationOptions {
+  sound: boolean;
+  vibration: boolean;
+  quiet: boolean;
+}
+export interface PlayerNotice {
+  id: string;
+  kind: string;
+  at: number;
+  room: string;
+  read: boolean;
+  expired: boolean;
+}
+export interface InboxPage {
+  unread: number;
+  more: boolean;
+  items: PlayerNotice[];
+  options: NotificationOptions;
+}
+export type InboxRequest =
+  | { action: "list"; before?: string }
+  | { action: "read" | "readAll"; id: string }
+  | { action: "set"; name: keyof NotificationOptions; value: string };
+export type AlertRequest = { action: "claim"; id: string } | { action: "turn"; key: string };
+export interface AlertResult {
+  claimed: boolean;
+  options: NotificationOptions;
+}
 interface AccessResponse {
   accessToken?: unknown;
   accessExpiresAtMs?: unknown;
@@ -141,6 +169,62 @@ export class WebIdentity {
 
   get needsRefresh() {
     return !this.#access || this.#access.refreshAt <= this.now();
+  }
+
+  pushSubscription(
+    owner: string,
+    request:
+      | { action: "device" | "unsubscribe" }
+      | { action: "subscribe"; endpoint: string; auth: string; p256dh: string },
+  ) {
+    return this.serialized(async () => {
+      const response = await this.post("account/notifications", { ...request, platform: "web", owner });
+      const data = (await response.json()) as { key: string; enabled: boolean };
+      if (
+        typeof data?.key !== "string" ||
+        (data.key !== "" && !/^[a-zA-Z0-9_-]{87}$/.test(data.key)) ||
+        typeof data.enabled !== "boolean"
+      )
+        throw new IdentityError(502, "INVALID_IDENTITY_RESPONSE");
+      return data;
+    });
+  }
+
+  notifications(owner: string, request: InboxRequest): Promise<InboxPage>;
+  notifications(owner: string, request: AlertRequest): Promise<AlertResult>;
+  notifications(owner: string, request: InboxRequest | AlertRequest): Promise<InboxPage | AlertResult> {
+    return this.serialized(async () => {
+      const response = await this.post("account/notifications", { ...request, owner });
+      const data = (await response.json()) as InboxPage & AlertResult;
+      const options = data?.options;
+      const invalid = () => new IdentityError(502, "INVALID_IDENTITY_RESPONSE");
+      if (
+        typeof options?.quiet !== "boolean" ||
+        typeof options.sound !== "boolean" ||
+        typeof options.vibration !== "boolean"
+      )
+        throw invalid();
+      if (request.action === "claim" || request.action === "turn") {
+        if (typeof data.claimed !== "boolean") throw invalid();
+      } else if (
+        !Number.isSafeInteger(data.unread) ||
+        data.unread < 0 ||
+        typeof data.more !== "boolean" ||
+        !Array.isArray(data.items) ||
+        !data.items.every(
+          (item) =>
+            typeof item?.id === "string" &&
+            /^[1-9][0-9]{0,18}$/.test(item.id) &&
+            typeof item.kind === "string" &&
+            typeof item.room === "string" &&
+            Number.isSafeInteger(item.at) &&
+            typeof item.read === "boolean" &&
+            typeof item.expired === "boolean",
+        )
+      )
+        throw invalid();
+      return data;
+    });
   }
 
   async providers(): Promise<LoginProvider[]> {
