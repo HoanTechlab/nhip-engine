@@ -2,14 +2,13 @@ import { equals } from "@bufbuild/protobuf";
 import { Connection, GatewayError, HostedRoom, IdentityError, onAccountChange, WebIdentity } from "@bzn/net";
 import { mountInbox } from "@bzn/notifications";
 import { ErrorCode, type RoomMatch, RoomRole, type RoomView, RoomViewSchema } from "@bzn/protocol";
-import { discussion } from "./chat.js";
+import { discussion, voiceControls } from "@bzn/social-room";
+import "@bzn/social-room/chat.css";
 import "@bzn/notifications/style.css";
 import { directory, invitations, RoomSession, seats, takeAvailableSeat } from "@bzn/social-room";
-import { endStage } from "./phase.js";
-import { useTurnReminder } from "./reminder.js";
+import { endStage, useTurnReminder } from "./phase.js";
 import { clearCard, hideCard } from "./secret.js";
-import { display, tick } from "./table.js";
-import { voiceControls } from "./voice.js";
+import { chatControls, display, tick } from "./table.js";
 
 window.addEventListener("pagehide", hideCard);
 function el<T extends HTMLElement = HTMLElement>(id: string) {
@@ -198,7 +197,7 @@ async function start() {
     platform: "web",
     getToken: init.getToken,
   });
-  const voice = voiceControls(conn, message);
+  const voice = voiceControls(conn, message, trial);
   let room: HostedRoom | undefined, view: RoomView | undefined, result: RoomMatch | undefined;
   const feed = new RoomSession();
   const adapter = {
@@ -214,7 +213,7 @@ async function start() {
     waiting = false;
   let solo = false;
   const names = new Map<bigint, string>();
-  const chat = discussion(conn, names);
+  const chat = discussion(conn, names, "spy");
   let switching = false;
   const mail = identity && account ? mountInbox(el("mail"), conn, identity, account.userId, endSession) : undefined;
   if (mail) useTurnReminder(mail.turn);
@@ -281,7 +280,7 @@ async function start() {
   });
   const redraw = () => {
     if (!room || !view) return;
-    display({
+    const screen = {
       table,
       inviteTo,
       me,
@@ -295,10 +294,11 @@ async function start() {
       replay,
       leave,
       solo,
-    });
+    };
+    display(screen);
     if (!solo) {
       voice.sync(room, me, view);
-      chat.sync(me, view);
+      chat.sync(me, view, chatControls(screen));
     }
   };
   const reset = () => {

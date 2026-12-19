@@ -3,6 +3,7 @@ import type { RoomMatch, RoomView } from "@bzn/protocol";
 import {
   action,
   ballot,
+  type ChatControls,
   label,
   micBadge,
   node,
@@ -12,6 +13,7 @@ import {
   roomBar,
   roster as roomRoster,
   type RoomScreen as Screen,
+  stageHeader,
   tickWaiting,
   title,
   waitingRoom,
@@ -202,7 +204,7 @@ function input(s: Screen, board: Board, match: RoomMatch) {
     };
     box.append(form);
   } else if (board.phase === Phase.DISCUSSION) {
-    const confirm = action(s, "Sẵn sàng bỏ phiếu", () => move(room, conn, match, { readyToVote: true }), "primary");
+    const confirm = action(s, "Sẵn sàng bỏ phiếu", () => confirmDiscussion(s, match), "primary");
     confirm.id = "ready-to-vote";
     box.append(
       title(s.solo ? "Xem lại các gợi ý" : "Cùng bàn xem ai đáng ngờ"),
@@ -346,26 +348,16 @@ export function display(s: Screen) {
     const active = board.active.includes(me);
     const myTurn = (board.phase === Phase.CLUE || board.phase === Phase.GUESS) && match.turnPlayer === me;
     table.dataset.myTurn = myTurn ? "yes" : "";
-    const clock = node("span", "", "clock");
-    clock.id = "clock";
     const hand = handOf(view);
-    const header = wrap(
-      "phase",
-      label(`VÒNG ${board.round}`),
-      title(
-        board.phase === Phase.CLUE
-          ? myTurn
-            ? "Đến lượt bạn"
-            : `${person(s, match.turnPlayer)} đang mô tả`
-          : stageOf(board.phase).label,
-      ),
-      clock,
+    const { header, progress } = stageHeader(
+      `VÒNG ${board.round}`,
+      board.phase === Phase.CLUE
+        ? myTurn
+          ? "Đến lượt bạn"
+          : `${person(s, match.turnPlayer)} đang mô tả`
+        : stageOf(board.phase).label,
+      stageOf(board.phase).millis,
     );
-    header.querySelector("h3")?.setAttribute("aria-live", "polite");
-    const progress = node("progress");
-    progress.id = "time-left";
-    progress.max = stageOf(board.phase).millis;
-    progress.setAttribute("aria-label", "Thời gian còn lại");
     const deck = tiles(s, board, match, !prev || board.clues.length > prevClues);
     const controls = input(s, board, match);
     const history = node("details", "", "summary");
@@ -406,4 +398,43 @@ export function display(s: Screen) {
     }
   }
   tick(room, view, s.conn.serverNow());
+}
+
+function confirmDiscussion(s: Screen, match: RoomMatch) {
+  if ((s.room.remainingMs(match) ?? 0) <= 0) return Promise.resolve();
+  return move(s.room, s.conn, match, { readyToVote: true });
+}
+
+export function chatControls(s: Screen): ChatControls {
+  const { table, view, me, room } = s;
+  const match = view.current;
+  const board = match && boardOf(match);
+  const active = !!board?.active.includes(me);
+  const header = table.querySelector<HTMLElement>(".phase");
+  return {
+    header,
+    active,
+    stay() {
+      const mine = view.members.find((m) => m.userId === me);
+      if (!table.hidden && !table.inert && mine) void s.run(() => room.stay());
+    },
+    back() {
+      const field = table.querySelector<HTMLElement>(
+        "#start-match:enabled, #ready-to-vote:enabled, #clue, #guess, button.pick:enabled",
+      );
+      if (field) field.focus();
+      else header?.scrollIntoView({ block: "nearest" });
+    },
+    primary:
+      match && board?.phase === Phase.DISCUSSION && active
+        ? {
+            label: "Sẵn sàng bỏ phiếu trong chat",
+            count: `${board.readyToVote.length}/${board.active.length}`,
+            enabled: !board.readyToVote.includes(me),
+            invoke: () => {
+              if (!table.inert && !table.hidden) void s.run(() => confirmDiscussion(s, match));
+            },
+          }
+        : undefined,
+  };
 }

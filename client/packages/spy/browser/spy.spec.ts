@@ -399,8 +399,9 @@ test("phòng có mã, nhắc riêng người đến lượt, khán giả, quản
     await expect(mobile.locator("#chat-phase")).toHaveText("Bỏ phiếu");
     await expect(mobile.locator("#chat-clock")).toHaveText(/^\d+s$/);
     await expect(mobile.locator("#chat-input")).toHaveValue("Nháp trong phòng");
-    await click(mobile, "Đi bỏ phiếu");
+    await mobile.getByRole("button", { name: "Đi bỏ phiếu" }).press("Enter");
     await expect(mobile.locator("#chat")).toBeHidden();
+    await expect(mobile.locator("button.pick:enabled").first()).toBeFocused();
     await expect(spectator.locator("button.pick")).toHaveCount(0);
     await expect(page.locator(".ready-flag")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Chốt phiếu" })).toHaveCount(0);

@@ -13,7 +13,7 @@ const issues: Record<VoiceIssue, string> = {
   permission: "Ghế của bạn hiện không có quyền thoại.",
   unavailable: "Kênh thoại chưa khả dụng. Bạn vẫn có thể chơi tiếp.",
 };
-export function voiceControls(conn: Connection, notify: (text: string) => void) {
+export function voiceControls(conn: Connection, notify: (text: string) => void, allowLoopback = false) {
   const bar = document.getElementById("voice") as HTMLElement;
   const status = document.getElementById("voice-status") as HTMLElement;
   const hint = document.getElementById("mic-hint") as HTMLElement;
@@ -25,7 +25,7 @@ export function voiceControls(conn: Connection, notify: (text: string) => void) 
     exit = button("hangup");
   const call = new RoomCall(conn, {
     audioContainer: bar,
-    allowLoopback: import.meta.env.MODE === "trial",
+    allowLoopback,
     changed: paint,
     issue: (code) => {
       if (code.startsWith("mic-") || code === "device") warning = issues[code];
