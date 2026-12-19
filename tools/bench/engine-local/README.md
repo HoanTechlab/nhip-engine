@@ -80,6 +80,21 @@ Chỉ công nhận khi lệnh chạy trả mã 0, `status` bằng `passed` và �
 
 Mức 8 lượt mỗi giây kiểm tra tính liên tục, quyền và đối soát ở một nhịp cố định. Dùng `loop.py` để dò giới hạn công suất riêng. Giữ kết quả thô ngoài Git, không đưa đường dẫn máy, thông tin tài khoản hay biến môi trường vào báo cáo.
 
+### Thêm Nối Từ vào bài bền
+
+Tùy chọn `--word-chain` biên dịch gói luật mẫu bên ngoài rồi chạy một ván Nối Từ trong mỗi cửa sổ 16 giây, cùng lúc với trận đội hoặc trận ghép mùa. Giữ nguyên 128 kết nối, 16 phòng tải, hai cổng, hai nút, số lệnh ví và điều kiện đối soát. Từ gốc kho, sau khi chuẩn bị thư viện và tạo mã giao thức, có thể kiểm nhanh bằng lệnh dưới đây.
+
+```bash
+ss -ltnp
+python3 -B tools/bench/engine-local/soak.py --seconds 32 --word-chain --summary local/noi-tu-32.json
+```
+
+- Dùng lại một mã phòng. Ván lẻ có hai người, ván chẵn có bốn. Thử lại mã mở phòng, gửi lại từ đầu ván, so biên nhận, kiểm cả chín khung phát lại, rời hết và thử dùng lại mã mở cũ. Đọc danh sách sau khi dọn. Không để mã phòng cũ mang sang nhóm sau.
+- Chính người mở phòng gửi lượt ví đã có trong lịch sau từ đầu tiên. Kiểm ván và hạn trước và sau lượt ví. Nếu mở phòng chậm, phần chờ vẫn tính vào độ trễ từ lịch. Không sử dụng số liệu có thêm Nối Từ làm mốc tương đương bài không có trò này.
+- Sau mỗi cửa sổ, đọc kho phòng để xác nhận không còn chủ, ván hoạt động, thành viên đang chơi hoặc xem, ghế chưa trả. Đếm đúng bảy lệnh đã ghi trong ván cuối. Bộ đếm `maxCleanupMs` bắt đầu trước khi người đầu rời phòng, kết thúc sau khi thử lại mã cũ và đọc danh mục. Thiết bị không cần chờ xóa lịch sử ván hay biên nhận còn hạn.
+- `heapBytes` đo bộ nhớ cấp cho đối tượng đang sử dụng trong máy ảo Java của cụm thử, gồm cả dữ liệu chờ dọn. `clientRssMiB` đo bộ nhớ thường trú của tiến trình tạo tải. Hai đại lượng khác nhau. Theo dõi `maxWalletBacklog` cùng số còn chờ tại đối soát cuối. Không kết luận rò bộ nhớ từ hai lần đọc đầu và cuối.
+- Dùng thêm `--word-chain` khi đọc lại bằng `--check` nếu cần bắt buộc có bằng chứng trò mẫu. Giữ tên tệp đầu ra mới cho từng lần. Đặt `--seconds 256` để đi qua mốc xác thực lại đầu tiên. Đặt `--seconds 7200` trên máy thử tách biệt để kiểm đủ hai giờ. Phiên ngắn không đạt điều kiện nhiều giờ.
+
 ## Phòng thời gian thực
 
 Từ gốc kho mã, sau khi tạo mã giao thức, chạy với Docker, JDK 25 và pnpm của dự án.

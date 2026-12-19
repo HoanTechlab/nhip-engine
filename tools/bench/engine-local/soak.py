@@ -50,7 +50,7 @@ def summarize(windows):
     }
 
 
-def check(rows, seconds=7200, progress=False):
+def check(rows, seconds=7200, progress=False, *, require_words=False):
     """Không suy diễn phân vị toàn phiên từ các phân vị từng cửa sổ."""
     require(rows and all(isinstance(row, dict) for row in rows), "Tệp rỗng hoặc sai cấu trúc")
     require(type(seconds) is int and 32 <= seconds <= 86400, "Thời lượng từ 32 đến 86400 giây")
@@ -58,6 +58,8 @@ def check(rows, seconds=7200, progress=False):
     exact(rows[0], kind="start", seconds=seconds, players=PLAYERS, rooms=ROOMS, rounds=rounds,
           rate=8, nodes=2, gateways=2)
     require(not any(row.get("kind") == "failed" for row in rows), "Bài bền đã báo lỗi")
+    words = rows[0].get("wordChain", False)
+    require(type(words) is bool and (words or not require_words), "Thiếu kịch bản Nối Từ")
     windows = []
     elapsed = 0
     for i, row in enumerate(rows[1:]):
@@ -72,6 +74,15 @@ def check(rows, seconds=7200, progress=False):
         timing(row, "spin", PLAYERS)
         timing(row, "scheduled", PLAYERS)
         require(row["scheduled"]["max"]+3 >= row["spin"]["max"], "Sai thời gian theo lịch phát")
+        if words:
+            word = row.get("word")
+            require(isinstance(word, dict), "Thiếu kết quả Nối Từ")
+            exact(word, players=2 if i % 2 == 0 else 4, moves=7, frames=9, empty=True, members=0, seats=0, actions=7)
+            require(value(word, "cleanupMs") <= value(word, "elapsedMs", 1), "Sai thời gian dọn phòng")
+            value(word, "heapBytes", 1)
+            value(word, "walletBacklog")
+        else:
+            require("word" not in row, "Không khai báo Nối Từ nhưng có kết quả")
         windows.append(row)
 
     count = len(windows)
@@ -93,6 +104,17 @@ def check(rows, seconds=7200, progress=False):
         report.update(summarize(windows))
         # 30 cửa sổ tương đương 8 phút. Nhóm cuối có thể ngắn hơn.
         report["intervals"] = [summarize(windows[i:i+30]) for i in range(0, count, 30)]
+    if words:
+        stages = [w["word"] for w in windows]
+        report["wordChain"] = dict(matches=count, twoPlayers=sum(w["players"] == 2 for w in stages),
+                                   fourPlayers=sum(w["players"] == 4 for w in stages),
+                                   moves=sum(w["moves"] for w in stages), frames=sum(w["frames"] for w in stages),
+                                   maxMs=max((w["elapsedMs"] for w in stages), default=0),
+                                   maxCleanupMs=max((w["cleanupMs"] for w in stages), default=0),
+                                   maxWalletBacklog=max((w["walletBacklog"] for w in stages), default=0))
+        if stages:
+            heaps = [w["heapBytes"] for w in stages]
+            report["wordChain"]["heapBytes"] = dict(first=heaps[0], last=heaps[-1], maximum=max(heaps))
     if tail:
         drain = tail[0]
         exact(drain, kind="draining", completed=total, disconnects=0)
@@ -127,7 +149,7 @@ def check(rows, seconds=7200, progress=False):
     return report
 
 
-def run(seconds):
+def run(seconds, words=False):
     target = ROOT / "local"
     target.mkdir(exist_ok=True)
     path = Path(tempfile.mkdtemp(dir=target, prefix="soak-")) / "windows.jsonl"
@@ -135,6 +157,13 @@ def run(seconds):
     # BznContainers chọn cổng loopback trống tại thời điểm bind.
     subprocess.run(["ss", "-ltnH"], check=True, stdout=subprocess.DEVNULL)
     env = {**os.environ, "BZN_SOAK_SECONDS": str(seconds), "BZN_SOAK_REPORT": str(path)}
+    env.pop("BZN_SOAK_WORD_JAR", None)
+    if words:
+        subprocess.run(["./gradlew", "--max-workers=2", ":server:engine:bzn-archetypes:jar"], cwd=ROOT, check=True)
+        subprocess.run(["bash", "tools/sdk/example/build.sh",
+                        "server/engine/bzn-archetypes/build/libs/bzn-archetypes.jar", str(path.parent)],
+                       cwd=ROOT, check=True)
+        env["BZN_SOAK_WORD_JAR"] = str(path.parent / "word-chain.jar")
     subprocess.run(["pnpm", "exec", "vitest", "run", "-c", "vitest.integration.config.ts",
                     "test-integration/engine-soak.it.ts", "--reporter=verbose", "--silent=false"],
                    cwd=CLIENT, env=env, check=True)
@@ -144,6 +173,7 @@ def run(seconds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=int, default=7200)
+    parser.add_argument("--word-chain", action="store_true", help="Thêm và kiểm một ván Nối Từ mỗi cửa sổ")
     parser.add_argument("--check", type=Path, help="Đọc tệp đã có, không khởi động dịch vụ")
     parser.add_argument("--progress", action="store_true", help="Cho phép xem phiên đang chạy")
     parser.add_argument("--summary", type=Path, help="Ghi bản tóm tắt mới dưới local/")
@@ -153,9 +183,9 @@ def main():
     if args.summary and (not args.summary.resolve().is_relative_to((ROOT/"local").resolve()) or args.summary.exists()):
         parser.error("Chọn tệp mới trong local/")
     try:
-        source = args.check or run(args.seconds)
+        source = args.check or run(args.seconds, args.word_chain)
         rows = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()]
-        report = check(rows, args.seconds, args.progress)
+        report = check(rows, args.seconds, args.progress, require_words=args.word_chain)
         if args.summary:
             with args.summary.open("x", encoding="utf-8") as out:
                 json.dump(report, out, indent=2, allow_nan=False)

@@ -205,6 +205,17 @@ export class Harness {
     await this.call("/round/recover-table");
   }
 
+  async soakRoom(room: bigint): Promise<{
+    empty: boolean;
+    members: number;
+    seats: number;
+    actions: number;
+    heapBytes: number;
+    walletBacklog: number;
+  }> {
+    return JSON.parse(await this.call("/round/soak-room", { room: room.toString() }));
+  }
+
   async traffic(): Promise<{
     rooms: number;
     intents: number;
