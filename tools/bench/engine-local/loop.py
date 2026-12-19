@@ -107,18 +107,23 @@ def throttle_count():
     return sum(values) if values else None
 
 
-def measure(path, plan):
+class ThermalThrottle(ValueError):
+    """Không dùng mẫu khi bộ đếm nhiệt tăng."""
+
+
+def measure(path, plan, *, client=CLIENT):
     # Không ghi địa chỉ, cổng hay biến môi trường vào báo cáo.
     subprocess.run(["ss", "-ltnH"], check=True, stdout=subprocess.DEVNULL)
     env = {**os.environ, **{"BZN_ENGINE_" + k.upper(): str(v) for k, v in plan.items()},
            "BZN_ENGINE_REPORT": str(path)}
     before = throttle_count()
     subprocess.run(["pnpm", "exec", "vitest", "run", "-c", "vitest.integration.config.ts",
-                    "test-integration/multi-room.it.ts"], cwd=CLIENT, env=env, check=True)
+                    "test-integration/multi-room.it.ts"], cwd=client, env=env, check=True)
     after = throttle_count()
     row = json.loads(path.read_text())
     grade(row, plan)
-    require(before == after, "Bộ xử lý hạ xung do nhiệt, loại cả lượt đo")
+    if before != after:
+        raise ThermalThrottle("Bộ xử lý hạ xung do nhiệt, loại cả lượt đo")
     return row
 
 

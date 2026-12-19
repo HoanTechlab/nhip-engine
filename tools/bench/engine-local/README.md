@@ -28,6 +28,27 @@ Mỗi lượt kiểm kê cổng TCP. Bộ thử tự chọn cổng trống, ch�
 
 Xem [quyết định kiến trúc](../../../docs/agile/architecture/decisions/0061-multi-room-ingress.md) và [số liệu thí nghiệm](../../../docs/agile/sprints/ENGINE-MULTIROOM-2026-12-16.md).
 
+## So hai bản mã theo cặp
+
+Dùng [paired.py](paired.py) để kiểm lại mốc NH-04 trên cùng máy. Tạo hai thư mục làm việc sạch, tách khỏi nhánh đang phát triển. Mỗi thư mục cần cài thư viện và tạo mã giao thức trước khi đo. Thay mã phiên bản khi kiểm lần sau. Hai bản cần có cùng nội dung tệp kịch bản `multi-room.it.ts`.
+
+```bash
+ss -ltnp
+git worktree add --detach ../nhip-before f4a12bd
+git worktree add --detach ../nhip-after 2319ec0
+for tree in ../nhip-before ../nhip-after; do
+  (cd "$tree" && pnpm install --frozen-lockfile && pnpm generate)
+done
+python3 -B tools/bench/engine-local/paired.py ../nhip-before ../nhip-after \
+  --pairs 4 --rate 60 --pause 12 --retry-hot 2
+```
+
+Bộ đo chạy 8 phòng, 32 người, 8 lượt mỗi người, hai nút thực sự giữ phòng và một làn ví. Chạy bốn cặp phát tối đa, sau đó bốn cặp phát theo lịch. Trong mỗi chế độ, luân phiên thứ tự bản trước và bản sau. Mỗi lượt khởi tạo cụm thử mới. Giữ nguyên các kiểm tra của [vòng đo](loop.py). Chỉ chạy trên máy có bộ đếm hạ xung theo nhiệt.
+
+- `--pause` là số giây nghỉ giữa hai lượt. Nếu có hạ xung, bỏ cả cặp, nghỉ thêm 30 giây và đo lại đúng thứ tự, tối đa `--retry-hot` lần. Lỗi nghiệp vụ hoặc thiếu bằng chứng dừng ngay. Các cặp bị loại do nhiệt nằm trong `discarded`.
+- `summary.json` trong thư mục kết quả chứa hai mã Git, từng mẫu và hai bảng tổng hợp. `medianPairedSpeedChangePct` và `medianPairedP99ChangePct` lấy trung vị phần trăm thay đổi từng cặp, tính theo 100 × (bản sau / bản trước − 1). Ghi riêng trung vị mỗi bản và số cặp bản sau tốt hơn. Với thông lượng, cao hơn là tốt hơn. Với độ trễ, thấp hơn là tốt hơn.
+- Tỷ lệ đúng hạn và p99 tối đa 250 mili giây áp dụng riêng cho mức phát theo lịch. Mã thoát 2 nếu ít nhất một bản không đạt. Một cặp nhanh hơn hay một mức thấp nhất giữa các ngày chưa đủ để kết luận hồi quy. Kiểm tải nền, mức dao động và từng cặp trước khi thay đổi cấu hình chạy thật.
+
 ## Chạy bền nhiều giờ
 
 Sau bước chuẩn bị, chạy từ gốc kho. Bài đo tạo các dịch vụ thử riêng. Không dùng ví thật, tên miền hoặc cụm đang phục vụ người chơi. Cần quyền chạy Docker và các ảnh theo ma trận hỗ trợ. Giữ máy hoạt động suốt phiên.
