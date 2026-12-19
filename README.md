@@ -4,7 +4,7 @@
 
 Nhip Engine là nền tảng máy chủ cho trò chơi nhiều người, có thể chạy trên nhiều tiến trình và nhiều cụm. Mỗi trò nạp gói luật riêng và dùng chung phiên, phòng, đồng hồ và thư viện ứng dụng. Bầu cua và MiniPoker chỉ dùng trong bộ kiểm thử.
 
-[Kết quả đợt 1 ngày 19/12](docs/agile/sprints/NHIP-ENGINE-2026-12-19.md) · [Viết luật Nối Từ bằng bộ công cụ độc lập](docs/ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ)
+[Phòng dùng chung và sự kiện sảnh](docs/agile/sprints/NHIP-ENGINE-SOCIAL-2026-12-19.md) · [Kết quả đợt 1 ngày 19/12](docs/agile/sprints/NHIP-ENGINE-2026-12-19.md) · [Viết luật Nối Từ bằng bộ công cụ độc lập](docs/ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ)
 
 [Kế hoạch ưu tiên sảnh, phòng, người chơi, ví và sức tải](docs/agile/architecture/ENGINE-CORE-2026-12-15.md) · [Kết quả ngày 16/12](docs/agile/sprints/ENGINE-CORE-2026-12-16.md) · [Đối chiếu biên nhận ví](docs/WALLET-RECEIPTS.md)
 

@@ -10,3 +10,16 @@
 | `fix/nh-02-dot-display` | NH-02. Giữ nhãn khi Dot chuyển sang tài khoản hạn chế, kiểm cả hai ví theo cấu hình | Kiểm biến được phép chuyển, chạy trình duyệt hai lần với bản giải nén. Bỏ biến để trả nhãn mặc định |
 | `fix/sg-01-sdk-pnpm` | SG-01. Ghi phiên bản pnpm vào gói và kiểm bản nén trước khi giao | Giải nén ngoài kho, cài ngoại tuyến theo tệp khóa, nạp ba gói luật và chạy ví dụ ứng dụng. Giữ bản cài cũ tới khi bản mới vượt đủ bước |
 | `docs/nh-04-validation` | NH-04. [Kết quả đo, kiểm tra và công việc còn lại](../sprints/NHIP-ENGINE-2026-12-19.md) | Kiểm liên kết, đối chiếu kết quả nhiều phòng với mốc ban đầu. Sửa bằng biên bản mới nếu có bằng chứng thay đổi |
+| `test/sg-01-reference` | Đóng dấu hành vi v5 và tạo tình huống đêm giả lập | Giữ dấu gốc trước mọi thay đổi luật. Bộ thử không mở trò mới |
+| `feat/sg-02-social-room` | Tách phiên phòng, ghế, danh mục và phòng chờ | Kiểm thẻ, phòng cũ và chuyển nhóm. Có thể đưa lại giao diện cũ |
+| `feat/sg-03-room-communication` | Chat, thoại, quyền, nhắc lượt | Kiểm thao tác từ chat, bàn phím, nối lại không bật mic. Khi lỗi tắt thoại và dùng giao diện đã kiểm |
+| `feat/sg-04-room-profile` | Hồ sơ phòng và kiểm phiên bản luật | Chặn sai mã băm, giữ giao thức đọc cũ. Khôi phục bộ cấu hình và gói tương thích |
+| `feat/sg-05-room-entry` | V30, cấp phòng và ghế, biên nhận | Thử hai cổng và ghế cuối. Hoàn tác theo 0079, giữ biên nhận cũ |
+| `feat/sg-06-social-turns` | Xếp lượt và kiểm phiếu, Gián Điệp luật 6 | Giữ dấu đối chứng và đọc lại dữ liệu v5. Dừng cấp phòng mới nếu gói lỗi, không hạ luật trong ván |
+| `feat/sg-07-word-chain` | Bàn Nối Từ cho bộ công cụ và bộ thử gói ngoài | Hai và bốn người, đổi cổng, so sổ. Gỡ khỏi cấu hình thử sau khi phòng trống |
+| `test/sg-07-entry-recovery` | Diễn tập nâng dữ liệu và đứt kết nối đúng lúc ghi | Kiểm lặp qua hai bộ xử lý và dọn biên nhận. Cơ sở dữ liệu chỉ tồn tại trong bài thử |
+| `feat/nh-05-room-events` | NH-05, NH-06, V31 và theo dõi nhóm | Đối chứng 30 giây, kiểm ba trình duyệt và quay về đọc định kỳ theo 0080 |
+| `test/sg-07-paired-entry` | Xen kẽ 12 cặp trên cùng cụm | Đếm riêng số lệnh và thời gian, không bỏ lượt khởi động |
+| `chore/nh-05-directory-load` | Thử 16 phòng, ba cách đọc cùng theo dõi 128 thay đổi | Kiểm đủ từng thay đổi, số yêu cầu và bộ đếm máy chủ trong 72 giây. Chỉ chạy trong cụm thử |
+| `feat/nh-05-grouped-directory` | Gom thay đổi trong ứng dụng và bộ công cụ | Kiểm hẹn giờ, hủy, đổi nhóm, đo lại và thử ba trình duyệt. Trở về chu kỳ theo 0080 khi cần |
+| `docs/nhip-social-results` | [Nghiệm thu cục bộ đợt 2 và 3](../sprints/NHIP-ENGINE-SOCIAL-2026-12-19.md) | Đối chiếu số liệu, liên kết và giới hạn phát hành |

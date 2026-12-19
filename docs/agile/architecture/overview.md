@@ -10,15 +10,17 @@ Nền tảng cho nhà phát triển trò chơi nhiều người. Một nhóm có
 | Hạ tầng (Infrastructure) | Xử lý phân tán, nhật ký, chuyển chủ, phục hồi, giám sát và lệnh vận hành | Công cụ quản trị theo quyền, [nghiệm thu trên hạ tầng đích](../../ENGINE-QUALIFICATION.md) |
 | Bộ công cụ phát triển (Developer SDK) | [Thư viện máy chủ Java và ứng dụng TypeScript](../../ENGINE-SDK.md), gói luật mẫu, mô phỏng và đo tải | Mẫu trò thứ hai dùng lại phòng, bộ kiểm quyền và hướng dẫn nâng cấp độc lập |
 
-## Sau đợt 1
+## Kết quả sau ba đợt
 
-[Kiểm chứng ngày 19/12](../sprints/NHIP-ENGINE-2026-12-19.md) bổ sung ba khả năng so với mốc trên. Máy chủ cấp [nhãn tiền cho mã 1 và 2](../../CURRENCIES.md), sảnh lọc phòng công khai theo trò trước khi chia trang và [bộ công cụ có mẫu Nối Từ](../../ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ). Các mục còn mở gồm đăng ký sự kiện theo nhóm phòng, vòng đời loại tiền mới và khung giao diện chung.
+[Kiểm chứng ngày 19/12](../sprints/NHIP-ENGINE-2026-12-19.md) bổ sung ba khả năng so với mốc trên. Máy chủ cấp [nhãn tiền cho mã 1 và 2](../../CURRENCIES.md), sảnh lọc phòng công khai theo trò trước khi chia trang và [bộ công cụ có mẫu Nối Từ](../../ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ).
+
+[Đợt 2 và 3](../sprints/NHIP-ENGINE-SOCIAL-2026-12-19.md) bổ sung khung giao diện chung, gói hàm lượt, hồ sơ luật, [ghi phòng và ghế cùng giao dịch](decisions/0079-social-entry.md) và [theo dõi danh mục theo trò](decisions/0080-directory-watch.md) với [giới hạn lượt đọc](decisions/0081-directory-bursts.md). Vẫn giữ hai mã tiền. Kho vật phẩm, quyền theo giai đoạn kín và cách ly nhiều ứng dụng chưa có trong bản này.
 
 ## Ranh giới cần giữ
 
 - Kết nối mang danh tính đã xác thực. Một phòng tuần tự hóa lệnh và kiểm quyền ghi bằng `owner_epoch` khi chốt. Gói luật tạo quyết định theo phiên bản. Tách dữ liệu công khai và riêng kể cả khi nối lại, đổi chủ hay phát lại.
 - Một nhóm phòng giúp đăng ký đúng danh mục trong cùng ứng dụng. Ví dụ Mật Hội có thể chứa nhóm Gián Điệp và Nối Từ. Lọc tên gói không tạo ranh giới an toàn. Chỉ bổ sung không gian ứng dụng khi có yêu cầu cách ly quyền, cấu hình, sự kiện và dữ liệu. Vùng triển khai hạ tầng là một khái niệm khác.
 - Dịch vụ ví tùy chọn ở mức triển khai. Khi đã cấp ví, người chơi đổi trò vẫn giữ một ví theo mã người dùng. Khách và ván chơi vui không sinh bút toán. Sảnh web công khai chưa nối ví. Tiền là số nguyên, lệnh dùng UUIDv7 ổn định và [ghi ý định trước khi gọi ví](decisions/0006-journal-before-wallet.md). Nhãn hiển thị không cấp quyền giao dịch.
-- [Khung trò nhóm](decisions/0073-social-game-engine.md) còn ở mức đề xuất. Mẫu theo lượt phải dùng được mà không biết đến vai ẩn. Chỉ tách thêm dịch vụ hoặc thử ngôn ngữ khác sau khi đo cùng kịch bản.
+- [Khung trò nhóm](decisions/0073-social-game-engine.md) đã áp dụng một phần. Mẫu theo lượt chạy được độc lập với vai ẩn. Chỉ tách thêm dịch vụ hoặc thử ngôn ngữ khác sau khi đo cùng kịch bản.
 
 Xem [lộ trình và phép thử](../tasks/NHIP-ENGINE.md) và [tên thương hiệu](decisions/0077-nhip-engine.md).
