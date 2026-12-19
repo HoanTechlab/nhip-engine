@@ -16,7 +16,8 @@ build_module() {
 }
 build_module signals SignalModule
 build_module high-choice HighChoiceModule
+build_module word-chain WordChainModule
 mkdir -p "$stage/probe"
 javac --release 25 -encoding UTF-8 -cp "$api" -d "$stage/probe" "$src/Probe.java"
-java -cp "$api:$stage/signals.jar:$stage/high-choice.jar:$stage/probe" Probe
-mv "$stage/signals.jar" "$stage/high-choice.jar" "$out/"
+java -cp "$api:$stage/signals.jar:$stage/high-choice.jar:$stage/word-chain.jar:$stage/probe" Probe
+mv "$stage/signals.jar" "$stage/high-choice.jar" "$stage/word-chain.jar" "$out/"

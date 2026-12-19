@@ -1,8 +1,8 @@
 import { AppShell, type OpenRoom } from "@bzn/app-shell";
 import { GameSessions } from "@bzn/game-sdk";
-import { StateRoom, PROTOCOL_VERSION, InstantKit, RoundKit, TableKit, createActionId, type Connection } from "@bzn/net";
+import { type HostedRoom, StateRoom, PROTOCOL_VERSION, InstantKit, RoundKit, TableKit, createActionId, type Connection } from "@bzn/net";
 import { SessionSecrets } from "@bzn/platform";
-import { Currency, StateOp, type RoundView } from "@bzn/protocol";
+import { Currency, StateOp, type RoomMatch, type RoundView } from "@bzn/protocol";
 import { RoomCall, type CallState, type VoiceIssue } from "@bzn/voice";
 import { BalanceStore } from "@bzn/state";
 import * as ui from "@bzn/ui-kit";
@@ -31,4 +31,9 @@ export function playOnce(room: OpenRoom, amount: bigint, parameters: Uint8Array)
 // Khởi tạo một lần trên trình duyệt. Khi đổi màn hình, gọi dispose() để giải phóng mic và loa.
 export function voice(connection: Connection, changed: (state: CallState) => void, issue: (reason: VoiceIssue) => void) {
   return new RoomCall(connection, { changed, issue });
+}
+
+// Dùng lại mã thao tác và ảnh lượt đã quan sát nếu cần gửi lại sau khi mất phản hồi.
+export function playWord(room: HostedRoom, turn: RoomMatch, actionId: string, word: string) {
+  return room.playTurn(turn, actionId, 1, new TextEncoder().encode(word));
 }

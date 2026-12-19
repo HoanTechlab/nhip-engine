@@ -72,6 +72,9 @@ def package_client(stage, output, version):
         dest = work / "package"
         dest.mkdir()
         (work / "dist").rename(dest / "dist")
+        if lib == "voice":
+            # Tệp chạy trong AudioWorklet phải được phục vụ cạnh mã của thư viện.
+            shutil.copy(src / "src/capture.js", dest / "dist/capture.js")
         write_json(dest / "package.json", {
             "name": name, "version": version, "type": "module", "dependencies": dependencies,
             "exports": {".": {"types": "./dist/index.d.ts", "import": "./dist/index.js"}},
@@ -95,6 +98,8 @@ def package_client(stage, output, version):
     run("pnpm", "install", "--offline", "--ignore-scripts", "--no-frozen-lockfile", cwd=consumer)
     compile_ts(consumer, tsc, "client.mts")
     run("node", "dist/client.mjs", cwd=consumer)
+    if (consumer / "node_modules/@bzn/voice/dist/capture.js").read_bytes() != (CLIENT / "voice/src/capture.js").read_bytes():
+        raise ValueError("Thiếu hoặc sai bộ thu âm trong gói cài")
     for filename in ("package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"):
         shutil.copy(consumer / filename, output)
     return packages
@@ -110,7 +115,7 @@ def build(version):
         output = stage / f"bzn-{version}"
         output.mkdir()
         (output / "example").mkdir()
-        for filename in ("SignalModule.java", "HighChoiceModule.java", "Probe.java", "client.mts", "build.sh"):
+        for filename in ("SignalModule.java", "HighChoiceModule.java", "WordChainModule.java", "Probe.java", "client.mts", "build.sh"):
             shutil.copy(EXAMPLE / filename, output / "example")
         shutil.copy(ROOT / "docs/ENGINE-SDK.md", output / "README.md")
         shutil.copy(ROOT / "docs/VOICE.md", output / "VOICE.md")

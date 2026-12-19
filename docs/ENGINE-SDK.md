@@ -16,9 +16,10 @@ sha256sum -c SHA256SUMS
 bash example/build.sh bzn-archetypes-*.jar local
 ```
 
-Ví dụ tạo hai gói độc lập, nạp bằng ServiceLoader và kiểm qua cùng giao diện công khai.
+Ví dụ tạo ba gói độc lập, nạp bằng ServiceLoader và kiểm qua cùng giao diện công khai.
 Gói `local/signals.jar` kiểm chuyển đèn số 2. Gói `local/high-choice.jar` dùng `TableRules`
 để so hai mã riêng, mã lớn hơn thắng. Phép kiểm xác nhận cả hai hướng thắng và trường hợp hoà.
+Gói `local/word-chain.jar` kiểm Nối Từ với hai và bốn người, sai lượt, sai dấu, lặp từ, hết hạn và nạp lại luật sau từng bước.
 Để viết luật khác, đổi tên module, trạng thái đầu, cách nhận lệnh, phản hồi và phép kiểm
 trong `example/SignalModule.java` và `example/Probe.java`. Mỗi phòng có một trạng thái. Không dùng
 lớp từ bản cài máy chủ khi biên dịch module. Chọn tên bền và tăng phiên bản nếu thay nội dung gói.
@@ -49,6 +50,21 @@ java -cp 'cell/lib/*:local/signals.jar' bzn.cell.WalletMain room
 Bản cài phòng không kèm dịch vụ cấp phiên hoặc cổng WebSocket. Trong repo, dùng
 `./gradlew :server:services:cell:test --tests '*BaseDistributionTest'` để tự dựng máy thử trên
 loopback, kiểm cả bản cài trống và bản có module ngoài. Lệnh dọn môi trường sau khi kiểm.
+
+## Mẫu Nối Từ dùng lại phòng có chủ
+
+`example/WordChainModule.java` dùng `StateRules.Timed` để khai báo lượt 30 giây. Danh sách người và từ đã dùng nằm trong trạng thái phòng. Phần công khai chỉ chứa các từ đã nối, mỗi từ trên một dòng. Từ điển thử gồm bảy cụm từ trong gói luật phiên bản 1. Nếu sửa từ điển, tăng phiên bản và chỉ mở trên phòng trống đã kiểm tương thích.
+
+1. Với cơ sở dữ liệu thử, dùng `14:word-chain:0` và thêm `local/word-chain.jar` vào đường dẫn nạp của cả hai lệnh máy chủ ở trên. Sau bước tạo dữ liệu và trước khi chạy phòng, cấp bốn ghế và bật phòng có chủ một lần.
+2. Tạo phòng, mời, giữ ghế và sẵn sàng qua `HostedRoom`. Chủ bắt đầu ván. Không cần luồng ghi ví cho phòng này.
+3. Dùng `playWord` trong `example/client.mts` với lượt đang hiển thị. Thử “cây xanh”, “xanh lá”, “lá cây”, rồi “cây bút”. Sai lượt, sai dấu hoặc từ lặp bị từ chối và giữ nguyên hạn. Ván kết thúc khi hết hạn hoặc hết từ nối tiếp. Khi mất phản hồi, gửi lại đúng lệnh cũ với cùng mã.
+
+```sql
+INSERT INTO room_seating(room_id, capacity, hold_ms) VALUES (14, 4, 15000);
+SELECT bzn_enable_hosted(14, 300);
+```
+
+Đây là mẫu tích hợp để kiểm tra luật riêng. Sảnh công khai không đăng ký trò này.
 
 ## Lượt tức thời và ván chung
 

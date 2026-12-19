@@ -67,15 +67,17 @@ class BaseDistributionTest {
                         .redirectErrorStream(true).redirectOutput(output.toFile());
                 assertThat(runMigration(build)).as(Files.readString(output)).isZero();
                 process.command().set(2, lib.resolve("*") + java.io.File.pathSeparator + scratch.resolve("signals.jar")
-                        + java.io.File.pathSeparator + scratch.resolve("high-choice.jar"));
-                env.put("BZN_ROOM_BINDINGS", "11:manual:1,12:signals:0,13:high-choice:0");
+                        + java.io.File.pathSeparator + scratch.resolve("high-choice.jar")
+                        + java.io.File.pathSeparator + scratch.resolve("word-chain.jar"));
+                env.put("BZN_ROOM_BINDINGS", "11:manual:1,12:signals:0,13:high-choice:0,14:word-chain:0");
             } else {
                 env.put("BZN_ROOM_BINDINGS", "11:manual:1");
             }
             assertThat(runMigration(process)).as(Files.readString(output)).isZero();
             if (sample) {
                 try (var c = db.getConnection(); var sql = c.createStatement()) {
-                    sql.execute("INSERT INTO room_seating VALUES(13,2,15000)");
+                    sql.execute("INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(13,2,15000),(14,4,15000)");
+                    sql.execute("SELECT bzn_enable_hosted(14,300)");
                     sql.execute("INSERT INTO duel_table(room_id,currency,buy_in,stake,fee,move_ms) "
                             + "VALUES(13,1,20,10,1,4000)");
                 }
@@ -95,7 +97,8 @@ class BaseDistributionTest {
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
                     while (child.isAlive() && (journal.head(11).orElseThrow().ownerNode() == null
                             || sample && (journal.head(12).orElseThrow().ownerNode() == null
-                            || journal.head(13).orElseThrow().ownerNode() == null))
+                            || journal.head(13).orElseThrow().ownerNode() == null
+                            || journal.head(14).orElseThrow().ownerNode() == null))
                             && System.nanoTime() < deadline) {
                         Thread.sleep(50);
                     }
@@ -103,6 +106,9 @@ class BaseDistributionTest {
                             .startsWith("base-node-");
                     if (sample) {
                         checkExternalHand(db, output);
+                        ExternalTurnRoom.verify(nats);
+                        assertThat(journal.head(14).orElseThrow().ownerNode()).as(Files.readString(output))
+                                .isEqualTo(journal.head(11).orElseThrow().ownerNode());
                         assertThat(journal.head(13).orElseThrow().ownerNode()).as(Files.readString(output))
                                 .isEqualTo(journal.head(11).orElseThrow().ownerNode());
                         assertThat(journal.head(12).orElseThrow().ownerNode()).as(Files.readString(output))

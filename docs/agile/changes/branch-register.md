@@ -6,3 +6,4 @@
 | `chore/nh-01-brand` | NH-01. Cập nhật tên gốc, sảnh thử, gói Dot, mô tả vận hành và hướng dẫn. Giữ tên kỹ thuật ảnh hưởng tương thích theo 0077 | Kiểm tên bản dựng, trang thử, tệp gói và đường dẫn hiện có. Có thể dùng lại gói trước mà không đổi dữ liệu |
 | `feat/nh-02-currency-display` | NH-02. Danh mục từ trang đầu, thư viện, giao diện và Dot. Không đổi sổ | Thử cấu hình lỗi, ngôn ngữ, tải lại khi còn khoản giữ, tra cả hai mã. Bỏ biến và khởi động lại để quay lui |
 | `feat/nh-03-public-rooms` | NH-03. Lọc theo mã trò trước phân trang và tách lượt đọc đồng thời. Không tạo thêm không gian ứng dụng | Danh mục 155 phòng, thử quyền, đổi phiên và ứng dụng cũ. Bỏ trường lọc để đọc danh mục chung |
+| `feat/sg-01-turn-sample` | Một phần SG-01. Mẫu Nối Từ trong bộ công cụ độc lập, giữ nguyên lõi và danh mục công khai | Kiểm 2 và 4 người, gói cài riêng, lời mời, chat, ghế, lệnh lặp và chuyển lượt. Bỏ gói khỏi danh mục thử khi phòng trống |
