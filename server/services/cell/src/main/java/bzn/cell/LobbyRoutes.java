@@ -25,7 +25,8 @@ import javax.sql.DataSource;
 /** Một người có thể có nhiều phiên. Chỉ gateway xác thực mới đặt các header nội bộ. */
 public final class LobbyRoutes implements AutoCloseable {
     private static final int PAGE = 50;
-    private static final String LIST = """
+    private static final java.util.regex.Pattern MODULE = java.util.regex.Pattern.compile("[a-z][a-z0-9-]{0,62}");
+    private static final String LIST_TEMPLATE = """
             SELECT m.room_id, m.module_id, m.game_id,
                    CASE WHEN d.room_id IS NULL THEN m.archetype ELSE 'table' END AS archetype,
                    m.rules_version, m.accepting, m.notice, d.currency, d.stake, d.buy_in, d.fee,
@@ -50,8 +51,11 @@ public final class LobbyRoutes implements AutoCloseable {
              WHERE m.room_id > ?
                AND (x.invite_only IS NOT TRUE OR (x.host_id IS NULL AND NOT x.active))
                AND NOT EXISTS(SELECT FROM room_module stop WHERE stop.room_id=m.room_id AND stop.closed_at IS NOT NULL)
+               %s
              ORDER BY m.room_id LIMIT ?
             """;
+    private static final String LIST = LIST_TEMPLATE.formatted("");
+    private static final String PUBLIC_ROOMS = LIST_TEMPLATE.formatted("AND m.module_id = ? AND x.host_id IS NOT NULL");
     private final Connection nats;
     private final DataSource db;
     private final Clock clock;
@@ -94,7 +98,7 @@ public final class LobbyRoutes implements AutoCloseable {
         hosted = new HostedRooms(db, nats, matches, voice.enabled());
         this.db = db;
         this.clock = clock;
-        catalog = new LobbyPages(clock, after -> execute(() -> list(after)).toByteArray(), nats::publish);
+        catalog = new LobbyPages(clock, page -> execute(() -> list(page)).toByteArray(), nats::publish);
         updates = nats.createDispatcher(message -> {
             try {
                 presence.accept(GatewayPresence.parseFrom(message.getData()), clock.nanos());
@@ -121,9 +125,13 @@ public final class LobbyRoutes implements AutoCloseable {
             if (frame.getFlags() != 0) throw new IllegalArgumentException();
             boolean accepted = switch (frame.getOp()) {
                 case SystemOp.SYSTEM_OP_LOBBY_LIST_VALUE -> {
-                    long after = LobbyListRequest.parseFrom(frame.getBody()).getAfterRoomId();
-                    if (frame.getRoom() != 0 || after < 0) throw new IllegalArgumentException();
-                    yield catalog.submit(after, inbox);
+                    var request = LobbyListRequest.parseFrom(frame.getBody());
+                    long after = request.getAfterRoomId();
+                    String module = request.getPublicModuleId();
+                    if (frame.getRoom() != 0 || after < 0 || (!module.isEmpty() && !MODULE.matcher(module).matches())) {
+                        throw new IllegalArgumentException();
+                    }
+                    yield catalog.submit(new LobbyPages.Page(after, module), inbox);
                 }
                 case SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE, SystemOp.SYSTEM_OP_ROOM_LEAVE_VALUE ->
                         submit(inbox, seats, frame.getRoom(), () -> hosted.handle(message, frame, user));
@@ -183,14 +191,17 @@ public final class LobbyRoutes implements AutoCloseable {
     public long pageRequests() { return catalog.requests.sum(); }
     public long pageQueries() { return catalog.queries.sum(); }
 
-    private Envelope list(long after) throws SQLException {
+    private Envelope list(LobbyPages.Page page) throws SQLException {
+        long after = page.after();
+        boolean scoped = !page.publicModuleId().isEmpty();
         var counts = presence.counts(clock.nanos());
         var result = LobbyListResponse.newBuilder().setOnlinePlayers(counts.online());
         if (after == 0) result.addAllCurrencies(currencies);
-        try (var c = db.getConnection(); var query = c.prepareStatement(LIST)) {
+        try (var c = db.getConnection(); var query = c.prepareStatement(scoped ? PUBLIC_ROOMS : LIST)) {
             query.setQueryTimeout(2);
             query.setLong(1, after);
-            query.setInt(2, PAGE + 1);
+            if (scoped) query.setString(2, page.publicModuleId());
+            query.setInt(scoped ? 3 : 2, PAGE + 1);
             try (var r = query.executeQuery()) {
                 while (r.next()) {
                     if (result.getRoomsCount() == PAGE) {

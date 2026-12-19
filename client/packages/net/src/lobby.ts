@@ -40,6 +40,7 @@ async function readRooms<T>(
   connection: Connection,
   select: (room: LobbyRoom) => T | undefined,
   ensureValid?: () => void,
+  publicModuleId = "",
 ): Promise<{ rooms: T[]; onlinePlayers: number; currencies: readonly CurrencyInfo[] }> {
   const owner = connection.pendingOwner;
   if (!owner) throw new Error("Chưa xác thực người chơi");
@@ -51,7 +52,7 @@ async function readRooms<T>(
     const page = await connection.requestMessage(
       SystemOp.LOBBY_LIST,
       LobbyListRequestSchema,
-      { afterRoomId },
+      { afterRoomId, publicModuleId },
       LobbyListResponseSchema,
     );
     ensureValid?.();
@@ -73,8 +74,13 @@ async function readRooms<T>(
 
 /** Sảnh của game độc lập dùng cùng phân trang và kiểm tra phiên với sảnh đa game. */
 export async function publicRooms(connection: Connection, moduleId: string): Promise<readonly LobbyRoom[]> {
-  const { rooms } = await readRooms(connection, (room) =>
-    room.moduleId === moduleId && room.hosted && room.occupied && !room.inviteOnly ? room : undefined,
+  if (!/^[a-z][a-z0-9-]{0,62}$/.test(moduleId)) throw new Error("Mã trò không hợp lệ");
+  // Giữ bộ lọc ứng dụng khi máy chủ cũ chưa hiểu publicModuleId.
+  const { rooms } = await readRooms(
+    connection,
+    (room) => (room.moduleId === moduleId && room.hosted && room.occupied && !room.inviteOnly ? room : undefined),
+    undefined,
+    moduleId,
   );
   return rooms;
 }

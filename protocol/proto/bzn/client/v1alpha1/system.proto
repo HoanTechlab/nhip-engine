@@ -84,6 +84,8 @@ message RoomSnapshotResponse {
 
 message LobbyListRequest {
   uint64 after_room_id = 1;
+  // Khi có mã trò, chỉ lấy phòng công khai có chủ của trò đó. Rỗng giữ danh sách chung.
+  string public_module_id = 2;
 }
 
 enum RoomAvailability {
