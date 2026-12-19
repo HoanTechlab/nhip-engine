@@ -10,6 +10,7 @@ import bzn.protocol.client.v1alpha1.Envelope;
 import bzn.protocol.client.v1alpha1.RoomChatRequest;
 import bzn.protocol.client.v1alpha1.RoomControl;
 import bzn.protocol.client.v1alpha1.RoomOperation;
+import bzn.protocol.client.v1alpha1.RoomEntry;
 import bzn.protocol.client.v1alpha1.RoomRole;
 import bzn.protocol.client.v1alpha1.RoomView;
 import bzn.protocol.client.v1alpha1.StateCommand;
@@ -34,17 +35,19 @@ final class ExternalTurnRoom {
     static void verify(Connection bus) throws Exception {
         var host = new ExternalTurnRoom(bus, 31);
         var guest = new ExternalTurnRoom(bus, 32);
-        var opened = host.join(op(ROOM_OPERATION_CREATE).setNickname("An").setInviteOnly(true));
+        var opened = host.join(open("An").setInviteOnly(true));
+        assertThat(opened.getProfile().getMinimumPlayers()).isEqualTo(2);
+        assertThat(opened.getProfile().getRulesVersion()).isEqualTo(2);
+        assertThat(opened.getMembers(0).getSeated()).isTrue();
+        assertThat(opened.getMembers(0).getReady()).isTrue();
         assertThat(opened.getWallet()).isFalse();
         var invite = host.control(op(ROOM_OPERATION_INVITE).setTarget(32).setRole(RoomRole.ROOM_ROLE_PLAYER))
                 .getInvitation();
-        guest.join(op(ROOM_OPERATION_ACCEPT).setInvitationId(invite.getInvitationId()).setNickname("Bình"));
-        guest.request(SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, RoomChatRequest.newBuilder()
+        guest.join(open("Bình").setInvitationId(invite.getInvitationId()));
+        guest.request(ROOM, SystemOp.SYSTEM_OP_ROOM_CHAT_VALUE, RoomChatRequest.newBuilder()
                 .setText("Bắt đầu nhé").build().toByteString());
-        host.control(op(ROOM_OPERATION_TAKE_SEAT).setSeat(0));
-        guest.control(op(ROOM_OPERATION_TAKE_SEAT).setSeat(1));
-        host.control(op(ROOM_OPERATION_READY));
-        guest.control(op(ROOM_OPERATION_READY));
+        var ready = guest.control(op(ROOM_OPERATION_READY));
+        assertThat(ready.getStartDeadlineMs()).isPositive();
         var first = host.control(op(ROOM_OPERATION_START).setMatch(opened.getLastMatch())).getCurrent();
         assertThat(first.getModuleId()).isEqualTo("word-chain");
         assertThat(first.getTurnPlayer()).isEqualTo(31L);
@@ -63,6 +66,12 @@ final class ExternalTurnRoom {
         assertThat(next.getPublicState().toStringUtf8()).isEqualTo("cây xanh");
     }
 
+    private static RoomControl.Builder open(String name) {
+        return op(ROOM_OPERATION_OPEN).setRole(RoomRole.ROOM_ROLE_PLAYER).setNickname(name)
+                .setEntry(RoomEntry.newBuilder().setModuleId("word-chain").setRulesVersion(2)
+                        .setFirstRoom(ROOM).setRoomCount(1).setRequestId(Uuid7Generator.system().next().toString()));
+    }
+
     private static RoomControl.Builder op(RoomOperation op) {
         return RoomControl.newBuilder().setOperation(op);
     }
@@ -76,11 +85,12 @@ final class ExternalTurnRoom {
     }
 
     private RoomView control(RoomControl.Builder command) throws Exception {
-        return RoomView.parseFrom(request(SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE, command.build().toByteString()));
+        long id = command.hasEntry() && command.getInviteOnly() ? 0 : ROOM;
+        return RoomView.parseFrom(request(id, SystemOp.SYSTEM_OP_ROOM_CONTROL_VALUE, command.build().toByteString()));
     }
 
-    private ByteString request(int operation, ByteString body) throws Exception {
-        var frame = Envelope.newBuilder().setRoom(ROOM).setOp(operation).setBody(body).build();
+    private ByteString request(long id, int operation, ByteString body) throws Exception {
+        var frame = Envelope.newBuilder().setRoom(id).setOp(operation).setBody(body).build();
         var result = bus.requestWithTimeout(Subjects.LOBBY, headers, frame.toByteArray(), Duration.ofSeconds(4))
                 .get(5, TimeUnit.SECONDS);
         var response = Envelope.parseFrom(result.getData());

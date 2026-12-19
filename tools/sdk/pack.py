@@ -13,7 +13,7 @@ CLIENT = ROOT / "client/packages"
 LOCAL = ROOT / "local"
 EXAMPLE = ROOT / "tools/sdk/example"
 # Biên dịch theo thứ tự phụ thuộc và chỉ cho phép các gói đã khai báo.
-LIBRARIES = ("protocol", "state", "net", "voice", "platform", "game-sdk", "ui-kit", "app-shell")
+LIBRARIES = ("protocol", "state", "net", "voice", "social-room", "platform", "game-sdk", "ui-kit", "app-shell")
 
 
 def run(*args, cwd=ROOT):
@@ -75,9 +75,13 @@ def package_client(stage, output, version):
         if lib == "voice":
             # Tệp chạy trong AudioWorklet phải được phục vụ cạnh mã của thư viện.
             shutil.copy(src / "src/capture.js", dest / "dist/capture.js")
+        exports = {".": {"types": "./dist/index.d.ts", "import": "./dist/index.js"}}
+        if lib == "social-room":
+            shutil.copy(src / "src/chat.css", dest / "dist/chat.css")
+            exports["./chat.css"] = "./dist/chat.css"
         write_json(dest / "package.json", {
             "name": name, "version": version, "type": "module", "dependencies": dependencies,
-            "exports": {".": {"types": "./dist/index.d.ts", "import": "./dist/index.js"}},
+            "exports": exports,
         })
         filename = f"bzn-{lib}-{version}.tgz"
         packages[name] = {"file": filename, "dependencies": dependencies}
@@ -116,6 +120,9 @@ def verify_bundle(path, directory, api):
         run("pnpm", "install", "--offline", "--frozen-lockfile", "--ignore-scripts", cwd=project)
         compile_ts(project, CLIENT / "net/node_modules/.bin/tsc", "example/client.mts")
         run("node", "dist/client.mjs", cwd=project)
+        if ((project / "node_modules/@bzn/social-room/dist/chat.css").read_bytes()
+                != (CLIENT / "social-room/src/chat.css").read_bytes()):
+            raise ValueError("Thiếu hoặc sai giao diện trò chuyện")
         capture = project / "node_modules/@bzn/voice/dist/capture.js"
         if capture.read_bytes() != (CLIENT / "voice/src/capture.js").read_bytes():
             raise ValueError("Thiếu hoặc sai bộ thu âm trong gói cài")
@@ -133,6 +140,10 @@ def build(version):
         (output / "example").mkdir()
         for filename in ("SignalModule.java", "HighChoiceModule.java", "WordChainModule.java", "Probe.java", "client.mts", "build.sh"):
             shutil.copy(EXAMPLE / filename, output / "example")
+        sample = CLIENT / "social-room/example"
+        shutil.copy(sample / "word-chain.ts", output / "example/word-chain.mts")
+        shutil.copy(sample / "word-chain.css", output / "example")
+        shutil.copy(ROOT / "server/engine/bzn-social/src/main/java/bzn/social/SocialTurns.java", output / "example")
         shutil.copy(ROOT / "docs/ENGINE-SDK.md", output / "README.md")
         shutil.copy(ROOT / "docs/VOICE.md", output / "VOICE.md")
         api = output / f"bzn-archetypes-{version}.jar"
@@ -157,7 +168,7 @@ def build(version):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", nargs="?", default="0.1.0-dev.7")
+    parser.add_argument("version", nargs="?", default="0.1.0-dev.8")
     args = parser.parse_args()
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-dev\.[1-9]\d*)?", args.version):
         parser.error("Cần phiên bản x.y.z hoặc x.y.z-dev.n")

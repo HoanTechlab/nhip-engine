@@ -1,0 +1,74 @@
+.word-chain {
+  font:
+    1rem / 1.5 system-ui,
+    sans-serif;
+  margin: 0 auto;
+  max-width: 42rem;
+  color: #1f3445;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+.word-chain :is(h1, h2, h3, p) {
+  margin: 0.4rem 0;
+}
+.word-chain :is(.panel, .manage) {
+  border: 1px solid #c7d9dd;
+  padding: 1rem;
+  border-radius: 1rem;
+  margin-block: 0.75rem;
+}
+.word-chain :is(.strip, .member, form, .row, .phase) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+.word-chain :is(button, input) {
+  font: inherit;
+  color: inherit;
+  background: #eef6f7;
+  border-radius: 0.6rem;
+  border: 1px solid #c7d9dd;
+  padding: 0.55rem 0.75rem;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.word-chain input {
+  flex: 1 1 9rem;
+  min-width: 0;
+  background: white;
+}
+.word-chain button:enabled {
+  cursor: pointer;
+}
+.word-chain button:disabled {
+  opacity: 0.55;
+}
+.word-chain :is(.primary, form button) {
+  background: #0d665c;
+  color: white;
+}
+.word-chain canvas {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+.word-chain .who {
+  flex: 1 1 7rem;
+  min-width: 0;
+}
+.word-chain small {
+  display: block;
+}
+.word-chain progress {
+  width: 100%;
+  accent-color: #0d665c;
+}
+.word-chain [role="alert"],
+.word-chain .urgent {
+  color: #9a381d;
+}
+.word-chain ol {
+  max-height: 12rem;
+  overflow: auto;
+}

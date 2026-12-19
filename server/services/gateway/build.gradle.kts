@@ -88,6 +88,12 @@ tasks.register<JavaExec>("devHarness") {
     val players = providers.gradleProperty("roundPlayers").getOrElse("3")
     systemProperty("bzn.test.clockRooms", providers.gradleProperty("clockRooms").getOrElse("0"))
     systemProperty("bzn.test.spyRooms", providers.gradleProperty("spyRooms").getOrElse("0"))
+    // Chỉ phiên devHarness nạp gói thử bên ngoài. Bản cài cổng giữ nguyên.
+    providers.gradleProperty("sampleJar").orNull?.let {
+        classpath(rootProject.files(it))
+        systemProperty("bzn.test.sampleModule", providers.gradleProperty("sampleModule").get())
+        systemProperty("bzn.test.sampleCapacity", providers.gradleProperty("sampleCapacity").get())
+    }
     val rooms = providers.gradleProperty("loadRooms").getOrElse("0")
     val nodes = providers.gradleProperty("loadNodes").getOrElse("1")
     val lanes = providers.gradleProperty("loadLanes").getOrElse("1")

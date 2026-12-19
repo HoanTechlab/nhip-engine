@@ -14,9 +14,16 @@ public final class WordChainModule implements GameModule {
     @Override public String id() { return "word-chain"; }
     @Override public StateRules.Timed create(Context context) { return new Rules(); }
 
-    private static final class Rules implements StateRules.Timed {
+    private static final class Rules implements StateRules.Timed, StateRules.HostStart {
         private static final List<String> WORDS = List.of(
-                "cây xanh", "xanh lá", "lá cây", "cây bút", "bút chì", "chì màu", "màu xanh");
+                "cây xanh", "xanh lá", "lá cây", "cây bút", "bút chì", "chì màu", "màu xanh", "trời mưa");
+
+        @Override public int minimumPlayers() { return 2; }
+        @Override public int version() { return 2; }
+        @Override public boolean readsVersion(int previous) { return previous == 1 || previous == 2; }
+
+        // Bit thấp là cờ hết giờ. Ván cũ có bit kế tiếp bằng 0, chỉ đọc bảy mục đầu tiên.
+        private static int limit(byte[] state) { return (state[1] & 2) == 0 ? 7 : WORDS.size(); }
 
         // Số người, cờ hết hạn, mã người theo thứ tự ghế rồi đến chỉ số các từ đã dùng.
         @Override public byte[] initialState() { return new byte[2]; }
@@ -27,7 +34,7 @@ public final class WordChainModule implements GameModule {
                 throw new IllegalArgumentException("Cần 2–4 người chơi khác nhau");
             }
             var state = ByteBuffer.allocate(2 + Long.BYTES * players.size());
-            state.put((byte) players.size()).put((byte) 0);
+            state.put((byte) players.size()).put((byte) 2);
             players.forEach(state::putLong);
             return state.array();
         }
@@ -55,21 +62,21 @@ public final class WordChainModule implements GameModule {
             }
             var text = new String(payload, StandardCharsets.UTF_8).strip().toLowerCase(Locale.ROOT);
             int word = WORDS.indexOf(Normalizer.normalize(text, Normalizer.Form.NFC));
-            if (word < 0 || !allowed(state, word)) throw new IllegalArgumentException("Từ không hợp lệ");
+            if (word < 0 || word >= limit(state) || !allowed(state, word)) throw new IllegalArgumentException("Từ không hợp lệ");
             byte[] next = Arrays.copyOf(state, state.length + 1);
             next[state.length] = (byte) word;
             return new Transition(next, WORDS.get(word).getBytes(StandardCharsets.UTF_8));
         }
 
         @Override public boolean finished(byte[] state) {
-            if (state[0] == 0 || state[1] != 0) return true;
-            for (int word = 0; word < WORDS.size(); word++) if (allowed(state, word)) return false;
+            if (state[0] == 0 || (state[1] & 1) != 0) return true;
+            for (int word = 0; word < limit(state); word++) if (allowed(state, word)) return false;
             return true;
         }
 
         @Override public byte[] timeout(byte[] state) {
             var next = state.clone();
-            next[1] = 1;
+            next[1] |= 1;
             return next;
         }
 
