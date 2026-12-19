@@ -39,6 +39,7 @@ final class RoomMaintenance implements AutoCloseable {
                 try (var c = db.getConnection(); var q = c.createStatement();
                         var r = q.executeQuery("SELECT bzn_prune_playback()")) {
                     if (r.next() && r.getBoolean(1)) untilCleanup = 1;
+                    if (HostedEntry.prune(c)) untilCleanup = 1;
                 }
             }
         } catch (InterruptedException e) {

@@ -1,11 +1,20 @@
 import { equals } from "@bufbuild/protobuf";
-import { Connection, GatewayError, HostedRoom, IdentityError, onAccountChange, WebIdentity } from "@bzn/net";
+import {
+  Connection,
+  createActionId,
+  GatewayError,
+  HostedRoom,
+  IdentityError,
+  onAccountChange,
+  WebIdentity,
+} from "@bzn/net";
 import { mountInbox } from "@bzn/notifications";
 import { ErrorCode, type RoomMatch, RoomRole, type RoomView, RoomViewSchema } from "@bzn/protocol";
 import { discussion, voiceControls } from "@bzn/social-room";
 import "@bzn/social-room/chat.css";
 import "@bzn/notifications/style.css";
-import { directory, invitations, RoomSession, seats, takeAvailableSeat } from "@bzn/social-room";
+import { directory, invitations, RoomSession, seats } from "@bzn/social-room";
+import { SPY_RULES_VERSION } from "./game.js";
 import { endStage, useTurnReminder } from "./phase.js";
 import { clearCard, hideCard } from "./secret.js";
 import { chatControls, display, tick } from "./table.js";
@@ -124,7 +133,7 @@ function allowLobbyLink(enable: boolean) {
 allowLobbyLink(true);
 
 function clearRoomMemory() {
-  for (const key of ["spy-owner", "spy-name", "spy-room", "spy-mode"]) sessionStorage.removeItem(key);
+  for (const key of ["spy-owner", "spy-name", "spy-room", "spy-mode", "spy-open"]) sessionStorage.removeItem(key);
 }
 
 async function connect() {
@@ -422,18 +431,6 @@ async function start() {
       }
     }
   }
-  async function createRoom(name: string, privateRoom: boolean) {
-    const first = Math.floor(Math.random() * init.rooms);
-    for (let i = 0; i < init.rooms; i++) {
-      const r = new HostedRoom(conn, BigInt(init.firstRoom + ((first + i) % init.rooms)));
-      try {
-        return { room: r, snapshot: await r.create(name, privateRoom) };
-      } catch (e) {
-        if (!(e instanceof GatewayError && e.code === ErrorCode.STALE_STATE)) throw e;
-      }
-    }
-    throw new Feedback("Các phòng đều đang bận. Vui lòng vào một phòng đã có.");
-  }
   async function open(mode: "solo" | "group" | "join" | "resume") {
     const name = nameInput.value.trim().normalize("NFC");
     if (!name || new TextEncoder().encode(name).length > 48) {
@@ -444,23 +441,56 @@ async function start() {
     solo = trial && (mode === "solo" || (mode === "resume" && sessionStorage.getItem("spy-mode") === "solo"));
     let observer =
       mode === "resume" ? sessionStorage.getItem("spy-mode") === "watch" : mode === "join" && observerBox.checked;
-    let joined: RoomView;
-    if (mode === "join" || mode === "resume") {
-      const number = Number(code.value);
-      if (!Number.isInteger(number) || number < init.firstRoom || number >= init.firstRoom + init.rooms)
-        throw new Feedback("Mã phòng không đúng. Hãy nhập 4 số từ chủ phòng.");
-      const r = new HostedRoom(conn, BigInt(number));
-      joined =
-        invitation && mode === "join"
-          ? await r.accept(invitation, name)
-          : await r.enter(name, observer ? RoomRole.OBSERVER : RoomRole.PLAYER);
-      observer = joined.members.find((m) => m.userId === me)?.role === RoomRole.OBSERVER;
-      room = r;
-    } else {
-      const created = await createRoom(name, solo || el<HTMLInputElement>("private").checked);
-      room = created.room;
-      joined = created.snapshot;
-    }
+    const entering = mode === "join" || mode === "resume";
+    const number = entering ? Number(code.value) : 0;
+    if (entering && (!Number.isInteger(number) || number < init.firstRoom || number >= init.firstRoom + init.rooms))
+      throw new Feedback("Mã phòng không đúng. Hãy nhập 4 số từ chủ phòng.");
+    const ticket = mode === "join" ? invitation : undefined;
+    const inviteOnly = !entering && (solo || el<HTMLInputElement>("private").checked);
+    // Chỉ lưu mã mời. Khóa mời vẫn ở trong phần sau dấu # của liên kết.
+    const intent = JSON.stringify([
+      String(me),
+      mode,
+      name,
+      number,
+      observer,
+      inviteOnly,
+      ticket?.invitationId,
+      SPY_RULES_VERSION,
+    ]);
+    const pending = sessionStorage.getItem("spy-open");
+    const requestId = pending?.slice(36) === intent ? pending.slice(0, 36) : createActionId(conn.serverNow());
+    sessionStorage.setItem("spy-open", requestId + intent);
+    const opened = await HostedRoom.open(conn, {
+      requestId,
+      moduleId: "spy",
+      rulesVersion: SPY_RULES_VERSION,
+      firstRoom: BigInt(init.firstRoom),
+      roomCount: init.rooms,
+      nickname: name,
+      roomId: BigInt(number),
+      role: observer ? RoomRole.OBSERVER : RoomRole.PLAYER,
+      inviteOnly,
+      ...(ticket ? { ticket } : {}),
+    }).catch((e: unknown) => {
+      if (
+        e instanceof GatewayError &&
+        [ErrorCode.STALE_STATE, ErrorCode.ACTION_EXPIRED, ErrorCode.DUPLICATE_ACTION_MISMATCH].includes(e.code)
+      ) {
+        sessionStorage.removeItem("spy-open");
+        if (e.code === ErrorCode.STALE_STATE)
+          throw new Feedback(
+            entering
+              ? "Phòng đã hết ghế hoặc vừa đổi nhóm. Hãy kiểm tra lại."
+              : "Các phòng đều đang bận. Vui lòng vào một phòng đã có.",
+          );
+      }
+      throw e;
+    });
+    const joined = opened.snapshot;
+    observer = joined.members.find((m) => m.userId === me)?.role === RoomRole.OBSERVER;
+    room = opened.room;
+    sessionStorage.removeItem("spy-open");
     sessionStorage.setItem("spy-room", String(room.roomId));
     allowLobbyLink(false);
     sessionStorage.setItem("spy-mode", solo ? "solo" : observer ? "watch" : "group");
@@ -473,8 +503,6 @@ async function start() {
     home.hidden = true;
     table.hidden = false;
     table.textContent = mode === "solo" ? "Đang mời ba người máy vào phòng…" : "Đang mở phòng…";
-    if (!observer) joined = await takeAvailableSeat(room, joined, me);
-    if (!room) return;
     if (trial && mode === "solo") {
       for (let i = 0; i < 3; i++) await bot();
       await room.start(joined.lastMatch);

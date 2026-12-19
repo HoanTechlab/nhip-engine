@@ -83,3 +83,4 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0076 | Hộp thư theo người chơi và kênh báo theo thiết bị | Áp dụng | [0076-notifications.md](0076-notifications.md) |
 | 0077 | Tên Nhip Engine và kho riêng | Thay phần tên trong 0014 | [0077-nhip-engine.md](0077-nhip-engine.md) |
 | 0078 | Lộ trình và quy trình trong dự án | Áp dụng | [0078-project-agile-workflow.md](0078-project-agile-workflow.md) |
+| 0079 | Cấp phòng chơi vui và nhận ghế trong một giao dịch | Áp dụng | [0079-social-entry.md](0079-social-entry.md) |
