@@ -85,6 +85,29 @@ class SoakTest(unittest.TestCase):
                 node[name] = replacement
                 self.assertRaises(ValueError, check, rows, 32, True)
 
+    def test_word_chain_must_be_complete_in_every_window(self):
+        rows = sample()
+        self.assertRaises(ValueError, check, rows, 32, require_words=True)
+        rows[0]["wordChain"] = True
+        for i in (1, 2):
+            rows[i]["word"] = dict(players=i*2, moves=7, frames=9, elapsedMs=900+i, cleanupMs=10+i,
+                                   empty=True, members=0, seats=0, actions=7, heapBytes=1000*i, walletBacklog=2-i)
+        report = check(rows, 32, require_words=True)
+        self.assertEqual(report["wordChain"], dict(matches=2, twoPlayers=1, fourPlayers=1,
+                                                   moves=14, frames=18, maxMs=902, maxCleanupMs=12,
+                                                   maxWalletBacklog=1, heapBytes=dict(first=1000, last=2000, maximum=2000)))
+        self.assertEqual(check(rows[:2], 32, True)["wordChain"]["fourPlayers"], 0)
+        for field, value in (("moves", 8), ("frames", 8), ("players", 2), ("elapsedMs", 0),
+                             ("empty", 1), ("members", 1), ("seats", 2), ("actions", 8), ("cleanupMs", 903),
+                             ("heapBytes", 0), ("walletBacklog", -1)):
+            broken = deepcopy(rows)
+            broken[2]["word"][field] = value
+            self.assertRaises(ValueError, check, broken, 32, True)
+        del rows[2]["word"]
+        self.assertRaises(ValueError, check, rows, 32, True)
+        rows[0]["wordChain"] = False
+        self.assertRaises(ValueError, check, rows, 32)
+
     def test_latency_uses_the_full_sample(self):
         rows = sample()
         rows[1]["scheduled"]["p99"] = 92

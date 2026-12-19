@@ -5,7 +5,9 @@ import { expect, it } from "vitest";
 import { type Connection, HostedRoom, InstantRoom, Lobby, RankedQueue } from "../src/index.js";
 import { Harness, makeClient, waitFor } from "./support/harness.js";
 import { actionId } from "./support/two-cells.js";
+import { wordChainRound, wordRoom } from "./support/word-chain-soak.js";
 
+const wordJar = process.env.BZN_SOAK_WORD_JAR;
 const seconds = Number(process.env.BZN_SOAK_SECONDS ?? 0);
 const players = 128,
   rooms = 16;
@@ -86,13 +88,15 @@ it.runIf(seconds > 0)(
     const rounds = Math.ceil((seconds * 1000) / periodMs);
     await writeFile(report, "", { flag: "wx" });
     const save = async (row: Record<string, unknown>) => appendFile(report, `${JSON.stringify(row)}\n`);
-    const h = await Harness.start("journal", players, rooms, 1, 2);
+    const sample = wordJar ? { jar: wordJar, moduleId: "word-chain", capacity: 4 } : undefined;
+    const h = await Harness.start("journal", players, rooms, 1, 2, 0, 0, sample);
     const peers: Connection[] = [];
     const times: number[] = [];
     const tails: number[] = [];
     const listings: number[] = [];
     const hosted: number[] = [];
     const subscriptions: (() => void)[] = [];
+    let confirmedMs: number;
     let completed = 0,
       duplicates = 0,
       disconnects = 0,
@@ -147,6 +151,7 @@ it.runIf(seconds > 0)(
       const started = performance.now();
       await save({
         kind: "start",
+        wordChain: Boolean(sample),
         seconds,
         players,
         rooms,
@@ -191,7 +196,14 @@ it.runIf(seconds > 0)(
           if (i >= rooms && i < 2 * rooms) await p.lobby.chat(p.room, `Tin ${round}`);
           if (i === 2 * rooms) await p.lobby.chat(0n, `Sảnh ${round}`);
         };
-        const batch = await Promise.allSettled([job(), ...clients.map((_, i) => play(i))]);
+        let word: Awaited<ReturnType<typeof wordChainRound>> | undefined;
+        const hostedJob = job();
+        const turns = clients.map(async (_, i) => {
+          if (sample && i === 6) {
+            word = await wordChainRound(peers.slice(6, 10), round, () => play(i));
+          } else await play(i);
+        });
+        const batch = await Promise.allSettled([hostedJob, ...turns]);
         for (const item of batch) if (item.status === "rejected") throw item.reason;
         if (round > 0 && round % 15 === 0) {
           refreshes++;
@@ -201,9 +213,12 @@ it.runIf(seconds > 0)(
           () => roomMessages === players * (round + 1) && hallMessages === players * (round + 1),
           5000,
         );
+        const status = word ? await h.soakRoom(wordRoom) : undefined;
+        if (word) expect(status).toMatchObject({ empty: true, members: 0, seats: 0, actions: word.moves });
         const elapsedMs = Math.round(performance.now() - started);
         await save({
           kind: "window",
+          word: word && { ...word, ...status },
           round,
           elapsedMs,
           completed,
@@ -278,7 +293,7 @@ it.runIf(seconds > 0)(
         backlog: 0,
       });
       expect(audit.online).toBe(audit.batches);
-      await save({ kind: "passed", elapsedMs });
+      confirmedMs = elapsedMs;
     } catch (error) {
       await save({ kind: "failed", completed, disconnects, duplicates });
       throw error;
@@ -287,6 +302,8 @@ it.runIf(seconds > 0)(
       for (const p of peers) p.stop();
       await h.stop();
     }
+    // Chỉ cho --check đọc kết quả đạt sau khi dừng máy chủ và kiểm không còn container của phiên.
+    await save({ kind: "passed", elapsedMs: confirmedMs });
   },
   (seconds + 1800) * 1000,
 );

@@ -417,6 +417,28 @@ final class RoundFixture implements AutoCloseable {
         }
     }
 
+    // Chỉ đo trên cụm giả lập, sau mỗi cửa sổ. Không trả danh tính, từ đã chơi hoặc dữ liệu riêng.
+    String soakRoom(long roomId) throws Exception {
+        if (!soak() || walletJournal == null) throw new IllegalStateException("Cần phiên đo bền");
+        try (var c = journalDs.getConnection(); var q = c.prepareStatement("""
+                SELECT h.host_id IS NULL AND NOT h.active,
+                    (SELECT count(*) FROM hosted_member WHERE room_id=h.room_id AND role IN ('PLAYER','OBSERVER')),
+                    (SELECT count(*) FROM lobby_seat WHERE room_id=h.room_id AND released_ms IS NULL),
+                    (SELECT count(*) FROM hosted_action WHERE room_id=h.room_id AND match_no=h.last_match)
+                FROM hosted_room h WHERE h.room_id=?
+                """)) {
+            q.setLong(1, roomId);
+            try (var r = q.executeQuery()) {
+                if (!r.next()) throw new IllegalArgumentException("Thiếu phòng thử");
+                var heap = java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
+                return """
+                        {"empty":%b,"members":%d,"seats":%d,"actions":%d,"heapBytes":%d,"walletBacklog":%d}
+                        """.formatted(r.getBoolean(1), r.getLong(2), r.getLong(3), r.getLong(4),
+                        heap.getUsed(), walletJournal.progress().backlog());
+            }
+        }
+    }
+
     String traffic() throws Exception {
         var metrics = wallet.metrics();
         try (var c = journalDs.getConnection(); var s = c.createStatement();
