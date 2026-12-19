@@ -1,6 +1,6 @@
 # Từ 10.674 lệnh bị từ chối đến 918.000 giao dịch ví game khớp sổ thử
 
-*Nhật ký phát triển BitZero Next · 16/12/2026*
+*Nhật ký phát triển Nhip Engine · 16/12/2026*
 
 > Ví xử lý 11.646 lệnh, từ chối sớm 10.674 lệnh, xả hết hàng trong 131 ms. Số dư khớp với sổ. Thế thì sao lại từ chối nhiều đến vậy?
 
@@ -143,7 +143,7 @@ Rồi chúng tôi cho 24 người vào cùng phòng. Chỉ một người mở h
 
 ---
 
-*Ghi chú để tái hiện trong kho mã BitZero Next. Vòng thử ví riêng ở mốc `7695685`, phép đo chung được bổ sung sau đó.*
+*Ghi chú để tái hiện trong kho mã Nhip Engine. Vòng thử ví riêng ở mốc `7695685`, phép đo chung được bổ sung sau đó.*
 
 - [Bài thử một tài khoản và nguyên nhân từ chối](../agile/sprints/E10-01.md)
 - [Bảng đầy đủ các lượt thử và điều kiện đo](../agile/sprints/ENGINE-PERF-LOOP-2026-12-16.md)

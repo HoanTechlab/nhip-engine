@@ -10,6 +10,10 @@ Nền tảng cho nhà phát triển trò chơi nhiều người. Một nhóm có
 | Hạ tầng (Infrastructure) | Xử lý phân tán, nhật ký, chuyển chủ, phục hồi, giám sát và lệnh vận hành | Công cụ quản trị theo quyền, [nghiệm thu trên hạ tầng đích](../../ENGINE-QUALIFICATION.md) |
 | Bộ công cụ phát triển (Developer SDK) | [Thư viện máy chủ Java và ứng dụng TypeScript](../../ENGINE-SDK.md), gói luật mẫu, mô phỏng và đo tải | Mẫu trò thứ hai dùng lại phòng, bộ kiểm quyền và hướng dẫn nâng cấp độc lập |
 
+## Sau đợt 1
+
+[Kiểm chứng ngày 19/12](../sprints/NHIP-ENGINE-2026-12-19.md) bổ sung ba khả năng so với mốc trên. Máy chủ cấp [nhãn tiền cho mã 1 và 2](../../CURRENCIES.md), sảnh lọc phòng công khai theo trò trước khi chia trang và [bộ công cụ có mẫu Nối Từ](../../ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ). Các mục còn mở gồm đăng ký sự kiện theo nhóm phòng, vòng đời loại tiền mới và khung giao diện chung.
+
 ## Ranh giới cần giữ
 
 - Kết nối mang danh tính đã xác thực. Một phòng tuần tự hóa lệnh và kiểm quyền ghi bằng `owner_epoch` khi chốt. Gói luật tạo quyết định theo phiên bản. Tách dữ liệu công khai và riêng kể cả khi nối lại, đổi chủ hay phát lại.

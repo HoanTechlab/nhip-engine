@@ -2,10 +2,11 @@
 
 [Lộ trình phát triển](docs/agile/tasks/NHIP-ENGINE.md) · [Kiến trúc đích](docs/agile/architecture/overview.md) · [Công việc hiện tại](docs/agile/tasks/current.md) · [Đổi tên hai loại tiền](docs/CURRENCIES.md)
 
-Engine máy chủ dùng chung cho nhiều tiến trình và nhiều cụm, kèm thư viện client. Luật của từng game
-được nạp bằng module. Bầu cua và MiniPoker chỉ dùng trong bộ kiểm thử.
-[Kế hoạch ưu tiên sảnh, phòng, người chơi, ví và sức tải](docs/agile/architecture/ENGINE-CORE-2026-12-15.md) · [Kết quả ngày 16/12](docs/agile/sprints/ENGINE-CORE-2026-12-16.md) · [Đối chiếu biên nhận ví](docs/WALLET-RECEIPTS.md)
+Nhip Engine là nền tảng máy chủ cho trò chơi nhiều người, có thể chạy trên nhiều tiến trình và nhiều cụm. Mỗi trò nạp gói luật riêng và dùng chung phiên, phòng, đồng hồ và thư viện ứng dụng. Bầu cua và MiniPoker chỉ dùng trong bộ kiểm thử.
 
+[Kết quả đợt 1 ngày 19/12](docs/agile/sprints/NHIP-ENGINE-2026-12-19.md) · [Viết luật Nối Từ bằng bộ công cụ độc lập](docs/ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ)
+
+[Kế hoạch ưu tiên sảnh, phòng, người chơi, ví và sức tải](docs/agile/architecture/ENGINE-CORE-2026-12-15.md) · [Kết quả ngày 16/12](docs/agile/sprints/ENGINE-CORE-2026-12-16.md) · [Đối chiếu biên nhận ví](docs/WALLET-RECEIPTS.md)
 
 [Phòng bạn bè, phiên khách và phòng xếp hạng](docs/LOBBY.md#phòng-có-chủ) · [Kế hoạch engine dùng chung](docs/agile/architecture/ENGINE-GENERAL-2026-12-16.md) · [Kiểm thử quản lý phòng](docs/agile/sprints/ENGINE-HOSTED-2026-12-16.md)
 

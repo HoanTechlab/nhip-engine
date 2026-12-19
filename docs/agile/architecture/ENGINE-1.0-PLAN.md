@@ -1,4 +1,4 @@
-# BitZero Next — từ lõi thử nghiệm đến bộ máy trò chơi 1.0
+# Nhip Engine — từ lõi thử nghiệm đến bộ máy trò chơi 1.0
 
 Ngày lập: 13/12/2026 · Mốc mã: `integration/p0.2` tại `fb36896` · Trạng thái: kế hoạch thực hiện, chưa nghiệm thu.
 
