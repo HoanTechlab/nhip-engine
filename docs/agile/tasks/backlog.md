@@ -1,6 +1,6 @@
 # Backlog engine và thư viện client
 
-[Lộ trình Nhip Engine](NHIP-ENGINE.md) · [Đợt hiện tại](current.md) · [Sổ nhánh](../changes/branch-register.md) · [Kết quả NH-01 đến NH-04](../sprints/NHIP-ENGINE-2026-12-19.md)
+[Lộ trình Nhip Engine](NHIP-ENGINE.md) · [Đợt hiện tại](current.md) · [Sổ nhánh](../changes/branch-register.md) · [Kết quả SG-01 đến SG-07 và NH-05 đến NH-06](../sprints/NHIP-ENGINE-SOCIAL-2026-12-19.md) · [Kết quả NH-01 đến NH-04](../sprints/NHIP-ENGINE-2026-12-19.md)
 
 Ưu tiên hiện tại theo [kế hoạch hoàn thiện lõi](../architecture/ENGINE-CORE-2026-12-15.md) và [kết quả cập nhật](../sprints/ENGINE-CORE-2026-12-16.md). Gián điệp là trò đầu tiên dùng phòng có chủ và đồng hồ của lõi theo yêu cầu thử sản phẩm.
 

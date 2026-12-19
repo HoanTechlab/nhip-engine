@@ -2,7 +2,7 @@
 
 **Đề xuất ngày 19/12/2026.** Đầu vào là Gián Điệp luật 5. [Phân tích kiến trúc](../architecture/SOCIAL-GAME-ENGINE.md) · [Quyết định 0073](../architecture/decisions/0073-social-game-engine.md).
 
-**SG-01 đã làm một phần.** [Mẫu Nối Từ](../../ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ) đã chạy từ gói luật ngoài, dùng lại phòng, mời, ghế, trò chuyện và đồng hồ. [Biên bản đợt 1](../sprints/NHIP-ENGINE-2026-12-19.md) ghi rõ các ca đã kiểm. Còn bộ đối chứng Gián Điệp luật 5, tình huống đêm kín và số đo từ tạo nhóm tới vào ván. SG-02 đến SG-09 vẫn ở bước kế hoạch.
+**Cập nhật sau đợt 2 và 3.** [Biên bản và phép thử](../sprints/NHIP-ENGINE-SOCIAL-2026-12-19.md) ghi phần đã chạy của SG-01 đến SG-07. [Quyết định 0079](../architecture/decisions/0079-social-entry.md) áp dụng cấp phòng và ghế trong một giao dịch. Có [mẫu Nối Từ](../../ENGINE-SDK.md#mẫu-nối-từ-dùng-lại-phòng-có-chủ) trong bộ công cụ. Còn điều kiện mở rộng của SG-07 và phần quyền kín SG-08. SG-09 tùy nhu cầu.
 
 ## Mục tiêu giao hàng
 
@@ -25,7 +25,7 @@
 | SG-08 | Thiết kế từ 01, triển khai sau 07 | Chính sách quyền theo giai đoạn ở máy chủ, lựa chọn kín, phục hồi, lọc theo người và kiểm tra giao tiếp. Dùng đêm Ma Sói giả lập | **Đủ điều kiện phát triển Ma Sói** khi A–H đạt. Mặc định tắt mọi kênh bí mật chưa chứng minh được quyền. Không coi mở thoại phe riêng là điều kiện để dùng thao tác đêm |
 | SG-09 | Tùy nhu cầu sau 08 | Chat phe động, thoại do máy chủ kiểm soát, cấu hình chủ phòng có thể sửa hoặc chuyển cả nhóm sang game khác | Mỗi chức năng có trường hợp sử dụng riêng, chính sách thu hồi, phép thử lỗi và ngân sách tải trước khi bật |
 
-**Phần việc đầu tiên có thể giao ngay** là ghi bộ thử phòng chờ ba người, một khán giả, một thiết bị thứ hai của cùng tài khoản. Sau đó đưa vùng phòng chờ ra khỏi `client/packages/spy/src/table.ts` và luồng chọn ghế ra khỏi `main.ts`. Giữ đường dẫn trang, dữ liệu truyền và giao diện như cũ. Đây là thay đổi có thể hoàn tác độc lập trước khi sửa bất kỳ lược đồ dữ liệu nào.
+**Việc tiếp theo để đóng SG-07.** Thử dừng hẳn tiến trình đang ghi sát hạn, đo thoại trên thiết bị thật và chạy bền trên máy thử tách biệt. Hành vi v5 đã được đóng dấu trước khi tách. Không thay dấu đối chứng để làm cho luật mới vượt kiểm.
 
 ## Bộ kiểm tra nghiệm thu
 

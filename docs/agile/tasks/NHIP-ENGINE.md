@@ -19,7 +19,11 @@ Mỗi chu kỳ dài hai tuần theo [quy trình hiện tại](../README.md). Cá
 
 Không thêm mã tiền thứ ba, không thay kho dữ liệu hay tên kỹ thuật hàng loạt. Trước lần đưa mã lên GitHub phải xem lại lịch sử, thông tin tác giả và nhánh được phép. Giữ nguyên nhánh chính.
 
-## Các đợt tiếp theo
+## Đợt 2 và 3 · Kết quả kiểm chứng
+
+[Biên bản thử](../sprints/NHIP-ENGINE-SOCIAL-2026-12-19.md) ghi kết quả SG-01 đến SG-07 và NH-05 đến NH-06. Mẫu Nối Từ đã dùng được bộ công cụ, Gián Điệp đọc lại bản lưu luật 5, danh mục cập nhật đúng trò. [Quyết định 0080](../architecture/decisions/0080-directory-watch.md) giữ chung một ứng dụng. [Quyết định 0081](../architecture/decisions/0081-directory-bursts.md) giới hạn lượt đọc khi nhiều phòng thay đổi. Còn các điều kiện kiểm bền, thiết bị và quyền ở giai đoạn kín trước khi mở rộng.
+
+## Phạm vi từng đợt và điều kiện kết thúc
 
 | Đợt và đầu ra | Việc, phụ trách và phụ thuộc | Điều kiện kết thúc |
 |---|---|---|
