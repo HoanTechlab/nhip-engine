@@ -82,6 +82,13 @@ def child_environment(work):
             "TMPDIR": str(work), "LD_LIBRARY_PATH": str(BASE / "runtime/pg/lib")}
 
 
+def with_currency_display(env):
+    # Chỉ chuyển biến nhãn công khai qua bước hạ quyền và tới máy chủ sảnh.
+    if "BZN_CURRENCY_DISPLAY" not in os.environ:
+        return env
+    return {**env, "LC_ALL": "C.UTF-8", "BZN_CURRENCY_DISPLAY": os.environ["BZN_CURRENCY_DISPLAY"]}
+
+
 def runtime_check(work):
     env = child_environment(work)
     for name, arg in [("pg/bin/initdb", "--version"), ("pg/bin/postgres", "--version"),
@@ -136,9 +143,7 @@ class Demo:
         inventory()
         log = self.stack.enter_context((self.work / (name + ".log")).open("wb"))
         engine = name == "engine"
-        env = self.env
-        if engine and "BZN_CURRENCY_DISPLAY" in os.environ:
-            env = {**env, "LC_ALL": "C.UTF-8", "BZN_CURRENCY_DISPLAY": os.environ["BZN_CURRENCY_DISPLAY"]}
+        env = with_currency_display(self.env) if engine else self.env
         proc = subprocess.Popen(list(map(str, cmd)), cwd=self.work, env=env,
                                 stdin=subprocess.PIPE if engine else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE if engine else log, stderr=log, start_new_session=True)
@@ -427,8 +432,9 @@ def unprivileged():
             (folder / "runtime" / name).chmod(0o755)
         folder.chmod(0o751)
         cmd = [sys.executable, "-I", "-B", str(folder / "run.py"), *sys.argv[1:]]
+        env = with_currency_display({"LANG": "C.UTF-8", "PATH": os.defpath})
         child = subprocess.Popen(cmd, cwd=folder, user=user.pw_uid, group=user.pw_gid, extra_groups=[],
-                                 env={"LANG": "C.UTF-8", "PATH": os.defpath}, start_new_session=True)
+                                 env=env, start_new_session=True)
         try:
             return child.wait()
         finally:

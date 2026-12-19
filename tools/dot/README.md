@@ -24,7 +24,7 @@ python3 tools/dot/pack.py
 
 Kiểm kê cổng bằng `ss -ltnH`. Dùng thư mục trống, làm theo [DOT.md](DOT.md) từ bản ZIP, đối chiếu số dư và kết quả kiểm sổ. Khi sảnh đã sẵn sàng, kiểm tra `ss -ltnp`, thử địa chỉ kiểm tra sức khỏe và chỉ dùng địa chỉ cục bộ mà lệnh in ra.
 
-Có thể chạy kiểm thử trình duyệt tự động nếu đã cài Playwright và trình duyệt tương ứng. Từ gốc kho, trong cửa sổ lệnh thứ hai, đặt biến `DEMO` bằng địa chỉ sảnh cục bộ có dấu gạch chéo cuối. Mỗi trình duyệt cần một phiên sảnh mới để bắt đầu với hai ví đủ 1.000 VIN.
+Có thể chạy kiểm thử trình duyệt tự động nếu đã cài Playwright và trình duyệt tương ứng. Từ gốc kho, trong cửa sổ lệnh thứ hai, đặt biến `DEMO` bằng địa chỉ sảnh cục bộ có dấu gạch chéo cuối. Dùng cùng giá trị [`BZN_CURRENCY_DISPLAY`](../../docs/CURRENCIES.md) ở cả hai cửa sổ hoặc bỏ biến ở cả hai để thử nhãn mặc định. Mỗi trình duyệt cần một phiên sảnh mới để bắt đầu với hai ví đủ 1.000 đơn vị mã 1.
 
 ```bash
 export DEMO
