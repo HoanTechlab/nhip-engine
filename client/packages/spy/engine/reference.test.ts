@@ -25,6 +25,8 @@ it("ba ghế, một khán giả, hai thiết bị của một người và hai c
         await Promise.all(devices.map((d) => d.conn.whenReady()));
         const begin = performance.now();
         const first = await owner.room.create("An");
+        expect(first.profile).toMatchObject({ moduleId: "spy", minimumPlayers: 3, hostStartSeconds: 45 });
+        expect(first.profile?.rulesVersion).toBeGreaterThanOrEqual(5);
         await owner.room.takeSeat(0);
         await two.room.enter("Bích");
         await two.room.takeSeat(1);
@@ -62,6 +64,8 @@ it("ba ghế, một khán giả, hai thiết bị của một người và hai c
           twin.room.view(),
         ]);
         for (const view of [a, b, c, s, t]) {
+          expect(view.profile).toEqual(first.profile);
+          expect(view.profile?.rulesVersion).toBe(match.rulesVersion);
           expect(view.current?.publicState).toEqual(match.publicState);
           expect(view.current?.turnDeadlineMs).toBe(match.turnDeadlineMs);
         }

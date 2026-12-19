@@ -36,6 +36,24 @@ class RoomCatalogTest {
     }
 
     @Test
+    void rejectsUnpinnedOrMismatchingRulesBeforeServingRooms() {
+        var counter = ServiceLoader.load(GameModule.class).stream().filter(p -> p.get().id().equals("test-counter"))
+                .findFirst().orElseThrow();
+        String hash = RulePackage.inspect(counter.type());
+        int version = counter.get().create(new GameModule.Context(15, n -> 0, 0)).version();
+        String valid = "test-counter:" + version + ":" + hash;
+        var key = "BZN_ROOM_RULE_PINS";
+        assertThat(RoomCatalog.load(Map.of(BINDINGS, "15:test-counter:0,16:test-counter:0", key, valid))
+                .rooms()).containsExactlyInAnyOrder(15L, 16L);
+        for (var bad : List.of("", valid + "," + valid, "test-counter:0:" + hash,
+                "test-counter:999:" + hash, "missing:1:" + hash, valid + ",missing:1:" + hash,
+                "test-counter:" + version + ":" + "0".repeat(64))) {
+            assertThatThrownBy(() -> RoomCatalog.load(Map.of(BINDINGS, "15:test-counter:0", key, bad)))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
     void onlyVerifiedTableModulesMayDecideHands() throws Exception {
         var catalog = RoomCatalog.load(Map.of(BINDINGS, "77:test-duel:0,78:test-counter:0"));
         assertThatThrownBy(catalog::tables).isInstanceOf(IllegalStateException.class);
