@@ -1,6 +1,6 @@
 import { ChatClient, type Connection, GatewayError } from "@bzn/net";
 import { ErrorCode, type RoomChatEvent, RoomRole, type RoomView } from "@bzn/protocol";
-import { avatar } from "@bzn/social-room";
+import { avatar } from "./art.js";
 /** Trò chơi truyền quyền và thao tác của lượt. Không dò nút trên bàn. */
 export interface ChatControls {
   header: HTMLElement | null;

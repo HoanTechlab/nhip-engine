@@ -21,7 +21,13 @@ final class ClockFixture {
         if (count < 0 || count > 65) throw new IllegalArgumentException("Số phòng thử sai");
         int spies = Integer.getInteger("bzn.test.spyRooms", 0);
         if (spies < 0 || spies > 32) throw new IllegalArgumentException("Số phòng Gián điệp sai");
-        if (count == 0 && spies == 0) return List.of();
+        String sample = System.getProperty("bzn.test.sampleModule", "");
+        int capacity = Integer.getInteger("bzn.test.sampleCapacity", 4);
+        if (capacity < 2 || capacity > 12) throw new IllegalArgumentException("Số ghế sai");
+        int total = count + spies + (sample.isEmpty() ? 0 : 2);
+        if (total == 0) return List.of();
+        GameModule extra = sample.isEmpty() ? null : ServiceLoader.load(GameModule.class).stream()
+                .map(ServiceLoader.Provider::get).filter(mod -> mod.id().equals(sample)).findFirst().orElseThrow();
         GameModule spy = spies == 0 ? null : ServiceLoader.load(GameModule.class).stream()
                 .map(ServiceLoader.Provider::get).filter(mod -> mod.id().equals("spy")).findFirst().orElseThrow();
         var random = new java.security.SecureRandom();
@@ -33,12 +39,13 @@ final class ClockFixture {
                         """);
                 var seats = c.prepareStatement("INSERT INTO room_seating(room_id,capacity,hold_ms) VALUES(?,?,15000)");
                 var enable = c.prepareStatement("SELECT bzn_enable_hosted(?,300)")) {
-            for (int index = 0; index < count + spies; index++) {
-                boolean game = index >= count;
-                long id = game ? 6100 + index - count : 5000 + index;
+            for (int index = 0; index < total; index++) {
+                boolean external = index >= count + spies;
+                GameModule game = external ? extra : index >= count ? spy : null;
+                long id = external ? 6200 + index - count - spies : game != null ? 6100 + index - count : 5000 + index;
                 journal.createRoom(id);
-                var name = game ? spy.id() : id == 5000 ? "test-timed" : "test-live";
-                StateRules rules = game ? (StateRules) spy.create(new GameModule.Context(id, random::nextInt, 0))
+                var name = game != null ? game.id() : id == 5000 ? "test-timed" : "test-live";
+                StateRules rules = game != null ? (StateRules) game.create(new GameModule.Context(id, random::nextInt, 0))
                         : id == 5000 ? new TimedCounter() : new LiveCounter();
                 bindings.put(id, new HostedRooms.Binding(name, null, rules));
                 module.setLong(1, id);
@@ -46,7 +53,7 @@ final class ClockFixture {
                 module.setInt(3, rules.version());
                 module.executeUpdate();
                 seats.setLong(1, id);
-                seats.setInt(2, game ? 12 : 2);
+                seats.setInt(2, external ? capacity : game != null ? 12 : 2);
                 seats.executeUpdate();
                 enable.setLong(1, id);
                 enable.execute();

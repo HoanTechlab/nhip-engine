@@ -34,6 +34,16 @@ public final class Probe {
         var context = new GameModule.Context(14, bound -> 0, 0);
         var rules = (StateRules.Timed) module.create(context);
         var state = rules.begin(players);
+        if (rules.version() != 2 || !rules.readsVersion(1) || rules.readsVersion(3)
+                || !(rules instanceof StateRules.HostStart policy) || policy.minimumPlayers() != 2) {
+            throw new IllegalStateException("Hồ sơ luật Nối Từ không đúng");
+        }
+        byte[] old = state.clone();
+        old[1] = 0;
+        reject(rules, old, players.getFirst(), "trời mưa");
+        var fresh = rules.apply(state, players.getFirst(), 1, "trời mưa".getBytes(StandardCharsets.UTF_8));
+        if (!rules.finished(fresh.state()) || rules.finished(old)) throw new IllegalStateException("Lẫn từ điển");
+
         var sequence = List.of("cây xanh", "xanh lá", "lá cây", "cây bút", "bút chì", "chì màu", "màu xanh");
         for (int i = 0; i < sequence.size(); i++) {
             var player = players.get(i % players.size());

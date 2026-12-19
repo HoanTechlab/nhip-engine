@@ -1,7 +1,7 @@
 # Bộ công cụ thử Nhip Engine
 
 Bản nội bộ cho JDK 25 và Node 24.11 trở lên. Dùng Bash, GNU tar, pnpm 12.26 và TypeScript 7.0.2.
-Bản đóng gói tách thư viện công khai viết luật, chương trình máy chủ cụm và tám thư viện máy khách.
+Bản đóng gói tách thư viện công khai viết luật, chương trình máy chủ cụm và chín thư viện máy khách.
 Danh mục `manifest.json` ghi tên, phiên bản, phụ thuộc trực tiếp và dải giao thức. Đối chiếu danh mục
 với nguồn tin cậy trước khi chạy mã. Băm kiểm nội dung trong gói chưa thay thế chữ ký phát hành.
 
@@ -54,16 +54,30 @@ loopback, kiểm cả bản cài trống và bản có module ngoài. Lệnh d�
 
 ## Mẫu Nối Từ dùng lại phòng có chủ
 
-`example/WordChainModule.java` dùng `StateRules.Timed` để khai báo lượt 30 giây. Danh sách người và từ đã dùng nằm trong trạng thái phòng. Phần công khai chỉ chứa các từ đã nối, mỗi từ trên một dòng. Từ điển thử gồm bảy cụm từ trong gói luật phiên bản 1. Nếu sửa từ điển, tăng phiên bản và chỉ mở trên phòng trống đã kiểm tương thích.
+`example/WordChainModule.java` dùng `StateRules.Timed` để khai báo lượt 30 giây. Danh sách người và từ đã dùng nằm trong trạng thái phòng. Phần công khai chỉ chứa các từ đã nối, mỗi từ trên một dòng. Bản 2 hỗ trợ đồng hồ chờ chủ và thêm “trời mưa”. Ván mở bằng bản 1 vẫn dùng đúng bảy cụm cũ khi đọc lại. Nếu sửa từ điển, tăng phiên bản và chỉ mở trên phòng trống đã kiểm tương thích.
 
 1. Với cơ sở dữ liệu thử, dùng `14:word-chain:0` và thêm `local/word-chain.jar` vào đường dẫn nạp của cả hai lệnh máy chủ ở trên. Sau bước tạo dữ liệu và trước khi chạy phòng, cấp bốn ghế và bật phòng có chủ một lần.
-2. Tạo phòng, mời, giữ ghế và sẵn sàng qua `HostedRoom`. Chủ bắt đầu ván. Không cần luồng ghi ví cho phòng này.
+2. Dùng `HostedRoom.open` để mở hoặc nhận vé và ngồi trong cùng giao dịch. Chủ tự sẵn sàng, hai đến bốn người dùng chung phòng chờ và hạn bắt đầu 45 giây. Không cần luồng ghi ví cho phòng này.
 3. Dùng `playWord` trong `example/client.mts` với lượt đang hiển thị. Thử “cây xanh”, “xanh lá”, “lá cây”, rồi “cây bút”. Sai lượt, sai dấu hoặc từ lặp bị từ chối và giữ nguyên hạn. Ván kết thúc khi hết hạn hoặc hết từ nối tiếp. Khi mất phản hồi, gửi lại đúng lệnh cũ với cùng mã.
 
 ```sql
 INSERT INTO room_seating(room_id, capacity, hold_ms) VALUES (14, 4, 15000);
 SELECT bzn_enable_hosted(14, 300);
 ```
+
+Trong ứng dụng web, nạp `example/word-chain.css` và gọi hàm đã biên dịch từ `example/word-chain.mts`. Ví dụ sau dùng kết nối đã xác thực, phần tử hiển thị và hàm nhận vé để chia sẻ riêng. Khi vào bằng vé, truyền thêm `roomId` và `ticket` của cùng phòng, bỏ `inviteOnly`. Lưu cùng ý định khi thử lại. Không ghi khóa mời vào nhật ký.
+
+```ts
+const entry = { nickname: "An", firstRoom: 14n, roomCount: 1, inviteOnly: true,
+  requestId: createActionId(conn.serverNow()) };
+const table = await mountWordChain(conn, root, entry, share);
+// Khi người chơi chọn rời phòng
+await table.leave();
+```
+
+`table.close()` chỉ dọn giao diện, bộ đếm và đăng ký cục bộ. Mẫu dùng lại khung `@bzn/social-room` và giao diện trò chuyện của `@bzn/net`. Trong kho mã, chạy `pnpm --filter @bzn/social-room test:sample` với Docker và Chromium của Playwright để thử cả hai cổng. Mẫu chỉ có trong bộ công cụ.
+
+`example/SocialTurns.java` là mã nguồn tùy chọn để xếp vòng, rút người và kiểm phiếu. Nếu dùng, biên dịch cùng gói luật, tránh để lớp cùng tên trong nhiều gói của một tiến trình.
 
 Đây là mẫu tích hợp để kiểm tra luật riêng. Sảnh công khai không đăng ký trò này.
 

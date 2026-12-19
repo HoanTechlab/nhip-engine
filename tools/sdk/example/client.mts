@@ -1,3 +1,4 @@
+export { mountWordChain } from "./word-chain.mjs";
 import { AppShell, type OpenRoom } from "@bzn/app-shell";
 import { GameSessions } from "@bzn/game-sdk";
 import { type HostedRoom, StateRoom, PROTOCOL_VERSION, InstantKit, RoundKit, TableKit, createActionId, type Connection } from "@bzn/net";
