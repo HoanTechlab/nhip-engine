@@ -23,3 +23,8 @@
 | `chore/nh-05-directory-load` | Thử 16 phòng, ba cách đọc cùng theo dõi 128 thay đổi | Kiểm đủ từng thay đổi, số yêu cầu và bộ đếm máy chủ trong 72 giây. Chỉ chạy trong cụm thử |
 | `feat/nh-05-grouped-directory` | Gom thay đổi trong ứng dụng và bộ công cụ | Kiểm hẹn giờ, hủy, đổi nhóm, đo lại và thử ba trình duyệt. Trở về chu kỳ theo 0080 khi cần |
 | `docs/nhip-social-results` | [Nghiệm thu cục bộ đợt 2 và 3](../sprints/NHIP-ENGINE-SOCIAL-2026-12-19.md) | Đối chiếu số liệu, liên kết và giới hạn phát hành |
+| `chore/sg-07-process-recovery` | SG-07, nhóm D và E. Dừng máy ảo Java con trước và sau khi ghi mô tả hoặc hết giờ | Kiểm vai, biên nhận, hai khung công khai, hạn kế và thử lại. Phụ thuộc Gián Điệp chỉ thuộc bộ thử. Không thay bản triển khai |
+| `chore/nh-04-paired-loop` | NH-04. Đảo thứ tự hai bản, loại cặp hạ xung và đo lại | Kiểm mẫu, thứ tự, mức tải và lỗi nghiệp vụ. Có thể tiếp tục dùng vòng đo từng bản |
+| `chore/sg-07-word-soak` | SG-07, nhóm F và G. Cùng tài khoản và phòng Nối Từ tái sử dụng trong bài bền | Đối chiếu đủ lệnh, ghế, khung, số dư, hàng chờ và dọn cụm. Bỏ tùy chọn `--word-chain` để chạy bài gốc |
+| `chore/nh-05-directory-silence` | NH-05. Mất hai thông báo trên trình duyệt đang xem sảnh | Kiểm hai lần tự cập nhật và hoạt động trở lại theo tín hiệu. Giữ một kết nối, không sửa mã ứng dụng |
+| `docs/sg-07-recovery-review` | [Kết quả SG-07, NH-04 và NH-05](../sprints/NHIP-ENGINE-RECOVERY-2026-12-20.md) | Giữ bản trước để đối chiếu. Phân biệt kiểm tại máy thử và trên thiết bị thật |

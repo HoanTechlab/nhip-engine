@@ -23,6 +23,8 @@ Không thêm mã tiền thứ ba, không thay kho dữ liệu hay tên kỹ thu�
 
 [Biên bản thử](../sprints/NHIP-ENGINE-SOCIAL-2026-12-19.md) ghi kết quả SG-01 đến SG-07 và NH-05 đến NH-06. Mẫu Nối Từ đã dùng được bộ công cụ, Gián Điệp đọc lại bản lưu luật 5, danh mục cập nhật đúng trò. [Quyết định 0080](../architecture/decisions/0080-directory-watch.md) giữ chung một ứng dụng. [Quyết định 0081](../architecture/decisions/0081-directory-bursts.md) giới hạn lượt đọc khi nhiều phòng thay đổi. Còn các điều kiện kiểm bền, thiết bị và quyền ở giai đoạn kín trước khi mở rộng.
 
+[Vòng kiểm ngày 20/12](../sprints/NHIP-ENGINE-RECOVERY-2026-12-20.md) bổ sung bằng chứng khi mất hẳn tiến trình, kiểm 12 ghế thoại mô phỏng, 16 ván Nối Từ cùng 2.048 lệnh ví, sảnh tự cập nhật khi mất thông báo và đối chứng trên cùng máy. Giữ yêu cầu thiết bị thật và chạy bền trên môi trường đích.
+
 ## Phạm vi từng đợt và điều kiện kết thúc
 
 | Đợt và đầu ra | Việc, phụ trách và phụ thuộc | Điều kiện kết thúc |
