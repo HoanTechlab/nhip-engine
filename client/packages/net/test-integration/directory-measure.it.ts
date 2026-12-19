@@ -1,7 +1,14 @@
 import { fromBinary } from "@bufbuild/protobuf";
 import { EnvelopeSchema, SystemOp } from "@bzn/protocol";
 import { expect, it } from "vitest";
-import { defaultSocketFactory, HostedRoom, publicRooms, type SocketLike, watchPublicRooms } from "../src/index.js";
+import {
+  defaultSocketFactory,
+  groupDirectoryChanges,
+  HostedRoom,
+  publicRooms,
+  type SocketLike,
+  watchPublicRooms,
+} from "../src/index.js";
 import { Harness, makeClient } from "./support/harness.js";
 
 // Chỉ đếm khung giao thức của danh mục. Loại xác thực, lưu lượng giữ kết nối và khung WebSocket.
@@ -134,28 +141,30 @@ it("đối chứng 128 thay đổi ở 16 phòng, đọc định kỳ và theo d
       }
     }
   }
-  // Gom tín hiệu từ lần đầu, các tin sau không đẩy lùi hạn đã đặt.
-  async function follow(client: ReturnType<typeof reader>, gap: number) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let last = -Infinity;
+  async function follow(client: ReturnType<typeof reader>, group: boolean) {
     let queued = Promise.resolve();
-    const watch = watchPublicRooms(client.conn, "spy", () => {
-      if (timer !== undefined) return;
-      timer = setTimeout(
-        () => {
-          timer = undefined;
-          last = performance.now();
-          queued = queued
-            .then(() => read(client))
-            .catch((error) => {
-              errors.push(error);
-            });
-        },
-        Math.max(100, gap + last - performance.now()),
-      );
-    });
+    const refresh = () => {
+      queued = queued
+        .then(() => read(client))
+        .catch((error) => {
+          errors.push(error);
+        });
+    };
+    const updates = groupDirectoryChanges(refresh);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const watch = watchPublicRooms(
+      client.conn,
+      "spy",
+      group
+        ? updates.changed
+        : () => {
+            clearTimeout(timer);
+            timer = setTimeout(refresh, 100);
+          },
+    );
     stop.push(() => {
       clearTimeout(timer);
+      updates.reset();
       watch.stop();
     });
     expect(await watch.ready).toBe(true);
@@ -177,7 +186,7 @@ it("đối chứng 128 thay đổi ở 16 phòng, đọc định kỳ và theo d
     }
     await wait(1100);
     const before = await h.traffic();
-    const finished = await Promise.all([follow(live, 0), follow(grouped, 2000)]);
+    const finished = await Promise.all([follow(live, false), follow(grouped, true)]);
     await Promise.all([poll, live, grouped].map(read));
     const start = performance.now();
     const until = (ms: number) => wait(start + ms - performance.now());

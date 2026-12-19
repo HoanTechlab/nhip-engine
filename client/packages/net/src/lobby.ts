@@ -86,6 +86,32 @@ export async function publicRooms(connection: Connection, moduleId: string): Pro
   return rooms;
 }
 
+/** Gom tín hiệu sảnh, không dời hạn khi nhiều phòng thay đổi liên tục. Dùng riêng cho từng đăng ký. */
+export function groupDirectoryChanges(refresh: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let next = -Infinity;
+  function changed() {
+    if (timer !== undefined) return;
+    timer = setTimeout(
+      () => {
+        timer = undefined;
+        next = performance.now() + 2000;
+        refresh();
+      },
+      Math.ceil(Math.max(100, next - performance.now())),
+    );
+  }
+  function cancel() {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+  function reset() {
+    cancel();
+    next = -Infinity;
+  }
+  return { changed, cancel, reset };
+}
+
 /** Một kết nối chỉ theo dõi một nhóm. Đăng ký trước khi đọc trang đầu để khép khoảng trống. */
 const active = new WeakMap<Connection, () => void>();
 export function watchPublicRooms(connection: Connection, moduleId: string, changed: () => void) {
