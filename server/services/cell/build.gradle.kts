@@ -13,6 +13,7 @@ dependencies {
     implementation(libs.postgresql)
     implementation(project(":server:services:gateway"))
     testImplementation(project(":server:examples:test-games"))
+    testImplementation(project(":server:games:spy"))
     testImplementation(project(":server:engine:bzn-testkit"))
     testImplementation(libs.postgresql)
 }
