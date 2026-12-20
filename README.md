@@ -25,7 +25,8 @@ Xem [hướng dẫn chơi và bản phát hành](docs/SPY.md), [thoại trong ph
 ## Thử sảnh, bốn phòng và ví
 
 Nếu đã có ZIP cho Dot, làm theo [hướng dẫn chạy riêng](tools/dot/DOT.md). Gói gồm hai người chơi,
-bốn phòng và ví thử, có thể kiểm tra ngoại tuyến trên Linux x86-64. Xem [cách tạo ZIP](tools/dot/README.md).
+bốn phòng và ví thử, có thể kiểm tra ngoại tuyến trên Linux x86-64. Xem [cách tạo ZIP và đo nhiều phiên trên Dot](tools/dot/README.md)
+cùng [kết quả sảnh và ví của gói r2](docs/agile/sprints/NHIP-ENGINE-DOT-2026-12-20.md).
 
 Sau khi cài các công cụ xây dựng và Docker, chạy `pnpm install --frozen-lockfile` và
 `pnpm --filter @bzn/web-check demo:lobby`. Mở hai địa chỉ cục bộ do lệnh in ra để thử

@@ -41,7 +41,42 @@ bash tools/dot/load.sh --port "$PORT" --sessions 32 --seconds 16 --play
 - Dừng bằng Ctrl+C, kiểm tra lại tiến trình và các cổng trước khi đổi mức tải. Báo số phiên,
   số tài khoản và số mẫu thực nhận. Không dùng số liệu này để công bố sức chứa người chơi.
 
-## Dựng
+## Dựng lại từ Git trên Dot khi đã có gói r2
+
+Nếu Dot thiếu Docker nhưng đã có r2 chuẩn, có thể dùng lại Java 25, PostgreSQL 18.7 và NATS
+2.15.3 của gói. Cần `javac` và `jar` của JDK 25 trong `PATH`, công cụ JavaScript theo kho và Python 3.12 trên Linux
+x86-64. Dùng bản sao Git sạch và giữ riêng gói ban đầu. Ví dụ này đặt thư mục đã giải nén ở
+`local/r2-goc/Nhip-Engine-Dot`. Đối chiếu danh mục với [biên bản của gói gốc](../../docs/agile/sprints/NHIP-ENGINE-DOT-2026-12-20.md)
+trước khi chạy. Kiểm kê cổng trước từng nhóm lệnh.
+
+```bash
+(
+  set -euo pipefail
+  r2=local/r2-goc/Nhip-Engine-Dot
+  test ! -e local/Nhip-Engine-Dot-r2-linux-x64.zip
+  test ! -e local/Nhip-Engine-Dot-r2.md
+  test ! -e local/dot-native
+  (
+    cd "$r2"
+    echo '0f680aa6f00c5354eb88e4125543a65c84f613696bdfa333ad26806b84eca712  SHA256SUMS' | sha256sum -c -
+    sha256sum -c --quiet SHA256SUMS
+    python3 run.py --check
+  )
+  mkdir local/dot-native
+  cp -R "$r2"/runtime/{java,pg,nats-server,nats-LICENSE,postgresql-COPYRIGHT} local/dot-native/
+  pnpm install --frozen-lockfile
+  ./gradlew :server:services:cell:installDist
+  bash tools/dot/build-java.sh
+  bash tools/dot/build-web.sh
+  python3 tools/dot/pack.py
+)
+```
+
+Không chép thư viện dịch vụ `runtime/lib` hay giao diện `web` từ gói cũ. Giải nén ZIP mới ở
+thư mục khác, ghi lại mã Git, mã SHA-256 của ZIP và danh mục vì cả hai ZIP đều mang tên r2. Chạy lại kiểm tra gói, tự kiểm
+sổ và đo nhiều phiên trên bản vừa dựng. Bộ kiểm tích hợp Java đầy đủ vẫn yêu cầu Docker.
+
+## Dựng cả bộ chạy nền khi có Docker
 
 Dùng Linux x86-64 glibc 2.36, JDK 25 có `jlink`, bộ công cụ JavaScript theo kho mã, Python 3.9+, trình biên dịch C, Make, Bison, Flex, M4, binutils, curl, tar, bzip2 và Docker. Cần bản giấy phép Apache 2.0 chuẩn của Debian. Dùng phiên làm việc mới hoặc thư mục đầu ra còn trống.
 

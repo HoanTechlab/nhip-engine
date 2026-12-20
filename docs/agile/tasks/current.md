@@ -4,7 +4,7 @@
 
 | Mã | Phạm vi | Trạng thái |
 |---|---|---|
-| NH-01 | Thương hiệu, kho, danh tính và bản thử | [Kho công khai và kiểm thử trên Dot](../architecture/decisions/0083-public-repo-dot.md). Dot đã lấy đúng 895 tệp ở mốc đầu `acea9bc` qua HTTPS |
+| NH-01 | Thương hiệu, kho, danh tính và bản thử | [Kho công khai và kiểm thử trên Dot](../architecture/decisions/0083-public-repo-dot.md). [Bản dựng từ Git trên Dot](../sprints/NHIP-ENGINE-DOT-2026-12-20.md) đạt 1.024/1.024 lượt đọc trên 32 phiên của hai tài khoản và qua Firefox. Bộ kiểm Java đầy đủ cần Docker |
 | NH-02 | [Nhãn cho hai mã tiền](../../CURRENCIES.md) | Đạt trên ba trình duyệt. Giữ nguyên hợp đồng tiền và sổ |
 | NH-03 | Lọc phòng công khai trước khi phân trang | Đạt trên danh mục 155 phòng. Ứng dụng còn lọc lại khi gặp máy chủ cũ |
 | NH-04 | Đo đối chứng trước và sau thay đổi | Đủ 16 lượt hợp lệ theo cặp. Cả hai bản đạt 60 lệnh mỗi giây. Khi phát tối đa, trung vị thay đổi theo cặp là −5,14%. K7 còn mở trên hạ tầng đích |
