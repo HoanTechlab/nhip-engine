@@ -16,4 +16,7 @@
   quyền ghi kiểm bằng `owner_epoch` tại nơi commit (ADR-0004).
 - Chỉ dùng phiên bản trong ma trận hỗ trợ chính thức (ADR-0012). Gói npm phải phát hành đủ 7 ngày (`minimumReleaseAge`).
 - Tài liệu dùng đường dẫn tương đối; không đưa đường dẫn tuyệt đối, `~`, tên máy hay tên tài khoản hệ điều hành.
-- Trước khi báo xong: `./gradlew build`, `pnpm check`, `pnpm typecheck`, `pnpm test`, `pnpm proto:lint`.
+- Chủ dự án giao Dot dựng, triển khai thử và kiểm thử trên máy đám mây của Dot. Trên máy phát triển
+  chỉ đọc, sửa, rà soát và đồng bộ mã, không chạy thử. Xem [quyết định 0083](docs/agile/architecture/decisions/0083-public-repo-dot.md).
+- Trên Dot, đối chiếu mốc Git rồi chạy `./gradlew build`, `pnpm check`, `pnpm typecheck`, `pnpm test`,
+  `pnpm proto:lint` và các ca liên quan. Báo riêng từng kết quả, bước bị chặn và tài nguyên đã dọn.

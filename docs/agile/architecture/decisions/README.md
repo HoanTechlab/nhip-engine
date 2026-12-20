@@ -81,9 +81,10 @@ Mỗi ADR gồm bối cảnh, quyết định, hệ quả, cách kiểm. ADR "Đ
 | 0074 | Tài khoản và ví chung của người chơi | Áp dụng | [0074-player-account.md](0074-player-account.md) |
 | 0075 | Ba cách đăng nhập, liên kết và khôi phục tài khoản | Áp dụng | [0075-player-access.md](0075-player-access.md) |
 | 0076 | Hộp thư theo người chơi và kênh báo theo thiết bị | Áp dụng | [0076-notifications.md](0076-notifications.md) |
-| 0077 | Tên Nhip Engine và kho riêng | Thay phần tên trong 0014 | [0077-nhip-engine.md](0077-nhip-engine.md) |
+| 0077 | Tên Nhip Engine và kho riêng | Thay phần tên trong 0014. Phạm vi công bố được thay bởi 0083 | [0077-nhip-engine.md](0077-nhip-engine.md) |
 | 0078 | Lộ trình và quy trình trong dự án | Phần chia nhánh được thay bởi [0082](0082-single-development-branch.md) | [0078-project-agile-workflow.md](0078-project-agile-workflow.md) |
 | 0079 | Cấp phòng chơi vui và nhận ghế trong một giao dịch | Áp dụng | [0079-social-entry.md](0079-social-entry.md) |
 | 0080 | Theo dõi danh mục theo trò và phạm vi ứng dụng | Áp dụng | [0080-directory-watch.md](0080-directory-watch.md) |
 | 0081 | Giới hạn lượt đọc khi sảnh thay đổi liên tục | Áp dụng | [0081-directory-bursts.md](0081-directory-bursts.md) |
 | 0082 | Một nhánh phát triển chung | Áp dụng | [0082-single-development-branch.md](0082-single-development-branch.md) |
+| 0083 | Kho công khai và kiểm thử trên Dot | Áp dụng | [0083-public-repo-dot.md](0083-public-repo-dot.md) |
