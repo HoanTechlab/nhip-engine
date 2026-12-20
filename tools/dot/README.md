@@ -2,6 +2,45 @@
 
 Gói cho người thử dùng [DOT.md](DOT.md). Các bước dưới đây dành cho người dựng gói từ gốc kho mã. Mọi đầu ra cục bộ thuộc `local/` và được Git bỏ qua.
 
+Theo [quyết định 0083](../../docs/agile/architecture/decisions/0083-public-repo-dot.md), thực hiện các lệnh
+dựng và kiểm tra bên dưới trên **máy đám mây của Dot**. Ghi riêng mốc Git của công cụ và bản gói thực chạy.
+
+## Đo nhiều phiên trên Dot với gói r2
+
+Từ gốc bản sao đã cập nhật, dùng Python 3.12 trong môi trường riêng. Bộ đo sinh mã giao thức từ
+kho vào thư mục tạm, xóa khi chạy xong. Không cần Docker hoặc trình duyệt cho bài này.
+
+```bash
+python3 -m venv local/dot-load
+source local/dot-load/bin/activate
+python3 -m pip install -r tools/dot/load/requirements.txt
+python3 -B -m unittest discover -s tools/dot
+bash tools/dot/load.sh --test
+```
+
+Kiểm kê cổng. Kiểm gói và chạy tự kiểm theo [DOT.md](DOT.md). Mỗi lượt đo cần một tiến trình
+`python3 run.py` mới trong gói r2, dữ liệu mới và hai tài khoản thử chưa có phiên khác.
+Xác nhận cổng sảnh do tiến trình vừa tạo nắm giữ trên `127.0.0.1` và `/health` đã sẵn sàng.
+Ở cửa sổ có môi trường Python trên, gán `PORT` bằng số cổng sảnh vừa nhận, rồi chạy từ gốc kho.
+
+```bash
+bash tools/dot/load.sh --port "$PORT" --sessions 32 --seconds 16 --play
+```
+
+- Chọn 2, 4, 8, 16 hoặc 32 phiên giữa hai tài khoản 21 và 22, chia đều qua hai đường
+  `/ws/a` và `/ws/b`. Tối đa tám phiên cho mỗi cặp tài khoản và cổng.
+- Mỗi giây, từng phiên đọc một lượt bốn phòng và cả hai số dư. Ví ban đầu phải có 1.000 VIN,
+  80 XU và không có khoản giữ. Ví dụ trên cần đủ 1.024 lần đọc đã xác minh.
+- Kết quả JSON ghi thời gian bằng mili giây. `p50` và `p99` là các mốc bao phủ 50% và 99%
+  số mẫu theo thứ tự tăng dần. `pair_from_schedule` tính từ nhịp dự kiến tới khi nhận đủ hai
+  phản hồi hợp lệ, bao gồm thời gian chờ của công cụ. Mã thoát khác 0 khi gặp lỗi hoặc trễ
+  một nhịp. Dùng `phase`, `error` và `reads_verified` để xác định phần đã chạy.
+- `--play` gửi lại cùng mã giữ ghế và vào bàn, chơi một ván qua hai cổng rồi kiểm ví trên
+  mọi phiên. Kỳ vọng 1.009 và 990 VIN, mỗi ví vẫn có 80 XU. Ván này nằm ngoài mẫu đo.
+  `run.py --self-test` kiểm sổ riêng trên một ván độc lập.
+- Dừng bằng Ctrl+C, kiểm tra lại tiến trình và các cổng trước khi đổi mức tải. Báo số phiên,
+  số tài khoản và số mẫu thực nhận. Không dùng số liệu này để công bố sức chứa người chơi.
+
 ## Dựng
 
 Dùng Linux x86-64 glibc 2.36, JDK 25 có `jlink`, bộ công cụ JavaScript theo kho mã, Python 3.9+, trình biên dịch C, Make, Bison, Flex, M4, binutils, curl, tar, bzip2 và Docker. Cần bản giấy phép Apache 2.0 chuẩn của Debian. Dùng phiên làm việc mới hoặc thư mục đầu ra còn trống.
