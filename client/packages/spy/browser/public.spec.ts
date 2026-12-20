@@ -8,6 +8,17 @@ const origin = process.env.BZN_GAMES_QA_ORIGIN;
 if (origin) {
   const base = new URL(origin);
   if (base.protocol !== "https:" || base.origin !== origin) throw new Error("Cần một origin HTTPS của cụm Game");
+  test("giữ biệt danh khách nhập trong lúc chờ kết nối", async ({ page }) => {
+    const nickname = page.locator("#nickname");
+    await page.route("**/identity/guest", async (route) => {
+      await nickname.fill("An");
+      await route.continue();
+    });
+    await page.goto(new URL("/gian-diep/", base).href);
+    await expect(page.locator("#online")).toHaveClass("ok");
+    await expect(nickname).toHaveValue("An");
+  });
+
   test("trang Game, kết nối khách, phòng, chat và liên kết mời thật", async ({ page, browser }) => {
     const mobile = await browser.newPage({ viewport: { width: 390, height: 800 } });
     try {

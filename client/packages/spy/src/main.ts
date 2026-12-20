@@ -186,10 +186,13 @@ async function start() {
   if ((sessionStorage.getItem("spy-owner") ?? "guest") !== owner) clearRoomMemory();
   sessionStorage.setItem("spy-owner", owner);
   let defaultName = account?.nickname;
-  nameInput.value =
-    (sessionStorage.getItem("spy-room") ? sessionStorage.getItem("spy-name") : defaultName) ??
-    sessionStorage.getItem("spy-name") ??
-    nameInput.defaultValue;
+  // Người chơi có thể đã nhập tên trong lúc chờ xác thực.
+  if (nameInput.value === nameInput.defaultValue) {
+    nameInput.value =
+      (sessionStorage.getItem("spy-room") ? sessionStorage.getItem("spy-name") : defaultName) ??
+      sessionStorage.getItem("spy-name") ??
+      nameInput.defaultValue;
+  }
   function useNickname(nickname: string) {
     const portrait = el("portrait");
     portrait.classList.add("account");

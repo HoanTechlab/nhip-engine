@@ -28,3 +28,4 @@
 | `chore/sg-07-word-soak` | SG-07, nhóm F và G. Cùng tài khoản và phòng Nối Từ tái sử dụng trong bài bền | Đối chiếu đủ lệnh, ghế, khung, số dư, hàng chờ và dọn cụm. Bỏ tùy chọn `--word-chain` để chạy bài gốc |
 | `chore/nh-05-directory-silence` | NH-05. Mất hai thông báo trên trình duyệt đang xem sảnh | Kiểm hai lần tự cập nhật và hoạt động trở lại theo tín hiệu. Giữ một kết nối, không sửa mã ứng dụng |
 | `docs/sg-07-recovery-review` | [Kết quả SG-07, NH-04 và NH-05](../sprints/NHIP-ENGINE-RECOVERY-2026-12-20.md) | Giữ bản trước để đối chiếu. Phân biệt kiểm tại máy thử và trên thiết bị thật |
+| `ops/nhip-internal-dev` | [Thử nội bộ trên máy hai CPU ảo](../sprints/NHIP-ENGINE-INTERNAL-2026-12-20.md). Giữ tên khách đã gõ trong lúc chờ xác thực | Thử phản hồi chậm, mời khách, bỏ phiếu, thoại và đối soát ví thử. Có thể phục hồi trang Gián Điệp trước đó mà không thay đổi dữ liệu |
