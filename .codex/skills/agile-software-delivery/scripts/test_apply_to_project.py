@@ -103,9 +103,15 @@ class AdoptionTests(unittest.TestCase):
         user_file = self.repo / "existing.txt"
         user_file.write_text("Uncommitted user work\n")
         git_before = snapshot(self.repo / ".git")
-        self.run_script()
+        result = self.run_script()
         self.assertEqual(snapshot(self.repo / ".git"), git_before)
         self.assertEqual(user_file.read_text(), "Uncommitted user work\n")
+        self.assertIn("integration/p0.2", result.stdout)
+        self.assertNotIn("chore/agile-project-setup", result.stdout)
+        policy = (self.repo / "docs/agile/workflow/branch-policy.md").read_text()
+        self.assertIn("`integration/p0.2`", policy)
+        self.assertIn("xác nhận", policy)
+        self.assertIn("`main`", policy)
 
     def test_path_conflicts_fail_before_writes(self):
         for conflict in [".codex", "docs", "docs/agile/tasks/backlog.md"]:

@@ -1,5 +1,15 @@
 # Nhánh và kiểm tra
 
-Áp dụng [quy trình dự án](../README.md). Tách một nhánh `feat/`, `fix/`, `docs/` hoặc `chore/` từ `integration/p0.2` trong thư mục làm việc riêng. Ghi mục tiêu, giới hạn, bằng chứng và cách quay lui vào [sổ nhánh](../changes/branch-register.md). Kiểm danh tính riêng theo [hướng dẫn](../../../AGENTS.md). Không tạo thẻ phiên bản, sửa trực tiếp nhánh chính hay tự đưa dữ liệu máy thử lên GitHub.
+Áp dụng [quyết định 0082](../architecture/decisions/0082-single-development-branch.md) và [hướng dẫn của kho](../../../AGENTS.md).
 
-Khi kiểm tra và rà soát đạt, gộp bằng một bản ghi gộp riêng vào nhánh tích hợp. Giữ lịch sử. Nếu một thay đổi làm hỏng tương thích, dừng mở rộng, khôi phục ứng dụng tương thích và kiểm lại cả dữ liệu đã ghi. Đổi quyết định kiến trúc phải có bản ghi mới.
+## Phát triển hằng ngày
+
+1. Dùng `git status --short --branch` để kiểm tra đang ở `integration/p0.2` và giữ nguyên công việc đang có. Dùng lại thư mục làm việc của nhánh này cho tính năng, sửa lỗi, kiểm thử, tài liệu và triển khai thử.
+2. Kiểm và lưu riêng từng thay đổi độc lập. Ghi mã việc, phạm vi, bằng chứng và cách quay lui theo [quy trình dự án](../README.md). Các tên nhánh trong [sổ cũ](../changes/branch-register.md) chỉ dùng để tra cứu lịch sử.
+3. Chạy `pnpm proto:breaking` trước khi lưu thay đổi giao thức để so với mốc hiện tại của nhánh. Nếu đã lưu, dùng `pnpm exec buf breaking protocol --against ".git#ref=<mốc-trước-thay-đổi>,subdir=protocol"` với mã mốc gốc.
+
+## Khi chủ dự án xác nhận đưa mã vào `main`
+
+Tách nhánh phát hành từ đúng mốc được duyệt. Kiểm tra và gộp phiên bản đó vào `main` trong phạm vi xác nhận. Công việc tiếp theo vẫn diễn ra trên `integration/p0.2`. Mã phát triển sau mốc đã duyệt không tự đi vào bản phát hành.
+
+Giữ lịch sử, không sửa trực tiếp `main`, không tạo thẻ Git hay đưa dữ liệu máy thử lên GitHub. Nếu mất tương thích, dừng mở rộng, khôi phục ứng dụng tương thích và kiểm lại dữ liệu đã ghi. Đổi quyết định kiến trúc phải có bản ghi mới.

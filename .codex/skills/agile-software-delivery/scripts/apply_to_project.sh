@@ -215,27 +215,11 @@ Merge notes:
 Rollback notes:
 ```'
 
-create_file "$agile_dir/workflow/branch-policy.md" '# Branch Policy
+create_file "$agile_dir/workflow/branch-policy.md" '# Nhánh và kiểm tra
 
-## Naming
-
-Use:
-
-```text
-feature/<task-id>-short-name
-fix/<task-id>-short-name
-chore/<task-id>-short-name
-spike/<task-id>-short-name
-```
-
-## Rules
-
-- Keep one coherent task or story per branch.
-- Link every branch to a task in `docs/agile/tasks`.
-- Record branch scope and validation in `docs/agile/changes/branch-register.md`.
-- Update architecture docs when module boundaries, contracts, data, deployment, or operational assumptions change.
-- Do not merge without acceptance criteria and validation evidence.
-- Split follow-up work instead of expanding branch scope silently.'
+- Phát triển trên `integration/p0.2` trong thư mục làm việc hiện có. Lưu từng thay đổi độc lập bằng mốc Git riêng.
+- Ghi phạm vi, tiêu chí nghiệm thu, kết quả kiểm tra và cách quay lui. Cập nhật quyết định kiến trúc khi cần.
+- Chỉ tách nhánh phát hành từ mốc đã duyệt khi chủ dự án xác nhận đưa phiên bản đó vào `main`. Không sửa trực tiếp `main` hoặc tạo thẻ Git.'
 
 if "$check_only"; then
   printf 'Check complete: %s missing files, %s differing skill files. No files written.\n' "$missing" "$different"
@@ -252,7 +236,7 @@ fi
 if git -C "$target_abs" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   branch=$(git -C "$target_abs" branch --show-current 2>/dev/null || true)
   printf 'Git repository detected. Current branch: %s\n' "${branch:-unknown}"
-  printf 'Recommended setup branch: chore/agile-project-setup\n'
+  printf 'Dùng nhánh phát triển integration/p0.2 theo docs/agile/workflow/branch-policy.md.\n'
 else
   printf 'No git repository detected. Branch policy files were created, but git branch governance was not applied.\n'
 fi

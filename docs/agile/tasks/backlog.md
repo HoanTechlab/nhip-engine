@@ -34,8 +34,8 @@ từ hệ cũ nằm ngoài phạm vi. Giữ kết quả P0 đã tạm chấp nh�
 
 ### Hàng đợi đợt I (chu kỳ 1–2)
 
-Thứ tự gộp khi chỉ có một luồng: W0a → W0b → E1 → C0 → O1 → W2 → E2. Mỗi việc một nhánh từ
-`integration/p0.2`, có ca tái hiện trước khi sửa. Chi tiết và lý do nằm ở mục 3–4 của kế hoạch.
+Thứ tự thực hiện trên `integration/p0.2` là W0a → W0b → E1 → C0 → O1 → W2 → E2. Mỗi việc có ca tái hiện
+trước khi sửa. Chi tiết và lý do nằm ở mục 3–4 của kế hoạch.
 
 | ID | Phụ trách | Tiêu chí chấp nhận | Trạng thái |
 | --- | --- | --- | --- |

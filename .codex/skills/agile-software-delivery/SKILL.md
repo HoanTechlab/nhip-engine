@@ -7,6 +7,8 @@ description: Plan and deliver software changes with proportional Agile workflow,
 
 Chọn quy trình theo phạm vi và rủi ro. PM, BA, Backend, Frontend, QC là các góc nhìn, không phải chuỗi bước hay yêu cầu tạo subagent.
 
+Trong Nhip Engine, làm việc trên `integration/p0.2` trong thư mục hiện có. Chỉ tách nhánh phát hành khi chủ dự án xác nhận đưa mã vào `main`. Xem [quy trình nhánh](../../../docs/agile/workflow/branch-policy.md).
+
 ## Chọn cách làm
 
 - **Việc nhỏ, đã rõ, ít rủi ro**: xác định kết quả, đọc code liên quan, sửa và kiểm tra phù hợp. Không tự tạo sprint, user story, retro hay tài liệu quản lý mới. Nếu repo đã quản lý task, cập nhật bản ghi liên quan theo quy ước của repo.

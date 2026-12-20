@@ -1,5 +1,7 @@
 # Sổ nhánh Nhip Engine
 
+Từ [quyết định 0082](../architecture/decisions/0082-single-development-branch.md), mọi việc phát triển dùng chung `integration/p0.2`. Các tên dưới đây ghi lại lịch sử. Bản sửa và kết quả thử máy hai CPU ảo ở mốc `78be39e` đã có trên nhánh phát triển.
+
 | Nhánh | Việc và giới hạn | Kiểm tra và quay lui |
 |---|---|---|
 | `docs/nhip-engine-roadmap` | NH-01, NH-04. Phạm vi kiến trúc, kế hoạch và cách ghi nhận kết quả. Giữ nguyên mã chạy | Kiểm liên kết và cấu trúc kỹ năng, giữ nguyên quyết định cũ. Nếu lộ trình đổi, cập nhật trạng thái và thêm quyết định mới khi cần |

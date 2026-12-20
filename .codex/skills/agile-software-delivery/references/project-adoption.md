@@ -42,7 +42,7 @@ Before writing files:
 2. Inspect `git status --short` if the repo uses git.
 3. Preserve existing project customization. An explicit request to update the workflow authorizes relevant edits; compare differences and merge within that scope instead of asking again for every file. Ask only when conflicting local intent cannot be inferred.
 4. If the working tree is dirty, preserve user changes and avoid branch switching unless the user asks.
-5. If creating a branch is appropriate and the worktree is safe, prefer `chore/agile-project-setup`.
+5. Use the existing `integration/p0.2` working directory for Nhip Engine, including workflow updates.
 
 If git is unavailable, still create the project files and note that branch governance cannot be enforced by git.
 
@@ -97,18 +97,11 @@ Use these files as living project memory:
 
 ## Branch Management
 
-Use branch names that show work type and task:
+Follow the [project branch policy](../../../../docs/agile/workflow/branch-policy.md). Develop directly on `integration/p0.2`. Create a release branch from the approved commit only when the owner confirms the release to `main`.
 
-```text
-feature/<task-id>-short-name
-fix/<task-id>-short-name
-chore/<task-id>-short-name
-spike/<task-id>-short-name
-```
+For each change, record the relevant details.
 
-For each branch, record:
-
-- Branch name.
+- Commit identifier.
 - Linked task or story.
 - Scope and out-of-scope.
 - Architecture impact.
@@ -117,7 +110,7 @@ For each branch, record:
 - Open risks.
 - Merge or rollback notes.
 
-Do not mix unrelated stories in one branch. If work expands, split a follow-up task or branch.
+Use separate commits for unrelated work on the shared development branch.
 
 ## Task Management
 

@@ -11,11 +11,9 @@
 
 ## Nhánh
 
-- **Trunk của P0 là `integration/p0.2`.** Nhánh `main` chỉ có commit khởi tạo; chưa gộp gì vào `main` cho tới khi
-  chủ dự án quyết định.
-- Mỗi việc làm trên nhánh riêng (`feat/...`, `fix/...`, `chore/...`) tách từ trunk, trong worktree riêng. Xong và kiểm
-  đạt thì gộp vào trunk bằng merge commit.
-- `pnpm proto:breaking` so giao thức với trunk; đổi nhánh so sánh bằng biến `BZN_PROTO_BASE`.
+- **Nhánh phát triển duy nhất là `integration/p0.2`.** Dùng thư mục làm việc hiện có và lưu mỗi thay đổi độc lập bằng một mốc Git riêng.
+- Chỉ tách nhánh phát hành khi chủ dự án xác nhận đưa phiên bản đã chọn vào `main`. Xem [quyết định 0082](architecture/decisions/0082-single-development-branch.md).
+- Kiểm tra tương thích giao thức trước khi lưu thay đổi theo [quy trình nhánh](workflow/branch-policy.md).
 
 ## Definition of Ready (đủ điều kiện bắt đầu)
 
@@ -23,8 +21,8 @@ Một việc chỉ vào sprint khi có: kết quả mong muốn, phạm vi, tiê
 
 ## Definition of Done (xong)
 
-- Mã trên nhánh riêng, đã review; CI xanh: `./gradlew build`, `pnpm check`, `pnpm typecheck`, `pnpm test`,
-  `pnpm proto:lint`, `buf breaking`.
+- Mã đã được rà soát trên `integration/p0.2` và vượt qua `./gradlew build`, `pnpm check`, `pnpm typecheck`,
+  `pnpm test`, `pnpm proto:lint` và kiểm tra tương thích giao thức.
 - Tiêu chí chấp nhận có bằng chứng (test tự động, hoặc lệnh và kết quả ghi trong báo cáo sprint).
 - Chạy được từ clone sạch; script trả mã khác 0 khi hỏng.
 - Tài liệu và ADR cập nhật nếu thiết kế đổi.

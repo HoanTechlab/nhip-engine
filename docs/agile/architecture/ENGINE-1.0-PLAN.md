@@ -68,7 +68,7 @@ Trước khi đổi hành vi, viết ADR (bản ghi quyết định kiến trúc
 
 ## 3. Hai tuần đầu: danh sách có thể bắt đầu ngay
 
-Mỗi dòng là một nhánh, có phép thử tái hiện trước khi sửa. Đường dẫn tính từ gốc kho. S = 1–2 ngày công,
+Mỗi dòng là một việc, có phép thử tái hiện trước khi sửa. Đường dẫn tính từ gốc kho. S = 1–2 ngày công,
 M = 3–5, L = 6–10. Đây là ước lượng để chia việc, không phải thời gian chờ máy hay cam kết ngày xong.
 
 | Mã, chủ trì | Công việc và vị trí | Điều kiện đạt | Phụ thuộc, cỡ |
@@ -111,7 +111,7 @@ L3 khi có ví đã đo; không đợi đủ sáu kiểu mới tìm giới hạn
 
 ### Việc chi tiết từ chu kỳ 2
 
-Các dòng lớn là gói công việc. Tách thành nhánh 1–5 ngày theo thứ tự hợp đồng → triển khai → kiểm lỗi trước khi nhận.
+Các dòng lớn là gói công việc. Chia thành từng việc 1–5 ngày theo thứ tự hợp đồng → triển khai → kiểm lỗi trước khi nhận.
 
 | Mã · nơi làm | Bàn giao và phép kiểm | Phụ thuộc |
 | --- | --- | --- |
@@ -208,9 +208,9 @@ mở quyết định kiến trúc mới; không âm thầm hạ độ bền, đ�
 
 ## 8. Thực hiện và ranh giới uỷ quyền
 
-- Mỗi việc dùng nhánh và cây làm việc mới từ `integration/p0.2`. Một người tích hợp cấp số thay đổi lược đồ,
+- Phát triển chung trên `integration/p0.2` theo [quyết định 0082](decisions/0082-single-development-branch.md). Một người tích hợp cấp số thay đổi lược đồ,
   mã giao thức, phiên bản ảnh và chỉnh tệp cấu hình chung. Tuần tự hoá các thay đổi `Lane`, `RoomHost` và
-  các phép đo trên máy dùng chung. Không gộp vào `main`, không gắn thẻ Git. Không xoá cây chứa dữ liệu thử
+  các phép đo trên máy dùng chung. Chỉ tách bản phát hành khi chủ dự án xác nhận đưa vào `main`. Không gắn thẻ Git. Không xoá cây chứa dữ liệu thử
   dùng chung. Kiểm kê cổng trước khi chạy, chỉ mở trên máy cục bộ, không dùng cụm hệ cũ để thử tải.
 - Mỗi đợt: `./gradlew build --rerun-tasks --no-build-cache`, `corepack pnpm check`, `corepack pnpm typecheck`,
   `corepack pnpm test`, `corepack pnpm proto:lint`, `corepack pnpm proto:breaking`. Đổi quyền ghi hoặc luật:
