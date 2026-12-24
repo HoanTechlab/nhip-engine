@@ -155,6 +155,7 @@ public final class WalletTransfers {
                     SELECT r.review_id,t.destination_part FROM wallet_review r JOIN wallet_transfer t
                       ON t.request_id=r.original
                     WHERE r.refund_id IS NOT NULL AND r.queued_at IS NULL AND t.destination_part=ANY(?)
+                      AND r.refund_id>=bzn_wallet_oldest_online()
                     ORDER BY r.review_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
                     """)) {
                 q.setArray(1, c.createArrayOf("int4", PgWalletService.box(parts)));

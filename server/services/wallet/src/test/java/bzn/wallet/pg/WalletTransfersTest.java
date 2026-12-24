@@ -153,6 +153,43 @@ class WalletTransfersTest {
     }
 
     @Test
+    void expiredRefundDoesNotBlockLaterApprovedRefund() throws Exception {
+        var expired = new Order(IDS.next(), 17, 18, 1, 1);
+        var valid = new Order(IDS.next(), 17, 18, 1, 1);
+        try (var node = owner("refund-queue", 17, 18); var c = db.ds.getConnection()) {
+            var service = new WalletTransfers(node);
+            for (var order : java.util.List.of(expired, valid)) {
+                service.submit(order);
+                service.advance(order.id());
+                service.advance(order.id());
+            }
+            var oldReview = IDS.next();
+            var newReview = IDS.next();
+            var oldRefund = java.util.UUID.fromString("00000000-0000-7000-8000-000000000000");
+            var newRefund = IDS.next();
+            for (var row : java.util.List.of(
+                    new Object[]{oldReview, expired.id(), oldRefund},
+                    new Object[]{newReview, valid.id(), newRefund})) {
+                try (var insert = c.prepareStatement("""
+                        INSERT INTO wallet_review(review_id,original,currency,amount,maker,reason,reviewer,decision,note,refund_id)
+                        VALUES(?,?,1,1,'maker','reason','reviewer','APPROVE','note',?)
+                        """)) {
+                    insert.setObject(1, row[0]);
+                    insert.setObject(2, row[1]);
+                    insert.setObject(3, row[2]);
+                    insert.executeUpdate();
+                }
+            }
+            assertThat(service.queueApproved()).isTrue();
+            assertThat(db.count("SELECT count(*) FROM wallet_transfer WHERE request_id='" + newRefund + "'"))
+                    .isOne();
+            assertThat(service.queueApproved()).isFalse();
+            assertThat(db.count("SELECT count(*) FROM wallet_review WHERE review_id='" + oldReview
+                    + "' AND queued_at IS NULL")).isOne();
+        }
+    }
+
+    @Test
     void persistBeforeWriteFenceOldOwnersAndReplayAfterDestinationCommit() throws Exception {
         Order order = new Order(IDS.next(), 10, 11, 1, 80);
         try (var a = owner("a",10); var b = owner("b",11)) {
