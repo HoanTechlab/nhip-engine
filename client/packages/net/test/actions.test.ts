@@ -545,6 +545,8 @@ describe("PendingActionStore", () => {
 
   it("cách ly các mục trùng mã khác nội dung trong kho cũ, giữ lệnh độc lập", () => {
     const storage = new BrowserStorage();
+    // Một lần chuyển dở đã ghi riêng x trước khi phát hiện bản x mâu thuẫn trong kho cũ.
+    new PendingActionStore(storage, "k", OWNER).add(action("x"));
     const entry = { id: "x", op: 2010, room: "7", body: "01", at: 1 };
     const actions = [entry, { ...entry, body: "ff" }, entry, { ...entry, id: "y" }];
     storage.setItem("k", JSON.stringify({ v: 2, env: "test", user: "42", actions }));
@@ -552,6 +554,7 @@ describe("PendingActionStore", () => {
     expect(store.loadError).toBeInstanceOf(ActionMismatchError);
     expect(store.list()).toEqual([action("y")]);
     expect(storage.getItem("k.corrupt")).toContain("ff");
+    expect(new PendingActionStore(storage, "k", OWNER).list()).toEqual([action("y")]);
   });
 
   it("lỗi đọc kho khi thêm hoặc xoá không làm mất bản lưu hay kết quả đã nhận", () => {

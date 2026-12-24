@@ -166,6 +166,7 @@ export class PendingActionStore {
     let loadError: unknown;
     let moved = false;
     let movedAll = true;
+    const conflicts = new Set<string>();
     try {
       this.individualKeys = typeof storage.key === "function" && typeof storage.length === "number";
       const raw = storage.getItem(key);
@@ -179,7 +180,7 @@ export class PendingActionStore {
           movedAll = quarantine(storage, key, raw, messageOf(e), onPersistError) && movedAll;
         }
         if (entries) {
-          const { bad, error } = this.loadEntries(entries);
+          const { bad, error } = this.loadEntries(entries, conflicts);
           if (bad.length > 0) {
             loadError = error;
             moved = true;
@@ -188,7 +189,7 @@ export class PendingActionStore {
         }
       }
       if (this.individualKeys && movedAll) {
-        const error = this.loadIndividual(raw);
+        const error = this.loadIndividual(raw, conflicts);
         loadError ??= error;
       }
     } catch (e) {
@@ -249,7 +250,7 @@ export class PendingActionStore {
     return shape.actions;
   }
 
-  private loadEntries(entries: unknown[]) {
+  private loadEntries(entries: unknown[], conflicts: Set<string>) {
     const bad: unknown[] = [];
     const originals = new Map<string, unknown>();
     let error: unknown;
@@ -260,7 +261,7 @@ export class PendingActionStore {
         const old = this.actions.get(id);
         if (old) {
           requireSameAction(old, action);
-        } else if (originals.has(id)) {
+        } else if (conflicts.has(id)) {
           // Đã cách ly mã này do hai bản khác nhau. Không chọn bản thứ ba để gửi.
           bad.push(entry);
         } else {
@@ -271,6 +272,7 @@ export class PendingActionStore {
         error ??= e;
         if (e instanceof ActionMismatchError) {
           const id = (entry as StoredAction).id;
+          conflicts.add(id);
           bad.push(originals.get(id));
           this.actions.delete(id);
         }
@@ -395,7 +397,7 @@ export class PendingActionStore {
     return { action, order };
   }
 
-  private loadIndividual(legacy: string | null): unknown {
+  private loadIndividual(legacy: string | null, conflicts: ReadonlySet<string>): unknown {
     // Chỉ quét khi mở kho. Quét lại lúc gửi hoặc nhận có thể làm mất lệnh đang chờ của thẻ này.
     const prefix = `${this.key}.action.`;
     const keys: string[] = [];
@@ -410,6 +412,8 @@ export class PendingActionStore {
       if (raw === null) continue;
       try {
         const entry = this.parseIndividual(key, raw);
+        // Mã đã mâu thuẫn trong kho cũ cũng không được gửi lại từ bản chuyển dở.
+        if (conflicts.has(entry.action.actionId)) throw new ActionMismatchError(entry.action.actionId);
         this.nextOrder = Math.max(this.nextOrder, entry.order + 1);
         found.push(entry);
       } catch (e) {
