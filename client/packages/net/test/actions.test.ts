@@ -6,6 +6,7 @@ import {
   InsufficientFundsError,
   type KeyValueStorage,
   MemoryStorage,
+  type PendingAction,
   PendingActionStore,
   type PendingOwner,
   PersistError,
@@ -397,6 +398,97 @@ describe("PendingActionStore", () => {
     expect(corrupt).toHaveLength(2);
     expect(corrupt[0].raw).toBe("lần trước");
     expect(JSON.parse(corrupt[1].raw).map((x: { id?: string } | null) => x?.id ?? null)).toEqual(["bad", null]);
+  });
+
+  it("hai thẻ cùng tài khoản không ghi đè hay xoá lệnh của nhau", () => {
+    const data = new Map<string, string>();
+    const storage: KeyValueStorage = {
+      get length() {
+        return data.size;
+      },
+      key(index) {
+        return [...data.keys()][index] ?? null;
+      },
+      getItem(key) {
+        return data.get(key) ?? null;
+      },
+      setItem(key, value) {
+        data.set(key, value);
+      },
+      removeItem(key) {
+        data.delete(key);
+      },
+    };
+    const a = new PendingActionStore(storage, "k", OWNER);
+    const b = new PendingActionStore(storage, "k", OWNER);
+    const action = (actionId: string): PendingAction => ({
+      actionId,
+      op: 2010,
+      room: 7n,
+      body: new Uint8Array([1]),
+      createdAt: 1,
+    });
+    a.add(action("x"));
+    b.add(action("y"));
+    expect(new PendingActionStore(storage, "k", OWNER).list().map((x) => x.actionId)).toEqual(["x", "y"]);
+    expect(a.remove("x")).toBe(true);
+    expect(new PendingActionStore(storage, "k", OWNER).list().map((x) => x.actionId)).toEqual(["y"]);
+    expect(b.get("y")?.body).toEqual(new Uint8Array([1]));
+  });
+
+  it("chuyển kho cũ sang từng lệnh mà không mất biên nhận", () => {
+    const data = new Map<string, string>();
+    data.set(
+      "k",
+      JSON.stringify({
+        v: 2,
+        env: "test",
+        user: "42",
+        actions: [{ id: "old", op: 2010, room: "7", body: "0aff", at: 1 }],
+      }),
+    );
+    const storage: KeyValueStorage = {
+      get length() {
+        return data.size;
+      },
+      key(index) {
+        return [...data.keys()][index] ?? null;
+      },
+      getItem(key) {
+        return data.get(key) ?? null;
+      },
+      setItem(key, value) {
+        data.set(key, value);
+      },
+      removeItem(key) {
+        data.delete(key);
+      },
+    };
+    const store = new PendingActionStore(storage, "k", OWNER);
+    expect(store.list().map((a) => a.actionId)).toEqual(["old"]);
+    expect(storage.getItem("k")).toBeNull();
+    expect(storage.getItem("k.action.old")).not.toBeNull();
+    store.remove("old");
+    expect(new PendingActionStore(storage, "k", OWNER).size).toBe(0);
+  });
+
+  it("cách ly cả cặp hex có tiền tố hợp lệ nhưng ký tự sau hỏng", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      "k",
+      JSON.stringify({
+        v: 2,
+        env: "test",
+        user: "42",
+        actions: [
+          { id: "bad", op: 2010, room: "7", body: "1g", at: 1 },
+          { id: "good", op: 2010, room: "7", body: "1f", at: 2 },
+        ],
+      }),
+    );
+    const store = new PendingActionStore(storage, "k", OWNER);
+    expect(store.list().map((a) => a.actionId)).toEqual(["good"]);
+    expect(JSON.parse(storage.getItem("k.corrupt") ?? "[]")[0].raw).toContain("1g");
   });
 
   it("khứ hồi qua storage giữ nguyên byte của thân, room 64 bit và thứ tự; ghi rõ chủ", () => {

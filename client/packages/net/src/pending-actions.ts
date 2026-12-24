@@ -57,6 +57,7 @@ function toHex(bytes: Uint8Array): string {
 
 function fromHex(text: string): Uint8Array {
   if (text.length % 2 !== 0) throw new Error("hex lẻ");
+  if (!/^[0-9a-f]*$/i.test(text)) throw new Error("hex sai");
   const out = new Uint8Array(text.length / 2);
   for (let i = 0; i < out.length; i++) {
     const byte = Number.parseInt(text.slice(i * 2, i * 2 + 2), 16);
@@ -124,12 +125,14 @@ function messageOf(e: unknown): string {
 }
 
 /**
- * Kho lệnh đang chờ của MỘT chủ (môi trường + tài khoản), lưu bền qua `KeyValueStorage` (một khoá, JSON). `add` ghi
+ * Kho lệnh đang chờ của MỘT chủ (môi trường + tài khoản), lưu bền qua `KeyValueStorage`. Kho có thể liệt kê
+ * khoá lưu mỗi lệnh riêng; kho cũ không liệt kê được dùng một khoá JSON. `add` ghi
  * xuống trước khi trả về: người gọi chỉ được gửi lệnh sau khi `add` thành công. `remove` chỉ gọi khi có trả lời dứt
  * khoát. Thứ tự chèn được giữ để gửi lại theo thứ tự tạo lệnh.
  */
 export class PendingActionStore {
   private readonly actions = new Map<string, PendingAction>();
+  private readonly individualKeys: boolean;
   /**
    * Lỗi đọc dữ liệu cũ. Dữ liệu không chứng minh được thuộc chủ này (định dạng cũ, ghi chủ khác) bị cách ly nguyên
    * khối; mục hỏng bị cách ly từng mục (các lệnh còn đọc được vẫn giữ và gửi lại). Phần cách ly được NỐI THÊM vào
@@ -145,6 +148,7 @@ export class PendingActionStore {
     /** Ghi xuống kho lỗi ở chỗ không ném được cho người gọi (xoá lệnh đã xong, cách ly dữ liệu). */
     private readonly onPersistError: (error: unknown) => void = () => {},
   ) {
+    this.individualKeys = typeof storage.key === "function" && typeof storage.length === "number";
     let loadError: unknown;
     let moved = false;
     let movedAll = true;
@@ -178,11 +182,26 @@ export class PendingActionStore {
       loadError ??= e;
       movedAll = false;
     }
+    if (this.individualKeys && movedAll) {
+      try {
+        // Chuyển định dạng 2 sang từng khoá; chỉ xoá bản cũ sau khi đã ghi đủ mọi mục.
+        for (const action of this.actions.values()) {
+          const actionKey = this.actionKey(action.actionId);
+          if (storage.getItem(actionKey) === null) storage.setItem(actionKey, JSON.stringify(this.stored(action)));
+        }
+        if (storage.getItem(key) !== null) storage.removeItem(key);
+        this.actions.clear();
+        this.reloadIndividual();
+      } catch (e) {
+        loadError ??= e;
+        movedAll = false;
+      }
+    }
     this.loadError = loadError;
     // Đọc hoặc cách ly thất bại: cả lần thêm/xoá sau đó cũng không được ghi đè dữ liệu chưa sao lưu.
     this.writable = movedAll;
     // Chỉ viết lại khoá chính khi phần cách ly đã nằm an toàn ở `.corrupt`; ghi lỗi thì giữ nguyên để không mất gì.
-    if (moved && movedAll) {
+    if (moved && movedAll && !this.individualKeys) {
       try {
         this.persist();
       } catch (e) {
@@ -231,20 +250,24 @@ export class PendingActionStore {
   }
 
   get size(): number {
+    if (this.individualKeys && this.writable) this.reloadIndividual();
     return this.actions.size;
   }
 
   has(actionId: string): boolean {
-    return this.actions.has(actionId);
+    return this.get(actionId) !== undefined;
   }
 
   get(actionId: string): PendingAction | undefined {
+    if (this.individualKeys && this.writable) this.reloadIndividual();
     return this.actions.get(actionId);
   }
 
   /** Theo thứ tự tạo. */
   list(): PendingAction[] {
-    return [...this.actions.values()];
+    if (this.individualKeys && this.writable) this.reloadIndividual();
+    const actions = [...this.actions.values()];
+    return this.individualKeys ? actions.sort((a, b) => a.createdAt - b.createdAt) : actions;
   }
 
   /**
@@ -252,7 +275,8 @@ export class PendingActionStore {
    * Ghi xuống kho lỗi thì ném `PersistError` và không giữ lệnh trong bộ nhớ.
    */
   add(action: PendingAction): PendingAction {
-    const old = this.actions.get(action.actionId);
+    if (!this.writable) throw new PersistError(new Error("chưa đọc hoặc cách ly được dữ liệu cũ"));
+    const old = this.get(action.actionId);
     if (old) {
       if (old.op !== action.op || old.room !== action.room || !sameBytes(old.body, action.body)) {
         throw new ActionMismatchError(action.actionId);
@@ -261,7 +285,9 @@ export class PendingActionStore {
     }
     this.actions.set(action.actionId, action);
     try {
-      this.persist();
+      if (this.individualKeys)
+        this.storage.setItem(this.actionKey(action.actionId), JSON.stringify(this.stored(action)));
+      else this.persist();
     } catch (e) {
       this.actions.delete(action.actionId);
       throw new PersistError(e);
@@ -271,15 +297,55 @@ export class PendingActionStore {
 
   /** Xoá khi đã có trả lời dứt khoát. Trả true nếu có lệnh bị xoá. */
   remove(actionId: string): boolean {
+    if (this.individualKeys && this.writable) this.reloadIndividual();
     if (!this.actions.delete(actionId)) return false;
     try {
-      this.persist();
+      if (this.individualKeys) this.storage.removeItem(this.actionKey(actionId));
+      else this.persist();
     } catch (e) {
       // Lần khởi động sau lệnh được gửi lại (server chống trùng theo actionId, trả lại cùng kết quả) và được báo
       // `actionSettled` thêm một lần: app phải xử lý kết quả theo actionId một cách idempotent. Báo lỗi để app biết.
       this.onPersistError(e);
     }
     return true;
+  }
+
+  private actionKey(id: string): string {
+    return `${this.key}.action.${encodeURIComponent(id)}`;
+  }
+
+  private stored(a: PendingAction): StoredAction {
+    return { id: a.actionId, op: a.op, room: a.room.toString(), body: toHex(a.body), at: a.createdAt };
+  }
+
+  private reloadIndividual(): void {
+    const prefix = `${this.key}.action.`;
+    const found = new Map<string, PendingAction>();
+    const keys: string[] = [];
+    for (let i = 0; i < (this.storage.length ?? 0); i++) {
+      const key = this.storage.key?.(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) {
+      const raw = this.storage.getItem(key);
+      if (raw === null) continue;
+      try {
+        const action = parseStored(JSON.parse(raw));
+        if (this.actionKey(action.actionId) !== key) throw new Error("id không khớp khoá");
+        found.set(action.actionId, action);
+      } catch (e) {
+        if (!quarantine(this.storage, key, raw, messageOf(e), this.onPersistError)) throw e;
+        try {
+          this.storage.removeItem(key);
+        } catch (error) {
+          this.onPersistError(error);
+          throw error;
+        }
+        this.onPersistError(e);
+      }
+    }
+    this.actions.clear();
+    for (const [id, action] of found) this.actions.set(id, action);
   }
 
   private persist(): void {
