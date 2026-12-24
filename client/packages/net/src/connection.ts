@@ -370,7 +370,7 @@ export class Connection {
 
   /** Lệnh đang chờ của tài khoản đã xác thực gần nhất, theo thứ tự tạo. */
   pendingActions(): PendingAction[] {
-    return this.store?.list().map((action) => ({ ...action, body: action.body.slice() })) ?? [];
+    return this.store?.list() ?? [];
   }
 
   /** Chủ của kho lệnh chờ đang dùng (môi trường + tài khoản đã xác thực); `undefined` trước lần xác thực đầu tiên. */
@@ -556,7 +556,7 @@ export class Connection {
       checkActionSize(op, body, roomId, this.frameLimit);
       validateAction(op, body, actionId);
       // Chép body: người gọi có thể dùng lại bộ đệm; bản trong bộ nhớ phải giống bản đã lưu bền.
-      store.add({ actionId, op, room: roomId, body: new Uint8Array(body), createdAt: this.now() });
+      store.add({ actionId, op, room: roomId, body, createdAt: this.now() });
     } catch (e) {
       return Promise.reject(e);
     }

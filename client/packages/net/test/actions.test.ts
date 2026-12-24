@@ -557,6 +557,23 @@ describe("PendingActionStore", () => {
     expect(new PendingActionStore(storage, "k", OWNER).list()).toEqual([action("y")]);
   });
 
+  it("tách thân lệnh trong kho khỏi cả đầu vào và các bản trả về cho ứng dụng", () => {
+    for (const storage of [new BrowserStorage(), new MemoryStorage()]) {
+      const store = new PendingActionStore(storage, "k", OWNER);
+      const input = { ...action("x"), body: Buffer.from([1]) };
+      const saved = store.add(input);
+      input.body.fill(2);
+      saved.body.fill(3);
+      store.get("x")?.body.fill(4);
+      store.list()[0]?.body.fill(5);
+      expect(store.get("x")).toEqual(action("x"));
+      store.add(action("x")).body.fill(6);
+      store.add(action("y"));
+      expect(store.get("x")).toEqual(action("x"));
+      expect(new PendingActionStore(storage, "k", OWNER).get("x")).toEqual(action("x"));
+    }
+  });
+
   it("lỗi đọc kho khi thêm hoặc xoá không làm mất bản lưu hay kết quả đã nhận", () => {
     const storage = new BrowserStorage();
     const errors: unknown[] = [];

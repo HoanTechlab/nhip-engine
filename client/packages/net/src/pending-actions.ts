@@ -66,6 +66,11 @@ function fromHex(text: string): Uint8Array {
   return out;
 }
 
+function copyAction(action: PendingAction): PendingAction {
+  // Buffer.slice() vẫn dùng chung vùng nhớ với đầu vào.
+  return { ...action, body: new Uint8Array(action.body) };
+}
+
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -291,12 +296,13 @@ export class PendingActionStore {
   }
 
   get(actionId: string): PendingAction | undefined {
-    return this.actions.get(actionId);
+    const action = this.actions.get(actionId);
+    return action && copyAction(action);
   }
 
   /** Theo thứ tự tạo. */
   list(): PendingAction[] {
-    return [...this.actions.values()];
+    return Array.from(this.actions.values(), copyAction);
   }
 
   /**
@@ -309,17 +315,14 @@ export class PendingActionStore {
     const old = this.actions.get(action.actionId);
     if (old) {
       requireSameAction(old, action);
-      return old;
+      return copyAction(old);
     }
     try {
-      if (this.individualKeys) {
-        const { action: saved } = this.saveIndividual(action);
-        this.actions.set(saved.actionId, saved);
-        return saved;
-      }
-      this.actions.set(action.actionId, action);
-      this.persist();
-      return action;
+      const snapshot = copyAction(action);
+      const saved = this.individualKeys ? this.saveIndividual(snapshot).action : snapshot;
+      this.actions.set(saved.actionId, saved);
+      if (!this.individualKeys) this.persist();
+      return copyAction(saved);
     } catch (e) {
       this.actions.delete(action.actionId);
       if (e instanceof ActionMismatchError) throw e;
@@ -451,6 +454,6 @@ export class PendingActionStore {
 
   private persist(): void {
     if (this.actions.size === 0) this.storage.removeItem(this.key);
-    else this.storage.setItem(this.key, this.serialize(this.list()));
+    else this.storage.setItem(this.key, this.serialize([...this.actions.values()]));
   }
 }
